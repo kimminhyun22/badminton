@@ -81,8 +81,9 @@
   const reviewProfile=m=>({...m,ageGroup:m.ageGroup||'40대'});
   function eligible(club){
     const members=[],issues=[],names=new Map();
-    for(const m of club?.members||[]){const name=String(m?.name||'').trim();names.set(name,(names.get(name)||0)+1);}
-    for(const m of club?.members||[]){
+    const active=(club?.members||[]).filter(m=>m?.membershipStatus!=='withdrawn');
+    for(const m of active){const name=String(m?.name||'').trim();names.set(name,(names.get(name)||0)+1);}
+    for(const m of active){
       try{const p=C.player(reviewProfile(m));if(names.get(p.name)>1)throw Error('이름 중복');members.push(m);}
       catch(e){issues.push({name:m?.name||'이름 없음',reason:e.message});}
     }
@@ -278,8 +279,8 @@
   }
 
   function proposalRow(proposal,own,club){
-    const original=own.snapshots[Number(proposal.id.slice(1))],matches=club?.members?.filter(m=>m.name===original?.name)||[];
-    const current=matches.length===1?matches[0]:null;
+    const original=own.snapshots[Number(proposal.id.slice(1))];
+    const current=window.KokSkillBatch.reviewedMember(club,original);
     if(current&&window.KokSkillBatch?.sourceConflict?.(club,current,own.id,{createdAt:own.createdAt}))return {p:proposal,current,original,state:{key:'changed',title:'다른 평가로 갱신됨',reason:'이 평가 이후 저장한 실력점수를 보호합니다. 최신 평가를 사용하거나 새 평가에서 확인해 주세요.'}};
     const baseline=window.KokSkillBatch?.baseline(club,own.id,proposal.id,current);
     if(proposal.basis){
@@ -803,7 +804,7 @@
     const proposal=session.proposals.find(p=>p.id===id),own=ownerLink();if(!proposal||!own)return;
     const club=read('badminton_rosters_v1',{}).clubs?.find(c=>c.id===own.clubId),row=proposalRow(proposal,own,club);
     if(row.state.key!=='ready')return;
-    const p=row.p,original=row.original;
+    const p=row.p,original=row.current;
     try{write('kokmatch_skill_apply_v1',{batch:true,reviewId:own.id,clubId:own.clubId,batchId:nonce(),items:[{clubId:own.clubId,id:p.id,original,step:p.step,skillRating:p.skillRating}],createdAt:Date.now()});location.href=from+'?skillReviewApply=1';}catch(e){message('보정안을 저장하지 못했습니다. 저장 공간을 확인해 주세요.');}
   };
   $('applyAll').onclick=async()=>{

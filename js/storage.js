@@ -192,7 +192,7 @@ window.KokMatchRosterBridge = Object.freeze({
     }
     const saved=clubId?list.findIndex(c=>c.id===clubId):-1;
     if(saved>=0)return saved;
-    return list.findIndex(c=>(c.members||[]).length);
+    return list.findIndex(c=>(c.members||[]).some(m=>m&&m.membershipStatus!=='withdrawn'));
   },
   version:LIVE_ROSTER_BRIDGE_VERSION,
   keys:LIVE_ROSTER_BRIDGE_KEYS,

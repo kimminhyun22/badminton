@@ -23,7 +23,7 @@
   const profiles=[C.profile('C'),C.profile('B','남','50대'),C.profile('A'),C.profile('C')];
   let selections=['','','',''];
   const draft=()=>({ageScale:Number($('ageScale').value)/100,genderScale:Number($('genderScale').value)/100});
-  const members=()=>clubs[Number($('club').value)]?.members||[];
+  const members=()=>(clubs[Number($('club').value)]?.members||[]).filter(m=>m.membershipStatus!=='withdrawn');
   const options=(values,value)=>values.map(v=>`<option value="${esc(v)}"${v===value?' selected':''}>${esc(v)}</option>`).join('');
   const label=p=>`${p.ageGroup||'연령 미입력'} ${p.gender||'성별 미입력'} ${p.grade||'?'}`;
   function renderProfiles(){

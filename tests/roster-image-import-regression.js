@@ -25,12 +25,20 @@ assert.throws(()=>build(current,'c','',invalidRows,()=>3,()=>1),e=>e.row===inval
   'validation points at the specific input, skipping existing duplicates');
 assert.throws(()=>build(current,'','',rows,()=>3,()=>1),e=>e.field==='clubName');
 const conflict=merge(rows,{members:[{name:'E2E가',grade:'B',gender:'남',sourceText:'E2E가/B/남'}]},2026);
-assert(conflict[0].conflicts.includes('grade'));assert.equal(conflict[0].grade,'');
-assert.throws(()=>build({clubs:[]},'','E2E클럽',conflict,()=>3,()=>1),/확인/);
+assert.deepStrictEqual(conflict.filter(r=>r.name==='E2E가').map(r=>r.grade),['D','B'],'keep different source rows for a namesake review');
+assert.throws(()=>build({clubs:[]},'','E2E클럽',conflict,()=>3,()=>1),e=>e.field==='name','new club drafts require namesakes to be distinguished');
 const ctx={module:{exports:{}}};vm.runInNewContext(fs.readFileSync('js/roster-image-import.js','utf8').replace("if(explicitGender(row.sources[0])!==row.gender)row.gender='';",''),ctx);
 assert.notEqual(ctx.module.exports.merge([],{members:[{name:'E2E가',gender:'남',sourceText:'E2E가/C'}]},2026)[0].gender,'','gender-evidence mutation caught');
 assert(rosterImagePrompt().includes('사진으로 성별/연령/실력을 추측하지'));
 const source=fs.readFileSync('js/roster-image-import.js','utf8');
+const combineSource=source.slice(source.indexOf('function combineRows('),source.indexOf('function fieldError('));
+const combine=vm.runInNewContext(combineSource+'combineRows');
+const sameNames=conflict.filter(r=>r.name==='E2E가');
+const manual=combine(...sameNames);
+assert(manual.conflicts.includes('grade'),'choosing to combine two source rows still requires reviewing conflicting grades');
+assert.equal(manual.grade,'');
+assert.equal(manual.sources.length,2,'both source rows stay visible after manual confirmation');
+assert.equal(merge([manual],{members:[raw.members[0]]},2026).length,1,'re-reading a constituent row preserves the manual merge');
 const deletion=source.match(/const remove=button\('삭제',\(\)=>\{([\s\S]*?)\n        \},head\)/)[1];
 function checkDeletion(code){
   const row={name:'E2E가'},other={name:'E2E나'};

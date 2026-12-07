@@ -4,7 +4,18 @@
   const value=(m,k)=>k==='skillRating'?(Number.isFinite(m[k])?m[k]:null):k==='skillStep'?Number(m[k]||0):k==='ageGroup'?(m[k]||'40대'):k==='gender'?(['F','여'].includes(m[k])?'여':['M','남'].includes(m[k])?'남':m[k]):m[k];
   const same=(a,b)=>!!a&&!!b&&fields.every(k=>String(value(a,k))===String(value(b,k)));
   const profile=m=>Object.fromEntries(fields.map(k=>[k,value(m,k)]));
-  const sameIdentity=(a,b)=>!!a&&!!b&&String(a.name)===String(b.name);
+  // Assessment baselines carry question-local IDs (p0, p1, …).
+  const rosterId=m=>m?.memberId||(m?.id&&!/^p\d+$/.test(m.id)?m.id:'');
+  const sameIdentity=(a,b)=>!!a&&!!b&&a.name===b.name&&rosterId(a)===rosterId(b);
+  function reviewedMember(club,original,includeWithdrawn=false){
+    if(!original?.name)return null;
+    let rows=(club?.members||[]).filter(m=>m.name===original.name);
+    const id=rosterId(original);
+    // A legacy member may have no ID beside a newly added namesake with an ID.
+    if(id||rows.length>1)rows=rows.filter(m=>rosterId(m)===id);
+    const member=rows.length===1?rows[0]:null;
+    return member&&(includeWithdrawn||member.membershipStatus!=='withdrawn')?member:null;
+  }
   // RTDB map keys reject these characters even though member names may contain
   // them. Escape '%' too, so a literal '%2E' cannot alias an encoded period.
   const keyPart=v=>String(v).replace(/[.#$\[\]/%\u0000-\u001f\u007f]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase().padStart(2,'0'));
@@ -21,7 +32,7 @@
   function reviewBaselines(own,club){
     if(!club||own?.clubId!==club.id)return [];
     return (own?.snapshots||[]).flatMap((original,i)=>{
-      const matches=club?.members?.filter(m=>m.name===original.name)||[],m=matches.length===1?matches[0]:null;
+      const m=reviewedMember(club,original);
       if(!sameIdentity(original,m))return [];
       if(sourceConflict(club,m,own.id,{createdAt:own.createdAt}))return [];
       const p=profile(m),grade={S:7,A:6,B:5,C:4,D:3,E:2}[p.grade];
@@ -44,12 +55,12 @@
     const seen=new Set(),entries=[];
     for(const item of items){
       if(item.clubId&&item.clubId!==clubId)throw Error('다른 클럽의 보정안은 적용할 수 없습니다.');
-      const matches=club.members.filter(m=>m.name===item.original?.name);
-      if(seen.has(item.id)||matches.length!==1||!same(matches[0],item.original))throw Error('명부가 변경됐습니다. 결과를 다시 확인해 주세요.');
-      if(sourceConflict(club,matches[0],reviewId,options))throw Error('다른 평가로 갱신된 점수입니다. 이전 평가로 덮어쓸 수 없습니다. 갱신 이후 시작한 평가를 사용해 주세요.');
+      const member=reviewedMember(club,item.original,options.kind==='team-event');
+      if(seen.has(item.id)||!same(member,item.original))throw Error('명부가 변경됐습니다. 결과를 다시 확인해 주세요.');
+      if(sourceConflict(club,member,reviewId,options))throw Error('다른 평가로 갱신된 점수입니다. 이전 평가로 덮어쓸 수 없습니다. 갱신 이후 시작한 평가를 사용해 주세요.');
       seen.add(item.id);
       if(item.skillRating!=null?!Number.isFinite(item.skillRating):(!Number.isInteger(item.step)||Math.abs(item.step)>4))throw Error('보정값을 확인해 주세요.');
-      const member=matches[0],before=profile(member);
+      const before=profile(member);
       if(item.skillRating!=null?item.skillRating===before.skillRating:item.step===before.skillStep)continue;
       const grade={S:7,A:6,B:5,C:4,D:3,E:2}[member.grade];
       if(!grade||!['남','여'].includes(value(member,'gender')))throw Error('회원 정보를 확인해 주세요.');
@@ -74,7 +85,7 @@
     if(!batch||batch.id!==batchId)throw Error('되돌릴 저장 기록이 변경됐습니다.');
     let count=0,skipped=0;
     for(const e of batch.entries){
-      const matches=club.members.filter(m=>m.name===e.after.name);
+      const matches=club.members.filter(m=>m.name===e.after.name&&(!e.sourceKey||sourceKey(m)===e.sourceKey));
       if(matches.length!==1||!same(matches[0],e.after)){skipped++;continue;}
       const source=currentSource(club,matches[0]);
       if(e.afterSource&&(!source||sourceKey(matches[0])!==e.sourceKey||source.reviewId!==e.afterSource.reviewId||source.batchId!==e.afterSource.batchId||source.revision!==e.afterSource.revision)){skipped++;continue;}
@@ -90,6 +101,6 @@
     delete club.skillReview.latest;
     return {state:next,count,skipped};
   }
-  const api={same,profile,sameIdentity,reviewBaselines,baseline,currentSource,sourceConflict,prepare,undo};
+  const api={same,profile,sameIdentity,reviewedMember,reviewBaselines,baseline,currentSource,sourceConflict,prepare,undo};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.KokSkillBatch=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

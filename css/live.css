@@ -2305,3 +2305,19 @@ button.team-official-overview-conflict.quiet{
 /* 단말기 맞춤(2026-09-02) */
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;color-scheme:only light;}
 button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-color:transparent;}
+
+/* Gym-side team board: court and player names are the reading targets. */
+@media (min-width: 700px) and (min-height: 600px) and (max-width: 1366px) and (any-pointer: coarse) {
+  body.km-live-page .live-board :is(.current-panel,.next-panel) .live-court{
+    font-size:clamp(1.875rem,3.8vw,2.375rem)!important;
+    line-height:1.15;
+    font-variant-numeric:tabular-nums;
+  }
+  body.km-live-page .live-board :is(.current-panel,.next-panel) .live-player{
+    font-size:clamp(1.625rem,3.65vw,2.125rem)!important;
+    font-weight:800!important;
+    line-height:1.26!important;
+    word-break:keep-all;
+    overflow-wrap:anywhere;
+  }
+}

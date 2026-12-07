@@ -14,7 +14,7 @@
         const age=m.ageGroup==='60대'?'60대+':m.ageGroup;
         if(!['20대','30대','40대','50대','60대+'].includes(age))throw Error(m.name+' 님의 연령을 명부에서 확인한 뒤 다시 전달해 주세요.');
         if(m.skillRating!=null&&!Number.isFinite(m.skillRating))throw Error('실력 점수를 확인해 주세요.');
-        return {...(Number.isFinite(m.skillRating)?{skillRating:m.skillRating}:{}),name:m.name.trim(),grade:m.grade,gender:['여','F'].includes(m.gender)?'여':'남',ageGroup:age,level:m.level,skillStep:step,isClubOfficial:m.isClubOfficial===true};
+        return {...(m.membershipStatus==='withdrawn'?{membershipStatus:'withdrawn'}:{}),...(typeof m.bandName==='string'&&m.bandName.trim()?{bandName:m.bandName.trim()}:{}),...(Number.isFinite(m.skillRating)?{skillRating:m.skillRating}:{}),name:m.name.trim(),grade:m.grade,gender:['여','F'].includes(m.gender)?'여':'남',ageGroup:age,level:m.level,skillStep:step,isClubOfficial:m.isClubOfficial===true};
       })};
     });
   }
@@ -28,7 +28,7 @@
         const suffix=' (받은 명부'+(n===1?'':' '+n)+')';
         name=base.slice(0,80-suffix.length)+suffix;n++;
       }
-      clubs.push({id:'club_'+uuid(),name,members:club.members.map((m,mi)=>({...m,memberId:'member_'+uuid(),isClubOfficial:officials.has(ci+':'+mi)}))});
+      clubs.push({id:'club_'+uuid(),name,members:club.members.map((m,mi)=>({...m,memberId:'member_'+uuid(),isClubOfficial:m.membershipStatus!=='withdrawn'&&officials.has(ci+':'+mi)}))});
     });
     return {...current,_lvVersion:2,clubs};
   }
@@ -87,10 +87,10 @@
     incoming.forEach((c,ci)=>{
       node('h3',c.name+' · '+c.members.length+'명',list);
       c.members.forEach((m,mi)=>{
-        const label=node('label','',list),box=node('input','',label);box.type='checkbox';box.setAttribute('aria-label',m.name+' 임원');
+        const label=node('label','',list),box=node('input','',label);box.type='checkbox';box.disabled=m.membershipStatus==='withdrawn';box.setAttribute('aria-label',m.name+' 임원');
         box.onchange=()=>{if(box.checked)choices.add(ci+':'+mi);else choices.delete(ci+':'+mi);};
         const profile=node('span','',label);node('b',m.name,profile);
-        node('small',m.gender+' · '+m.ageGroup+' · '+m.grade+'급 · 보정 '+(m.skillStep*0.2).toFixed(1)+(m.isClubOfficial?' · 이전 임원':''),profile);
+        node('small',(m.membershipStatus==='withdrawn'?'탈퇴 · ':'')+m.gender+' · '+m.ageGroup+' · '+m.grade+'급 · 보정 '+(m.skillStep*0.2).toFixed(1)+(m.isClubOfficial?' · 이전 임원':''),profile);
       });
     });
     const status=node('p','',d);status.setAttribute('role','status');

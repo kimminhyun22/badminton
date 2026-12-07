@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.816';
+const APP_VERSION = '1.10.817';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -3051,12 +3051,12 @@ function dailyImportRoster(){
   // 명부가 비어도 모달은 연다 — 직접 입력 폼을 뺀 뒤로 게스트 폼이 유일한 등록 입구다
   // (실전 전 UX 감사 2026-09-02: 새 기기·새 클럽에서 등록할 길이 막히던 회귀).
   // 기본 클럽은 오늘 세션 클럽(이름 일치) → 회원 있는 첫 클럽 순.
-  const all=(rosters.clubs||[]);
-  const sessionIdx=all.findIndex(c=>_dailySessionClubName&&String(c?.name||'').trim()===String(_dailySessionClubName).trim()&&(c.members||[]).length);
+  const all=rosters.clubs||[];
+  const sessionIdx=all.findIndex(c=>_dailySessionClubName&&String(c?.name||'').trim()===String(_dailySessionClubName).trim()&&(c.members||[]).some(m=>m.membershipStatus!=='withdrawn'));
   const preferred=_dailyRosterBridge()?.preferredClubIndex?.(all,_dailyPlayers,{
     clubName:_dailySessionClubName,clubId:localStorage.getItem(RSVP_CLUB_KEY)||''
   });
-  _dailyImportClubIdx=Number.isInteger(preferred)?preferred:(sessionIdx>=0?sessionIdx:all.findIndex(c=>(c.members||[]).length));
+  _dailyImportClubIdx=Number.isInteger(preferred)?preferred:(sessionIdx>=0?sessionIdx:all.findIndex(c=>(c.members||[]).some(m=>m.membershipStatus!=='withdrawn')));
   _dailyImportSort='name';
   ['name','gender'].forEach(m=>{
     const btn=document.getElementById('disb-'+m);
@@ -3095,8 +3095,8 @@ function dailyOpenImageImport(){
     return;
   }
   window.KokMatchDailyImageImport.open({
-    clubId:club.id||'',clubName:club.name||'',roster:club.members||[],
-    clubs:(rosters.clubs||[]).filter(item=>(item.members||[]).length)
+    clubId:club.id||'',clubName:club.name||'',roster:(club.members||[]).filter(m=>m.membershipStatus!=='withdrawn'),
+    clubs:_rsvpClubs()
   });
 }
 async function dailyApplyImageImportResult(payload){
@@ -3107,6 +3107,11 @@ async function dailyApplyImageImportResult(payload){
   if(payloadClubIndex>=0)_dailyImportClubIdx=payloadClubIndex;
   const club=clubs[_dailyImportClubIdx];
   if(!club)return;
+  const withdrawn=new Set((club.members||[]).filter(m=>m.membershipStatus==='withdrawn').map(m=>m.name));
+  if((payload?.members||[]).some(row=>withdrawn.has(row.name))){
+    alert('캡처를 확인하는 동안 탈퇴 처리된 회원이 있습니다. 최신 명부로 참가자를 다시 선택해 주세요.');
+    return;
+  }
   const seen=new Set();
   const rows=[...(payload?.members||[]),...(payload?.guests||[])].filter(row=>{
     const key=String(row?.name||'').replace(/\s+/g,'').toLocaleLowerCase('ko-KR');
@@ -6309,7 +6314,7 @@ function dailyRenderAdminAlerts(){
   // 세션 클럽 기록이 없는 라이브(기록 도입 전에 만든 세션): 임원 화면 명부가
   // 추정 클럽으로 열립니다. 추정을 더 쌓는 대신 관리자가 버튼 한 번으로 확정
   // (2026-08-13 실전: "임원화면 명부에서 불러오기 여전히 미르클럽만 나오네").
-  const rosterClubs=(rosters.clubs||[]).filter(c=>(c.members||[]).some(m=>m&&m.name));
+  const rosterClubs=(rosters.clubs||[]).filter(c=>(c.members||[]).some(m=>m?.name&&m.membershipStatus!=='withdrawn'));
   if(_dailyCheckinId&&!_dailySessionClubName&&rosterClubs.length>1){
     alerts.push({
       cls:'warn',
@@ -6421,7 +6426,7 @@ function dailyRenderStartGuide(){
   // 명부가 비어 있으면 등록 전에 명부부터 — 길을 안내한다 (UX 감사 2026-09-02).
   const preArrival=_dailyHeadcountInfo().preArrival;
   const awaitingArrival=!playerCount&&preArrival>0;
-  const rosterEmpty=!((typeof rosters!=='undefined'&&rosters?.clubs)||[]).some(c=>(c.members||[]).length);
+  const rosterEmpty=!((typeof rosters!=='undefined'&&rosters?.clubs)||[]).some(c=>(c.members||[]).some(m=>m.membershipStatus!=='withdrawn'));
   const sub=playerCount
     ?'명단을 확인하고 「대진 게시」를 누르세요. 게시할 때 계속 뛰는 경기만 먼저 등록합니다.'
     :awaitingArrival
@@ -7387,7 +7392,7 @@ function _dailyRenderReconcileBanner(){
 function _dailyStrippedOfficials(){
   const officialNames=new Set();
   (rosters?.clubs||[]).forEach(club=>(club.members||[]).forEach(m=>{
-    if(m?.isClubOfficial&&m.name)officialNames.add(String(m.name).trim());
+    if(m?.isClubOfficial&&m.membershipStatus!=='withdrawn'&&m.name)officialNames.add(String(m.name).trim());
   }));
   if(!officialNames.size)return [];
   return _dailyPlayers.filter(p=>p&&!p.isGuest&&!p.isClubOfficial&&officialNames.has(String(p.name||'').trim()));
@@ -7759,7 +7764,7 @@ function _dailyStartOperatorHeartbeat(){
   },DAILY_OPERATOR_HEARTBEAT_MS);
 }
 function _dailyOfficialArrivalRoster(){
-  const clubs=(rosters.clubs||[]).filter(club=>(club.members||[]).some(member=>member&&member.name));
+  const clubs=(rosters.clubs||[]).filter(club=>(club.members||[]).some(member=>member?.name&&member.membershipStatus!=='withdrawn'));
   if(!clubs.length)return null;
   // 최초 선수 등록에 쓴 클럽이 기록돼 있으면 그게 답입니다 — 겹침 추정은
   // 두 클럽 회원이 섞여 뛰는 날 뒤집힙니다(2026-08-11 실전: 미르 회원이 많아
@@ -7774,7 +7779,7 @@ function _dailyOfficialArrivalRoster(){
     const memberIds=new Set();
     const memberNames=new Set();
     (club.members||[]).forEach(member=>{
-      if(!member?.name)return;
+      if(!member?.name||member.membershipStatus==='withdrawn')return;
       const profile={...member,club:clubName||member.club||''};
       memberIds.add(member.memberId||_rsvpMemberId(profile));
       memberNames.add(_rsvpNameKey(member.name));
@@ -7795,7 +7800,7 @@ function _dailyOfficialArrivalRosterProfile(memberId){
   if(!club||!memberId)return null;
   const clubName=club.name||'';
   const member=(club.members||[]).find(item=>{
-    if(!item?.name)return false;
+    if(!item?.name||item.membershipStatus==='withdrawn')return false;
     const profile={...item,club:clubName||item.club||''};
     return String(item.memberId||_rsvpMemberId(profile))===String(memberId);
   });
@@ -7829,13 +7834,13 @@ function _dailyOfficialArrivalCandidates(){
       registrationCancelled:player.registrationCancelled===true
     }));
   const primary=_dailyOfficialArrivalRoster();
-  const clubs=(rosters.clubs||[]).filter(club=>(club.members||[]).some(member=>member&&member.name));
+  const clubs=(rosters.clubs||[]).filter(club=>(club.members||[]).some(member=>member?.name&&member.membershipStatus!=='withdrawn'));
   const ordered=primary?[primary,...clubs.filter(club=>club!==primary)]:clubs;
   const seenNames=new Set(candidates.map(c=>_rsvpNameKey(c.name)));
   ordered.forEach(club=>{
     const clubName=String(club?.name||'');
     (club.members||[]).forEach(member=>{
-      if(!member?.name)return;
+      if(!member?.name||member.membershipStatus==='withdrawn')return;
       const nameKey=_rsvpNameKey(member.name);
       if(seenNames.has(nameKey))return;
       const profile={...member,club:clubName||member.club||''};
@@ -10458,7 +10463,9 @@ function _rsvpNameKey(name){
   return String(name||'').replace(/\s+/g,'').toLowerCase();
 }
 function _rsvpClubs(){
-  return (rosters.clubs||[]).filter(c=>(c.members||[]).length);
+  return (rosters.clubs||[])
+    .map(club=>({...club,members:(club.members||[]).filter(m=>m.membershipStatus!=='withdrawn')}))
+    .filter(club=>club.members.length);
 }
 function _rsvpSelectedSource(){
   const clubs=_rsvpClubs();
@@ -11027,7 +11034,8 @@ function renderDailyImportMembers(){
   const club=(rosters.clubs||[])[_dailyImportClubIdx];
   const el=document.getElementById('dailyImportMemberList');
   if(!el)return;
-  const hasMembers=!!club?.members?.length;
+  const indexed=(club?.members||[]).map((m,i)=>({...m,_origIdx:i})).filter(m=>m.membershipStatus!=='withdrawn');
+  const hasMembers=!!indexed.length;
   document.getElementById('dailyImportCapture').hidden=!hasMembers;
   document.getElementById('dailyImportInstructions').hidden=!hasMembers;
   if(!club){
@@ -11049,14 +11057,13 @@ function renderDailyImportMembers(){
   });
   // 명부 밖 도착 전 선수(게스트·직접 추가)도 같은 목록에서 도착 처리합니다.
   // 목록에 없으면 일괄 도착에서 빠져 게스트만 따로 챙겨야 합니다.
-  const rosterNames=new Set((club?.members||[]).map(m=>m.name));
+  const rosterNames=new Set(indexed.map(m=>m.name));
   const extras=_dailyPlayers.filter(p=>isPre(p)&&!rosterNames.has(p.name));
-  if((!club||!(club.members||[]).length)&&!extras.length){
+  if(!hasMembers&&!extras.length){
     el.innerHTML='<div class="dir-empty">이 클럽에 등록된 회원이 없습니다</div>';
     dailyUpdateImportSelection();
     return;
   }
-  const indexed=(club?.members||[]).map((m,i)=>({...m,_origIdx:i}));
   if(_dailyImportSort==='name'){
     indexed.sort((a,b)=>a.name.localeCompare(b.name,'ko'));
   }else if(_dailyImportSort==='gender'){
@@ -11240,7 +11247,8 @@ async function importDailySelected(){
         const p=_dailyPlayers.find(x=>String(x.id)===v.slice(2));
         return p?{name:p.name,grade:p.grade,gender:_dailyGenderLabel(p.gender),ageGroup:p.ageGroup,club:p.club,memberId:p.memberId||'',isGuest:p.isGuest,_playerRow:true}:null;
       }
-      return club.members[parseInt(v)];
+      const member=club.members[parseInt(v)];
+      return member?.membershipStatus==='withdrawn'?null:member;
     })
     .filter(Boolean);
   if(!sel.length){alert('선수를 1명 이상 선택해주세요.');return;}
@@ -11445,7 +11453,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.816&from=daily';
+  location.href='team.html?v=1.10.817&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}
@@ -16640,26 +16648,29 @@ function loadRosters(){
 }
 function saveRosters(){
   try{localStorage.setItem(ROSTER_KEY,JSON.stringify({...rosters,_lvVersion:LV_VERSION}));}catch(e){}
-  _dailySyncPlayerRolesFromRoster();
+  _dailySyncPlayerRolesFromRoster(!!(_dailyCheckinId||_dailyOperationStarted||_dailyMatches.length));
+  if(typeof rsvpSyncRosterChange==='function')rsvpSyncRosterChange();
 }
 
-function _dailySyncPlayerRolesFromRoster(){
+function _dailySyncPlayerRolesFromRoster(keepSessionProfile=false){
   if(!_dailyPlayers.length)return false;
   let changed=false;
   _dailyPlayers.forEach(player=>{
     if(!player||player.isGuest)return;
     const profile=window.KokMatchRosterBridge?.resolveMember(rosters.clubs,player,'',_rsvpMemberId);
-    if(!profile)return;
+    if(!profile||profile.membershipStatus==='withdrawn')return;
     const gender=_dailyGender(profile.gender||player.gender);
     const grade=profile.grade||player.grade||'C';
     const next={
       ...(profile.clubId?{clubId:profile.clubId}:{}),memberId:profile.memberId,
       club:profile.club||player.club||'',
       isClubOfficial:!!profile.isClubOfficial,
-      grade,
-      gender,
-      skillRating:Number.isFinite(profile.skillRating)?profile.skillRating:null, level:profile.level??gradeToLevel(grade,_dailyGenderLabel(gender))??player.level??4,
-      ageGroup:profile.ageGroup||player.ageGroup||'40대'
+      ...(keepSessionProfile?{}:{
+        grade,gender,
+        skillRating:Number.isFinite(profile.skillRating)?profile.skillRating:null,
+        level:profile.level??gradeToLevel(grade,_dailyGenderLabel(gender))??player.level??4,
+        ageGroup:profile.ageGroup||player.ageGroup||'40대'
+      })
     };
     Object.keys(next).forEach(key=>{
       if(String(player[key]??'')!==String(next[key]??'')){player[key]=next[key];changed=true;}
@@ -16693,6 +16704,11 @@ function updateClubName(id,name){
   if(c){c.name=name.trim()||'클럽';saveRosters();}
 }
 
+function refreshRosterAfterCapture(data){
+  rosters=data;
+  renderClubList();
+}
+
 function renderClubList(){
   const el=document.getElementById('clubListEl');
   const empty=document.getElementById('rosterEmpty');
@@ -16708,7 +16724,6 @@ function renderClubList(){
     el.innerHTML='';
     if(empty)empty.style.display='';
     if(sortBar)sortBar.style.display='none';
-    if(typeof rsvpSyncRosterChange==='function')rsvpSyncRosterChange();
     return;
   }
   if(empty)empty.style.display='none';
@@ -16724,7 +16739,7 @@ function renderClubList(){
     let indexed=club.members.map((m,mi)=>({...m,_origIdx:mi}));
     if(hasQuery){
       indexed=indexed.filter(m=>{
-        const hay=[m.name,_rosterInitials(m.name),m.grade,m.gender,m.ageGroup,m.isClubOfficial?'클럽 임원':''].join(' ').toLowerCase();
+        const hay=[m.name,_rosterInitials(m.name),m.grade,m.gender,m.ageGroup,m.membershipStatus==='withdrawn'?'탈퇴':m.isClubOfficial?'클럽 임원':''].join(' ').toLowerCase();
         return hay.includes(q);
       });
       if(!indexed.length)return '';
@@ -16736,10 +16751,11 @@ function renderClubList(){
     } else if(_rosterSort==='gender'){
       indexed.sort((a,b)=>genderRank(a.gender)-genderRank(b.gender) || a.name.localeCompare(b.name,'ko'));
     }
-    const countText=hasQuery?`${indexed.length}/${club.members.length}명`:`${club.members.length}명`;
+    const withdrawn=club.members.filter(m=>m.membershipStatus==='withdrawn').length;
+    const countText=hasQuery?`${indexed.length}/${club.members.length}명`:withdrawn?`활동 ${club.members.length-withdrawn}명 · 탈퇴 ${withdrawn}명`:`${club.members.length}명`;
 
     const mrows=indexed.map((m)=>`<div class="club-member-row">
-        <span class="cmr-name">${esc(m.name)}${m.isClubOfficial?'<span class="club-official-badge">임원</span>':''}</span>
+        <span class="cmr-name">${esc(m.name)}${m.membershipStatus==='withdrawn'?'<span class="club-member-withdrawn">탈퇴</span>':m.isClubOfficial?'<span class="club-official-badge">임원</span>':''}</span>
         <span class="cmr-meta"><span class="lv-badge ${GC[m.level]||'lv3'}">${m.grade}</span> ${m.gender} · ${m.ageGroup||'40대'}${Number.isFinite(m.skillRating)?' · 실력 '+(m.skillRating+5).toFixed(2):''}</span>
         <button class="cmr-edit" onclick="editMember('${club.id}',${m._origIdx})" title="수정">✏</button>
         <button class="cmr-del" onclick="deleteMember('${club.id}',${m._origIdx})" title="삭제">✕</button>
@@ -16765,7 +16781,6 @@ function renderClubList(){
     </div>`;
   }).filter(Boolean);
   el.innerHTML=cards.length?cards.join(''):`<div class="dir-empty" style="padding:18px;font-size:.78rem;">검색 결과가 없습니다.</div>`;
-  if(typeof rsvpSyncRosterChange==='function')rsvpSyncRosterChange();
 }
 
 function openAddMemberModal(clubId){
@@ -16907,7 +16922,7 @@ function renderImportMembers(){
   const club=rosters.clubs[_importClubIdx];
   const el=document.getElementById('importMemberList');
   if(!el)return;
-  if(!club||!club.members.length){
+  if(!club?.members.some(m=>m.membershipStatus!=='withdrawn')){
     el.innerHTML='<div class="dir-empty">이 클럽에 등록된 회원이 없습니다</div>';
     return;
   }
@@ -16923,7 +16938,7 @@ function renderImportMembers(){
   const firstRender=prevChecked.size===0&&!el.querySelector('.import-chk');
 
   // 원본 인덱스 보존 후 정렬
-  const indexed=club.members.map((m,i)=>({...m,_origIdx:i}));
+  const indexed=club.members.map((m,i)=>({...m,_origIdx:i})).filter(m=>m.membershipStatus!=='withdrawn');
   if(_importSort==='name'){
     indexed.sort((a,b)=>a.name.localeCompare(b.name,'ko'));
   } else if(_importSort==='gender'){
@@ -16980,7 +16995,7 @@ function importSelected(){
   const club=rosters.clubs[_importClubIdx];
   if(!club)return;
   const chks=document.querySelectorAll('.import-chk:not(:disabled)');
-  const sel=[...chks].filter(c=>c.checked).map(c=>club.members[parseInt(c.value)]).filter(Boolean);
+  const sel=[...chks].filter(c=>c.checked).map(c=>club.members[parseInt(c.value)]).filter(m=>m&&m.membershipStatus!=='withdrawn');
   if(!sel.length){alert('선수를 1명 이상 선택해주세요.');return;}
   let added=0,skipped=0;
   sel.forEach(m=>{
@@ -17081,12 +17096,12 @@ function importRosters(evt){
 /* ── 구글 시트 CSV 내보내기 (외부 라이브러리 불필요) ── */
 function exportRostersXLSX(){
   if(!rosters.clubs.length){alert('내보낼 클럽이 없습니다.');return;}
-  const rows=[['클럽명','이름','급수','성별','클럽임원','실력보정']];
+  const rows=[['클럽명','이름','급수','성별','클럽임원','실력보정','회원상태','밴드 이름']];
   rosters.clubs.forEach(club=>{
     if(!club.members.length){
       rows.push([club.name,'','','','']);
     } else {
-      club.members.forEach(m=>rows.push([club.name,m.name,m.grade,m.gender,m.isClubOfficial?'Y':'',rosterSkillStep(m.skillStep)]));
+      club.members.forEach(m=>rows.push([club.name,m.name,m.grade,m.gender,m.isClubOfficial?'Y':'',rosterSkillStep(m.skillStep),m.membershipStatus==='withdrawn'?'탈퇴':'활동',m.bandName||'']));
     }
   });
   // RFC 4180 CSV + UTF-8 BOM (구글시트/엑셀 한글 깨짐 방지)
@@ -17129,7 +17144,9 @@ function importRostersXLSX(evt){
         grade:_findCol(hdr,['급수','grade','등급']),
         gender:_findCol(hdr,['성별','gender','sex']),
         official:_findCol(hdr,['클럽임원','임원','official','clubofficial']),
-        skill:_findCol(hdr,['실력보정','skillstep'])
+        skill:_findCol(hdr,['실력보정','skillstep']),
+        membership:_findCol(hdr,['회원상태','membershipstatus']),
+        bandName:_findCol(hdr,['밴드 이름','bandname'])
       };
       if(ci.club<0)ci.club=0;if(ci.name<0)ci.name=1;
       if(ci.grade<0)ci.grade=2;if(ci.gender<0)ci.gender=3;
@@ -17152,7 +17169,9 @@ function importRostersXLSX(evt){
         const isClubOfficial=['y','yes','1','true','임원','운영임원'].includes(officialRaw);
         if(!imported[clubName])imported[clubName]=[];
         if(!imported[clubName].some(m=>m.name===name))
-          imported[clubName].push({name,grade:validGrade,gender:validGender,level,skillStep,isClubOfficial});
+          imported[clubName].push({name,grade:validGrade,gender:validGender,level,skillStep,isClubOfficial,
+            ...(['탈퇴','withdrawn'].includes((row[ci.membership]||'').trim())?{membershipStatus:'withdrawn'}:{}),
+            ...((row[ci.bandName]||'').trim()?{bandName:row[ci.bandName].trim()}:{})});
       }
       const clubNames=Object.keys(imported);
       if(!clubNames.length){
@@ -17553,7 +17572,7 @@ window.addEventListener('DOMContentLoaded', () => {
   dailyApplyParticipantHandoff();
   dailyApplyTeamResetReturn();
   _dailyTryRestoreAug3Preparation();
-  _dailySyncPlayerRolesFromRoster();
+  _dailySyncPlayerRolesFromRoster(!!(_dailyCheckinId||_dailyOperationStarted||_dailyMatches.length));
   dailyApplyReviewSample();
   dailyResumeCheckin().catch(()=>{});
   dailyRender();

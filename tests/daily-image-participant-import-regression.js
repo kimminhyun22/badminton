@@ -86,8 +86,21 @@ assert(index.includes('id="dailyCaptureInput"')&&index.includes('multiple')&&ind
   '관리자 참가자 모달에 여러 캡처 선택과 분석 입구가 있어야 합니다.');
 assert(index.indexOf('id="dailyImportClubTabs"')<index.indexOf('id="dailyImportCapture"'),
   '캡처 등록 전에 비교할 클럽을 먼저 선택할 수 있어야 합니다.');
-assert(daily.includes("clubs:(rosters.clubs||[]).filter")&&source.includes('잘못 골라도 분석 후 가장 잘 맞는 명부를 찾습니다.'),
-  '분석창은 모든 저장 명부를 받아 잘못 선택한 클럽을 보정해야 합니다.');
+// Exercise the actual modal entry. The initially selected club can be wrong.
+const archived={...roster[0],name:'E2E탈퇴',membershipStatus:'withdrawn'};
+const clubs=[{id:'e2e-first',name:'E2E선택클럽',members:[archived,wrongRoster[0]]},
+  {id:'e2e-second',name:'E2E다른클럽',members:[archived,roster[0]]}];
+let opened;
+const captureContext={rosters:{clubs},_dailyImportClubIdx:0,_dailyCanChangeRoster:()=>true,
+  window:{KokMatchDailyImageImport:{open:options=>{opened=options;}}}};
+vm.runInNewContext(daily.slice(daily.indexOf('function _rsvpClubs('),daily.indexOf('function _rsvpSelectedSource('))+
+  daily.slice(daily.indexOf('function dailyOpenImageImport('),daily.indexOf('async function dailyApplyImageImportResult('))+
+  'dailyOpenImageImport()',captureContext);
+assert.deepStrictEqual(Array.from(opened.roster,m=>m.name),[wrongRoster[0].name]);
+assert.deepStrictEqual(Array.from(opened.clubs,c=>[c.id,Array.from(c.members,m=>m.name)]),
+  [['e2e-first',[wrongRoster[0].name]],['e2e-second',[roster[0].name]]],
+  '분석창은 선택했던 클럽과 다른 클럽의 현재 회원도 비교할 수 있어야 합니다.');
+assert(source.includes('잘못 골라도 분석 후 가장 잘 맞는 명부를 찾습니다.'));
 assert(source.includes('function confidentRoster(')&&source.includes('daily-capture-roster-match')&&source.includes('setClub(value)'),
   '명확한 최다 일치 명부는 자동 선택하고 애매할 때는 명부별 일치 수를 보고 바꿀 수 있어야 합니다.');
 assert(source.includes('clubId:state.clubId,clubName:state.clubName')&&daily.includes('payloadClubIndex>=0'),

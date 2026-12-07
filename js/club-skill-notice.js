@@ -5,6 +5,11 @@
   const mode=location.pathname.endsWith('team.html')?'team':'daily';
   let refreshing=false;
   const same=(a,b)=>a&&b&&['name','grade','gender','ageGroup','level','skillStep'].every(k=>String(a[k]??(k==='skillStep'?0:''))===String(b[k]??(k==='skillStep'?0:'')));
+  function reviewedMember(club,original){
+    if(window.KokSkillBatch?.reviewedMember)return window.KokSkillBatch.reviewedMember(club,original);
+    const sameName=(club?.members||[]).filter(m=>m.name===original?.name);
+    return sameName.length===1&&sameName[0].membershipStatus!=='withdrawn'&&(!original.memberId||sameName[0].memberId===original.memberId)?sameName[0]:null;
+  }
   function paint(){
     const all=read(KEY,[]),now=Date.now();
     const entries=all.filter(l=>!l.eventId&&!l.supersededBy&&l.readyCount>0&&now-l.createdAt<37*86400000);
@@ -48,7 +53,7 @@
         current.readyCount=data.result.proposals.filter(p=>{
           const club=read('badminton_rosters_v1',{}).clubs?.find(c=>c.id===l.clubId);
           const original=l.snapshots?.[Number(p.id.slice(1))];
-          const member=club?.members?.find(m=>m.name===p.name);
+          const member=reviewedMember(club,original);
           if(window.KokSkillBatch?.sourceConflict(club,member,l.id,{createdAt:l.createdAt}))return false;
           if(p.basis)return p.ready&&window.KokSkillBatch?.same(member,p.basis)&&window.KokSkillBatch?.sameIdentity(original,member);
           const baseline=window.KokSkillBatch?.baseline(club,l.id,p.id,member);
@@ -89,9 +94,11 @@
     }
     if(!Number.isInteger(proposal.step)||Math.abs(proposal.step)>4)return;
     const club=rosters.clubs.find(c=>c.id===proposal.clubId);
-    const idx=club?.members.findIndex(m=>m.name===proposal.original?.name)??-1;
-    const persisted=read('badminton_rosters_v1',{}).clubs?.find(c=>c.id===proposal.clubId)?.members?.find(m=>m.name===proposal.original?.name);
-    if(idx<0||!same(club.members[idx],proposal.original)||!same(persisted,proposal.original)){
+    const member=reviewedMember(club,proposal.original);
+    const idx=club?.members.indexOf(member)??-1;
+    const savedClub=read('badminton_rosters_v1',{}).clubs?.find(c=>c.id===proposal.clubId);
+    const persisted=reviewedMember(savedClub,proposal.original);
+    if(idx<0||!same(member,proposal.original)||!same(persisted,proposal.original)){
       alert('명부 정보가 바뀌었습니다. 새 명부로 미세조정을 다시 확인해 주세요.');return;
     }
     const own=read(KEY,[]).find(l=>l.id===proposal.reviewId&&l.clubId===proposal.clubId);

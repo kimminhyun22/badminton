@@ -385,3 +385,113 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
   color:var(--ui-green);font-size:14px;line-height:1.4;overflow-wrap:anywhere;
 }
 #officialStatusControls[hidden],#officialStatusNotice[hidden]{display:none}
+.club-member-withdrawn {
+  display: inline-block;
+  margin-inline-start: 5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #eef1ef;
+  color: #516057;
+  vertical-align: middle;
+  font-size: .72rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+/* Courtside tablet boards. Keep each doubles pair in one column as names grow. */
+@media (min-width: 700px) and (min-height: 600px) and (max-width: 1366px) and (any-pointer: coarse) {
+  :is(#dailyMatchList, #dailyUrgentBox, #eventPanel) {
+    --court-label-size: 2.25rem;
+    --active-name-size: 1.875rem;
+    --next-name-size: 1.75rem;
+  }
+  @media (min-width: 1000px) {
+    :is(#dailyMatchList, #dailyUrgentBox, #eventPanel) {
+      --court-label-size: 2.5rem;
+      --active-name-size: 2rem;
+      --next-name-size: 1.875rem;
+    }
+  }
+  @media (min-width: 1150px) {
+    :is(#dailyMatchList, #dailyUrgentBox, #eventPanel) {
+      --court-label-size: 2.75rem;
+      --active-name-size: 2.25rem;
+      --next-name-size: 2rem;
+    }
+  }
+  #dailyMatchList .daily-court-grid,
+  #eventPanel .event-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(315px, 42%)), 1fr));
+    align-items: start;
+  }
+  #eventPanel .event-row { height: auto; }
+  #eventPanel .event-row.event-active { row-gap: 6px; }
+  #eventPanel .event-active-pair { padding-block: 0; }
+  #eventPanel .event-active-player.replaceable { padding-block: 1px; }
+  #dailyMatchList .daily-court-title,
+  #eventPanel .event-court-badge b {
+    font-size: var(--court-label-size);
+    line-height: 1.12;
+    font-variant-numeric: tabular-nums;
+  }
+  #eventPanel .event-court-badge { min-width: 60px; min-height: 66px; }
+  #dailyMatchList .daily-court-head { align-items: center; }
+  #dailyMatchList .daily-court-title-btn { min-height: 44px; }
+  #dailyMatchList .daily-active-player,
+  #dailyUrgentBox .daily-next-player,
+  #eventPanel :is(.event-active-player, .event-next-player) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    min-height: 44px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    word-break: normal;
+    text-align: center;
+    font-weight: 750;
+    line-height: 1.25;
+  }
+  #dailyMatchList .daily-active-player,
+  #eventPanel .event-active-player {
+    /* Member-page fitting can leave an inline phone font size after rotation. */
+    font-size: var(--active-name-size) !important;
+  }
+  #dailyUrgentBox .daily-next-player,
+  #eventPanel .event-next-player {
+    font-size: var(--next-name-size) !important;
+  }
+  #dailyUrgentBox .daily-next-pair,
+  #eventPanel .event-next-pair {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+    gap: 2px;
+  }
+  #dailyUrgentBox .daily-next-rank,
+  #eventPanel .event-row.next .event-rank-badge {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 2px;
+    width: auto;
+    min-width: 54px;
+    height: auto;
+    min-height: 58px;
+    padding: 4px 8px;
+    border-radius: 12px;
+    font-size: 28px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+  #dailyUrgentBox .daily-next-rank::after,
+  #eventPanel .event-row.next .event-rank-badge::after {
+    content: "순위";
+    font-size: 12px;
+    line-height: 1.2;
+  }
+}

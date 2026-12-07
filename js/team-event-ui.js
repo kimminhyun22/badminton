@@ -15,7 +15,7 @@
   function capture(){
     if(_directPlayers.length<4)throw Error('참가자를 4명 이상 등록한 뒤 밸런스게임을 준비해 주세요.');
     _rsvpSyncImportedPlayersFromRoster();
-    const clubs=_rsvpClubs(),selected=clubs.find(c=>c.id===_rsvpSelectedSource());
+    const clubs=_rsvpClubs(true),selected=clubs.find(c=>c.id===_rsvpSelectedSource());
     const bindings={},evaluators=new Map(),subjects=[];
     for(const p of _directPlayers){
       _teamEnsureMemberId(p);
@@ -32,7 +32,7 @@
     const clubIds=new Set(Object.values(bindings).map(b=>b.clubId));
     if(selected)clubIds.add(selected.id);
     for(const club of clubs.filter(c=>clubIds.has(c.id)))for(const m of club.members||[]){
-      if(!m.name)continue;
+      if(!m.name||m.membershipStatus==='withdrawn')continue;
       const p={...m,clubId:club.id,club:club.name,memberId:m.memberId||_rsvpMemberId({name:m.name,club:club.name})};
       evaluators.set(E.key(p),{memberKey:E.key(p),name:m.name});
     }

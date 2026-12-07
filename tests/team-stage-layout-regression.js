@@ -188,8 +188,16 @@ assert(html.includes('<details class="team-direct-add" id="teamDirectAddBox">') 
 assert(/<summary>＋ 직접 추가/.test(html), '직접 추가를 여는 요약 줄이 있어야 합니다.');
 assert(html.indexOf('openImportModal()') < html.indexOf('teamDirectAddBox'),
   '명부에서 불러오기가 직접 추가보다 먼저 와야 합니다(기본 경로).');
-assert(src.includes("document.getElementById('teamDirectAddBox').open=!rosters.clubs[_importClubIdx]?.members?.length;"),
-  '명부가 비어 직접 추가가 유일한 길일 때만 자동으로 펼쳐야 합니다.');
+const beginImport = cut('function beginTeamImport(', 'function openImportModal(');
+for(const [members,directOpen] of [[[],true],[[{membershipStatus:'withdrawn'}],true],
+  [[{membershipStatus:'withdrawn'},{name:'E2E활동'}],false]]) {
+  const elements={teamImportQuery:{},teamDirectStatus:{},teamDirectAddBox:{},importModal:{showModal(){this.open=true;}}};
+  const context={document:{getElementById:id=>elements[id]},rosters:{clubs:[{members}]},_importClubIdx:0,
+    _importSelections:new Map(),renderImportTabs(){},setImportSort(){}};
+  vm.runInNewContext(beginImport+'beginTeamImport()',context);
+  assert.strictEqual(elements.teamDirectAddBox.open,directOpen,'선택 가능한 현재 회원이 없을 때만 직접 추가를 펼칩니다.');
+  assert.strictEqual(elements.importModal.open,true);
+}
 assert(!html.includes('id="teamImportDailyRosterBtn"')&&src.includes('function teamApplyParticipantHandoff()'),
   '민턴LIVE 명단 수동 가져오기 대신 공통 참가자 자동 승계를 사용해야 합니다.');
 assert(css.includes('.team-direct-add summary{') && css.includes('min-height:44px'),
