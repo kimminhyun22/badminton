@@ -35,7 +35,7 @@ const elements={strong:{},p:{},small:{}};
 const box={hidden:true,querySelector:key=>elements[key]};
 const state={
   document:{getElementById:id=>id==='dailyLongWaitNotice'?box:null}, DailyWaitPriority:{notice},
-  _dailyPlayers:players, _dailyQueue:data.next, _dailyReservations:data.reservations,
+  _dailyPlayers:players, _dailyMatches:[], _dailyQueue:data.next, _dailyReservations:data.reservations,
   _dailyActiveMatches:()=>data.active, _dailyNow:()=>now, _dailyTeamMode:false,
   _dailyOperationStartedAt:start, _dailyOperationStarted:true, _dailyPaused:false, _dailyFinishMode:false,
 };

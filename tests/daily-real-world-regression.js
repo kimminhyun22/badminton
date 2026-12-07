@@ -62,7 +62,9 @@ assert(dailySrc.includes("if(m.type==='혼복')p.mixedGames=(p.mixedGames||0)+1"
 assert(dailySrc.includes('_dailyRebuildLiveTypeCounts();'),'기존 저장본을 불러올 때 완료 대진으로 혼복 횟수를 복구해야 합니다.');
 assert(dailySrc.includes('const DAILY_FAIR_FORCE_GAP=1;'),'1경기 기회 차부터 부족 선수를 정상 품질 대진에 강제 포함해야 합니다.');
 assert(dailySrc.includes('const DAILY_FAIR_CORRECTION_GAP=1.5;'),'파트너 급수 완화는 1.5경기 차부터만 허용해야 합니다.');
-assert(dailySrc.includes('pick(eligible.length>=8,urgent.id,candidates,companion)'),'부족 선수와 맞는 조합은 상위 22명뿐 아니라 전체 대기자에서 찾아야 합니다.');
+assert(dailySrc.includes('possiblePeers(urgent,eligible,effLevel') &&
+  dailySrc.includes('pick(eligible.length>=8,urgent.id,candidates,requiredPeers,!!companion)'),
+  '부족 선수와 함께 뛸 수 있는 후보는 전체 대기자에서 찾고 보존할 동반자를 포함해야 합니다.');
 assert(dailySrc.includes('_dailyFairGap(urgent)>=DAILY_FAIR_CORRECTION_GAP'),'정상 품질 대진을 먼저 찾고 별도 보정 기준에 도달한 경우에만 급수 제한을 완화해야 합니다.');
 
 const rebuildCalls=[];

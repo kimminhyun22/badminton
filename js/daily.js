@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.813';
+const APP_VERSION = '1.10.814';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -886,17 +886,17 @@ function _dailyReservationMatchFromTeams(r,t1,t2){
     reservationMode:r.mode||''
   };
 }
-function _dailyReservationToQueueItem(r,excludeIds){
-  if(!r||_dailyQueue.some(q=>q.reservationId===r.id))return null;
+function _dailyReservationToQueueItem(r,excludeIds,ahead){
+  if(!r||ahead.some(q=>q.reservationId===r.id))return null;
   const team1=(r.team1||[]).map(_dailyPlayer).filter(Boolean);
   if(team1.length!==2||team1[0].id===team1[1].id)return null;
-  if(team1.some(p=>excludeIds.has(p.id)||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId))return null;
+  if(team1.some(p=>excludeIds.has(p.id)||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId||p.registrationCancelled))return null;
   if(r.mode==='match'){
     const team2=(r.team2||[]).map(_dailyPlayer).filter(Boolean);
     if(team2.length!==2)return null;
     const all=[...team1,...team2];
     if(new Set(all.map(p=>p.id)).size!==4)return null;
-    if(all.some(p=>excludeIds.has(p.id)||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId))return null;
+    if(all.some(p=>excludeIds.has(p.id)||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId||p.registrationCancelled))return null;
     const m=_dailyReservationMatchFromTeams(r,team1,team2);
     if(!m||!_dailyMatchTeamBalanceOk(m))return null;
     const strict=m.type!=='예외'&&_dailyMatchPartnerGapOfficialOk(m);
@@ -910,28 +910,32 @@ function _dailyReservationToQueueItem(r,excludeIds){
       if((a.games||0)!==(b.games||0))return (a.games||0)-(b.games||0);
       return (a.waitFrom||0)-(b.waitFrom||0);
     });
-  let best=null,bestScore=Infinity,bestStrict=false;
+  let best=null,bestScore=Infinity;
+  const consider=(a,b)=>{
+    const opponents=[a,b];
+    if(!_dailySameOpponentShape(team1,opponents))return;
+    const m=_dailyReservationMatchFromTeams(r,team1,opponents);
+    if(!m||m.type==='예외'||!_dailyMatchTeamBalanceOk(m)||!_dailyMatchPartnerGapOfficialOk(m))return;
+    const score=_dailyScoreMatch(m,true)-1200;
+    if(score<bestScore){best=m;bestScore=score;}
+  };
+  const relative=_dailyRelativePlayers(candidates,_dailyOperationStartedAt||_dailyFirstMatchStartedAt(),_dailyEffectiveNow(),ahead);
+  for(const player of relative){
+    for(const other of candidates)if(other!==player)consider(player,other);
+    if(best)return _dailyQueueFromMatch(best,bestScore,true);
+  }
   // Start with the priority window, then consider the remaining opponents only if needed.
   for(let start=0;start<candidates.length;start+=20){
     const end=Math.min(start+20,candidates.length);
-    for(let i=0;i<end-1;i++)for(let j=Math.max(i+1,start);j<end;j++){
-      const team2=[candidates[i],candidates[j]];
-      if(!_dailySameOpponentShape(team1,team2))continue;
-      const m=_dailyReservationMatchFromTeams(r,team1,team2);
-      if(!m||!_dailyMatchTeamBalanceOk(m))continue;
-      const strict=m.type!=='예외'&&_dailyMatchPartnerGapOfficialOk(m);
-      if(!strict)continue;
-      const score=_dailyScoreMatch(m,strict)-1200;
-      if(score<bestScore){best=m;bestScore=score;bestStrict=strict;}
-    }
+    for(let i=0;i<end-1;i++)for(let j=Math.max(i+1,start);j<end;j++)consider(candidates[i],candidates[j]);
     if(best)break;
   }
-  return best?_dailyQueueFromMatch(best,bestScore,bestStrict):null;
+  return best?_dailyQueueFromMatch(best,bestScore,true):null;
 }
-function _dailyBuildReservationQueueItem(excludeIds,onlyId){
+function _dailyBuildReservationQueueItem(excludeIds,onlyId,ahead=_dailyQueue){
   const list=onlyId?_dailyReservations.filter(r=>r.id===onlyId):_dailyReservations;
   for(const r of list){
-    const q=_dailyReservationToQueueItem(r,excludeIds);
+    const q=_dailyReservationToQueueItem(r,excludeIds,ahead);
     if(q)return q;
   }
   return null;
@@ -1655,7 +1659,7 @@ function _dailyCourtAvailable(court,limit){
   return !_dailyActiveMatches().some(m=>m.court===court);
 }
 function _dailyEligible(){
-  let list=_dailyPlayers.filter(p=>DAILY_STATUS[p.status]?.eligible&&!p.currentMatchId);
+  let list=_dailyPlayers.filter(p=>DAILY_STATUS[p.status]?.eligible&&!p.currentMatchId&&!p.registrationCancelled);
   if(_dailyTeamMode)list=list.filter(p=>!!_dailyTeamSide(p));
   return list;
 }
@@ -1672,6 +1676,17 @@ function _dailyFairExpected(p){
 }
 function _dailyFairGap(p){
   return _dailyFairExpected(p)-_dailyFairActual(p);
+}
+function _dailyRelativePlayers(available,startedAt,now,ahead=_dailyQueue){
+  const waiting=available.filter(p=>!p.projectedActive);
+  if(globalThis.DailyWaitPriority?.relativePlayers){
+    return DailyWaitPriority.relativePlayers(waiting,{
+      players:_dailyPlayers,completed:_dailyMatches.filter(m=>m.completedAt&&!m.cancelledAt),
+      active:_dailyActiveMatches(),next:ahead,startedAt,now
+    },_dailyFairGap);
+  }
+  return waiting.filter(p=>_dailyFairGap(p)>=DAILY_FAIR_FORCE_GAP)
+    .sort((a,b)=>_dailyFairGap(b)-_dailyFairGap(a)||_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||(a.waitFrom||0)-(b.waitFrom||0));
 }
 function _dailyFairPriorityBonus(p){
   const gap=Math.max(0,_dailyFairGap(p));
@@ -1712,7 +1727,7 @@ function _dailyIsDeferred(p){
   return false;
 }
 function _dailyStartedWaitingPlayers(){
-  let list=_dailyPlayers.filter(p=>DAILY_STATUS[p.status]?.eligible&&!p.currentMatchId);
+  let list=_dailyPlayers.filter(p=>DAILY_STATUS[p.status]?.eligible&&!p.currentMatchId&&!p.registrationCancelled);
   if(_dailyTeamMode)list=list.filter(p=>!!_dailyTeamSide(p));
   return list;
 }
@@ -1790,10 +1805,11 @@ function _dailyProjectedQueue(extraCount){
   const out=[],used=new Set();
   const target=_dailyQueueCapacity().target;
   const projectedCandidates=_dailyProjectedCandidatePlayers();
-  _dailyQueue.slice(0,target).forEach(q=>_dailyQueueIds(q).forEach(id=>used.add(id)));
+  const ahead=_dailyQueue.slice(0,target);
+  ahead.forEach(q=>_dailyQueueIds(q).forEach(id=>used.add(id)));
   let guard=0;
   while(out.length<extraCount&&guard++<extraCount+4){
-    const q=_dailyBuildQueueItem(used,{candidates:projectedCandidates,expectedOnly:true,allowReservations:false});
+    const q=_dailyBuildQueueItem(used,{candidates:projectedCandidates,expectedOnly:true,allowReservations:false,ahead});
     if(!q)break;
     out.push(q);
     _dailyQueueIds(q).forEach(id=>used.add(id));
@@ -1900,9 +1916,9 @@ function _dailyQueueItemValid(q,used){
   // 무효입니다. 시작 가능 여부는 _dailyQueueItemStartable 이 따로 봅니다 —
   // 이 구분이 없으면 경기 중인 선수가 두 코트에 서거나, 보관 정리가 대진을 지웁니다.
   if(q?.manualComposed===true){
-    return players.every(p=>p&&(DAILY_STATUS[p.status]?.eligible&&!p.currentMatchId||p.status==='playing'||!!p.currentMatchId));
+    return players.every(p=>p&&!p.registrationCancelled&&(DAILY_STATUS[p.status]?.eligible&&!p.currentMatchId||p.status==='playing'||!!p.currentMatchId));
   }
-  if(players.some(p=>!p||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId))return false;
+  if(players.some(p=>!p||p.registrationCancelled||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId))return false;
   if(q.fairnessCorrection&&!players.some(p=>_dailyFairGap(p)>=DAILY_FAIR_CORRECTION_GAP))return false;
   const t1=(q.team1||[]).map(_dailyPlayer),t2=(q.team2||[]).map(_dailyPlayer);
   if(t1.some(p=>!p)||t2.some(p=>!p))return false;
@@ -1959,7 +1975,7 @@ function _dailyBuildQueueItem(excludeIds,options){
   const baseEligible=source.filter(p=>!excludeIds.has(p.id));
   if(baseEligible.length<4)return null;
   if(options.allowReservations!==false){
-    const reserved=_dailyBuildReservationQueueItem(excludeIds);
+    const reserved=_dailyBuildReservationQueueItem(excludeIds,null,options.ahead);
     if(reserved&&(!_dailyTeamMode||_dailyQueueItemValid(reserved,null)))return reserved;
   }
   const heldIds=_dailyReservationHeldIds();
@@ -1973,9 +1989,6 @@ function _dailyBuildQueueItem(excludeIds,options){
   const waitPolicy=globalThis.DailyWaitPriority;
   const startedAt=_dailyOperationStartedAt||_dailyFirstMatchStartedAt();
   const now=_dailyEffectiveNow();
-  const overdue=waitPolicy?.overduePlayers(eligible,startedAt,now,_dailyFairGap)||[];
-  const urgentByGames=eligible.filter(p=>_dailyFairGap(p)>=DAILY_FAIR_FORCE_GAP)
-    .sort((a,b)=>_dailyFairGap(b)-_dailyFairGap(a)||_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||(a.waitFrom||0)-(b.waitFrom||0))[0];
   const ordered=[...eligible].sort((a,b)=>{
     if(!!a.projectedActive!==!!b.projectedActive)return a.projectedActive?1:-1;
     if((a.projectedRank??999)!==(b.projectedRank??999))return (a.projectedRank??999)-(b.projectedRank??999);
@@ -1985,9 +1998,9 @@ function _dailyBuildQueueItem(excludeIds,options){
   });
   const ranked=ordered.slice(0,22);
   let best=null,bestScore=Infinity,strictBest=false;
-  const pick=(avoidExactRepeat,requiredPlayerId,candidates=ranked,companion)=>{
+  const pick=(avoidExactRepeat,requiredPlayerId,candidates=ranked,requiredPeers=[],strictOnly=false)=>{
     best=null;bestScore=Infinity;strictBest=false;
-    for(const four of _dailyCombos(candidates,requiredPlayerId,companion)){
+    for(const four of _dailyCombos(candidates,requiredPlayerId,requiredPeers)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
       const m=_dailyTeamMode
         ? (formTeams(four,true,'any',DAILY_TEAM_DIFF_LIMIT)||formTeams(four,true,'adjust',DAILY_TEAM_DIFF_LIMIT))
@@ -2000,8 +2013,8 @@ function _dailyBuildQueueItem(excludeIds,options){
       if(score<bestScore){best=m;bestScore=score;strictBest=true;}
     }
     if(best)return true;
-    if(_dailyTeamMode||companion)return false;
-    for(const four of _dailyCombos(candidates,requiredPlayerId,companion)){
+    if(_dailyTeamMode||strictOnly)return false;
+    for(const four of _dailyCombos(candidates,requiredPlayerId,requiredPeers)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
       const m=_dailyFlexibleMatch(four);
       if(!m)continue;
@@ -2011,9 +2024,9 @@ function _dailyBuildQueueItem(excludeIds,options){
     }
     return !!best;
   };
-  const pickFairnessCorrection=(avoidExactRepeat,requiredPlayerId,candidates=ranked)=>{
+  const pickFairnessCorrection=(avoidExactRepeat,requiredPlayerId,candidates=ranked,requiredPeers=[])=>{
     best=null;bestScore=Infinity;strictBest=false;
-    for(const four of _dailyCombos(candidates,requiredPlayerId)){
+    for(const four of _dailyCombos(candidates,requiredPlayerId,requiredPeers)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
       const m=_dailyTeamMode
         ?formTeams(four,true,'any',DAILY_TEAM_DIFF_LIMIT)
@@ -2028,32 +2041,47 @@ function _dailyBuildQueueItem(excludeIds,options){
     }
     return !!best;
   };
-  const pickUrgent=(urgent,companion)=>{
+  const pickUrgent=(urgent,companion,mustKeep=[])=>{
     const maxGap=_dailyFairGap(urgent)>=DAILY_FAIR_CORRECTION_GAP?DAILY_PARTNER_GAP_CORRECTION_LIMIT:DAILY_PARTNER_GAP_HARD;
     const peers=waitPolicy?.possiblePeers(urgent,eligible,effLevel,p=>_dailyTeamMode?_dailyTeamSide(p):'',maxGap,DAILY_TEAM_DIFF_LIMIT);
     if(peers&&!peers.length)return false;
     const candidates=peers?[urgent,...peers]:eligible;
-    if(pick(eligible.length>=8,urgent.id,candidates,companion)||pick(false,urgent.id,candidates,companion))return true;
+    const requiredPeers=companion?[companion]:mustKeep;
+    if(pick(eligible.length>=8,urgent.id,candidates,requiredPeers,!!companion)||pick(false,urgent.id,candidates,requiredPeers,!!companion))return true;
     if(companion)return false;
     return _dailyFairGap(urgent)>=DAILY_FAIR_CORRECTION_GAP &&
-      (pickFairnessCorrection(eligible.length>=8,urgent.id,candidates)||pickFairnessCorrection(false,urgent.id,candidates));
+      (pickFairnessCorrection(eligible.length>=8,urgent.id,candidates,requiredPeers)||pickFairnessCorrection(false,urgent.id,candidates,requiredPeers));
   };
+  if(options.requiredId){
+    const required=eligible.find(p=>p.id===options.requiredId);
+    return required&&pickUrgent(required,null,options.mustKeep)?_dailyQueueFromMatch(best,bestScore,strictBest):null;
+  }
+  const relative=_dailyRelativePlayers(eligible,startedAt,now,options.ahead);
+  const overdue=waitPolicy?.overduePlayers(eligible,startedAt,now,_dailyFairGap)||[];
+  const urgentByGames=eligible.filter(p=>_dailyFairGap(p)>=DAILY_FAIR_FORCE_GAP)
+    .sort((a,b)=>_dailyFairGap(b)-_dailyFairGap(a)||_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||(a.waitFrom||0)-(b.waitFrom||0))[0];
   if(urgentByGames)pickUrgent(urgentByGames);
   if(!best&&!pick(ranked.length>=8))pick(false);
   if(!best&&ordered.length>ranked.length){
     const rescue=_dailyRepresentativePool(ordered,ranked.length);
     if(rescue.some(p=>!ranked.includes(p))&&!pick(true,null,rescue))pick(false,null,rescue);
   }
-  if(overdue.length){
+  if(relative.length||overdue.length){
     const ordinary=best,ordinaryScore=bestScore,ordinaryStrict=strictBest;
     const ordinaryPlayers=ordinary?[ordinary.team1A,ordinary.team1B,ordinary.team2C,ordinary.team2D]:[];
-    const ordinaryWait=Math.max(0,...ordinaryPlayers.map(p=>waitPolicy.waitMinutes(p,startedAt,now)));
     const newcomer=ordinaryPlayers.filter(p=>!Number(p.games)&&_dailyLatePriorityBonus(p)>0)
       .sort((a,b)=>_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||String(a.id).localeCompare(String(b.id),'ko'))[0];
-    for(const player of overdue){
-      if(ordinaryWait>=waitPolicy.waitMinutes(player,startedAt,now))break;
-      if((newcomer&&pickUrgent(player,newcomer))||pickUrgent(player))break;
+    const includePlayer=player=>{
+      if(ordinaryPlayers.includes(player))return true;
+      if((newcomer&&pickUrgent(player,newcomer))||pickUrgent(player))return true;
       best=ordinary;bestScore=ordinaryScore;strictBest=ordinaryStrict;
+      return false;
+    };
+    if(!relative.some(includePlayer)&&overdue.length){
+      const ordinaryWait=Math.max(0,...ordinaryPlayers.map(p=>waitPolicy.waitMinutes(p,startedAt,now)));
+      for(const player of overdue){
+        if(ordinaryWait>=waitPolicy.waitMinutes(player,startedAt,now)||includePlayer(player))break;
+      }
     }
   }
   if(!best)return null;
@@ -2094,7 +2122,7 @@ function dailyRebuildQueue(options){
   if(options.redrawReason)globalThis.DailyLineupHistory?.markRetainedOverflow(kept,target);
   while(next.length<target){
     if(_dailyFinishMode)break;
-    const q=_dailyBuildQueueItem(used);
+    const q=_dailyBuildQueueItem(used,{ahead:next});
     if(!q)break;
     next.push(q);
     _dailyQueueIds(q).forEach(id=>used.add(id));
@@ -2105,6 +2133,41 @@ function dailyRebuildQueue(options){
   _dailyQueue=next;
   _dailyRefreshNextFromQueue();
   return changed;
+}
+// A still-unassigned player may only fit with someone in a later, unannounced
+// automatic lineup. Redraw one such lineup only when the replacement works.
+function _dailyRescuePrioritySlot(used,original,proposed){
+  if(_dailyCheckinId||_dailyPaused||!_dailyOperationStarted||_dailyQueue.length<2||proposed?.reservationId)return proposed;
+  const held=_dailyReservationHeldIds();
+  const eligible=_dailyEligible().filter(p=>!held.has(p.id));
+  const startedAt=_dailyOperationStartedAt||_dailyFirstMatchStartedAt(),now=_dailyEffectiveNow();
+  const relative=_dailyRelativePlayers(eligible.filter(p=>!used.has(p.id)),startedAt,now);
+  const proposedIds=proposed?_dailyQueueIds(proposed):[];
+  for(const player of relative){
+    if(proposedIds.includes(player.id))return proposed;
+    for(let index=_dailyQueue.length-1;index>0;index--){
+      const old=_dailyQueue[index];
+      if(!original.has(old)||_dailyOperatorKeptQueue(old)||old.reservationId||old.notifiedAt||
+         old.restPass||old.yieldedAt||old.id===_dailyEmergencyEditQueueId)continue;
+      const released=_dailyQueueIds(old);
+      const remaining=new Set(used);
+      released.forEach(id=>remaining.delete(id));
+      const ahead=_dailyQueue.filter(q=>q!==old);
+      const order=_dailyRelativePlayers(eligible.filter(p=>!remaining.has(p.id)),startedAt,now,ahead);
+      const rank=order.indexOf(player);
+      if(rank<0)continue;
+      const mustKeep=order.slice(0,rank).filter(p=>released.includes(p.id));
+      const replacement=_dailyBuildQueueItem(remaining,{allowReservations:false,requiredId:player.id,mustKeep,ahead});
+      if(!replacement)continue;
+      _dailyQueue.splice(index,1);
+      released.forEach(id=>used.delete(id));
+      const history=globalThis.DailyLineupHistory;
+      if(history)history.local.restore(history.appendRedraw(history.local.get(),_dailyNow(),old,index+1,
+        replacement,_dailyQueue.length+1,'priority',_dailyPlayer));
+      return replacement;
+    }
+  }
+  return proposed;
 }
 function dailyEnsureQueue(){
   const target=_dailyQueueCapacity().target;
@@ -2124,9 +2187,10 @@ function dailyEnsureQueue(){
   if(!_dailyFinishMode&&_dailyApplyReservationsToExistingQueue())changed=true;
   used.clear();
   _dailyQueue.forEach(q=>_dailyQueueIds(q).forEach(id=>used.add(id)));
+  const original=new Set(_dailyQueue);
   while(_dailyQueue.length<target){
     if(_dailyFinishMode)break;
-    const q=_dailyBuildReservationQueueItem(used)||_dailyBuildQueueItem(used);
+    const q=_dailyRescuePrioritySlot(used,original,_dailyBuildQueueItem(used));
     if(!q)break;
     _dailyQueue.push(q);
     _dailyQueueIds(q).forEach(id=>used.add(id));
@@ -4226,15 +4290,16 @@ function dailyMaybeAutoAssign(force){
   else dailyEnsureQueue();
   return made;
 }
-function _dailyCombos(arr,requiredPlayerId,companion){
+function _dailyCombos(arr,requiredPlayerId,requiredPeers=[]){
   const out=[];
   if(requiredPlayerId){
     const required=arr.find(p=>p.id===requiredPlayerId);
-    if(!required)return out;
-    if(companion&&!arr.includes(companion))return out;
-    const peers=arr.filter(p=>p.id!==requiredPlayerId&&p!==companion);
-    if(companion){
-      for(let i=0;i<peers.length-1;i++)for(let j=i+1;j<peers.length;j++)out.push([required,companion,peers[i],peers[j]]);
+    if(!required||requiredPeers.length>3||requiredPeers.some(p=>p===required||!arr.includes(p)))return out;
+    const peers=arr.filter(p=>p!==required&&!requiredPeers.includes(p));
+    if(requiredPeers.length===3)return [[required,...requiredPeers]];
+    if(requiredPeers.length===2)return peers.map(p=>[required,...requiredPeers,p]);
+    if(requiredPeers.length===1){
+      for(let i=0;i<peers.length-1;i++)for(let j=i+1;j<peers.length;j++)out.push([required,requiredPeers[0],peers[i],peers[j]]);
       return out;
     }
     for(let i=0;i<peers.length-2;i++)for(let j=i+1;j<peers.length-1;j++)for(let k=j+1;k<peers.length;k++){
@@ -5497,7 +5562,7 @@ async function dailyRegenerateQueueItem(queueId){
     if(i===idx)return;
     if(_dailyQueueItemValid(q,null))_dailyQueueIds(q).forEach(id=>used.add(id));
   });
-  const next=_dailyBuildQueueItem(used);
+  const next=_dailyBuildQueueItem(used,{ahead:_dailyQueue.slice(0,idx)});
   if(!next){alert('현재 대기 인원으로 새 대기 경기를 만들 수 없습니다.');return;}
   _dailyQueue[idx]=next;
   if(_dailyEmergencyEditQueueId===queueId)_dailyEmergencyEditQueueId=null;
@@ -5734,6 +5799,7 @@ function dailyRenderLongWaitNotice(){
   if(!el)return;
   const info=_dailyOperationStarted&&!_dailyPaused&&!_dailyFinishMode&&globalThis.DailyWaitPriority?.notice({
     players:_dailyPlayers, active:_dailyActiveMatches(), next:_dailyQueue, reservations:_dailyReservations,
+    completed:_dailyMatches.filter(m=>m.completedAt&&!m.cancelledAt),
     lineupChanges:globalThis.DailyLineupHistory?.local.get(),
     teamMode:_dailyTeamMode, startedAt:_dailyOperationStartedAt||_dailyFirstMatchStartedAt(), now:_dailyNow()
   });
@@ -7868,6 +7934,7 @@ function _dailyCheckinPayload(){
         seq:Number(m.seq)||0,
         court:Number(m.court)||0,
         type:m.type||'',
+        playerIds:[...(m.team1||[]),...(m.team2||[])],
         t1:(m.team1||[]).map(id=>_dailyPlayer(id)?.name||'').filter(Boolean),
         t2:(m.team2||[]).map(id=>_dailyPlayer(id)?.name||'').filter(Boolean),
         startAt:Number(m.startedAt)||0,
@@ -11378,7 +11445,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.813&from=daily';
+  location.href='team.html?v=1.10.814&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}

@@ -4,6 +4,7 @@
 })(typeof globalThis === 'undefined' ? this : globalThis, function(){
   'use strict';
   const minutes = 25;
+  const minimumCompletedPlayMs = 60000;
 
   function waitMs(player, operationStartedAt, now){
     const from = Number(player?.waitFrom || player?.joinedAt);
@@ -84,6 +85,75 @@
       .map(row=>row.player);
   }
 
+  function lineupIds(item){
+    if(item?.playerIds?.length)return item.playerIds;
+    return [...(item?.t1Ids || item?.team1 || []), ...(item?.t2Ids || item?.team2 || [])];
+  }
+
+  // Two distinct starts during a continuous wait indicate a repeat turn.
+  // Older published results identify the final lineup by name only.
+  function secondStarts({players, completed, active, startedAt, now}){
+    const byName = new Map();
+    for(const p of players || []){
+      if(p?.name && p.id)byName.set(p.name, byName.has(p.name) ? null : String(p.id));
+    }
+    const starts = new Map();
+    const results = (completed || []).filter(m=>{
+      const duration = Number(m?.completedAt || m?.endAt) - Number(m?.startedAt || m?.startAt);
+      // A mistaken handoff can leave a game lasting only seconds in the official
+      // results. It should not signal that four peers received a full turn.
+      return !Number.isFinite(duration) || duration >= minimumCompletedPlayMs;
+    });
+    for(const m of [...results, ...(active || [])]){
+      const at = Number(m?.startedAt || m?.startAt);
+      if(!Number.isFinite(at) || at <= 0 || at < (startedAt || 0) || at > now || m.cancelledAt)continue;
+      let ids = lineupIds(m);
+      if(!ids.length)ids = [...(m.t1 || []), ...(m.t2 || [])].map(name=>byName.get(name));
+      for(const id of ids.filter(Boolean)){
+        const key = String(id);
+        const [last, previous] = starts.get(key) || [0, 0];
+        if(at > last)starts.set(key, [at, last]);
+        else if(at < last && at > previous)starts.set(key, [last, at]);
+      }
+    }
+    return starts;
+  }
+
+  function relativeRows(available, context, fairGap){
+    const starts = secondStarts(context);
+    // Only automatic scheduling supplies the lineups ahead of this new draw.
+    // An announced return helps prevent a bypass before it happens, but is
+    // never counted as an actual start in an operator notice.
+    const pending = new Set((context.next || []).filter(m=>m && !m.cancelledAt && !m.expectedOnly)
+      .flatMap(lineupIds).map(String));
+    return available.filter(p=>(!p.status || p.status === 'wait') && !p.currentMatchId && !p.projectedActive)
+      .map(player=>{
+        // A substitution can restore earned minutes. Its time actually on
+        // court is not evidence of other people passing an eligible player.
+        const from = Math.max(Number(player.waitFrom || player.joinedAt) || 0,
+          Number(player.lastStatusAt) || 0, Number(player.joinedAt) || 0, context.startedAt || 0);
+        let repeatPeers = 0, queuedRepeats = 0;
+        if(from > 0){
+          for(const [id, [last,second]] of starts){
+            if(id === String(player.id))continue;
+            if(second >= from)repeatPeers++;
+            else if(last >= from && pending.has(id))queuedRepeats++;
+          }
+        }
+        return {player, repeatPeers, returnsAhead:repeatPeers + queuedRepeats,
+          gap:fairGap(player), wait:waitMs(player,context.startedAt,context.now)};
+      })
+      .filter(row=>row.returnsAhead >= 2 || row.gap >= 1)
+      .sort((a,b)=>Number(b.repeatPeers >= 2) - Number(a.repeatPeers >= 2) ||
+        b.repeatPeers - a.repeatPeers || b.returnsAhead - a.returnsAhead ||
+        b.gap - a.gap || b.wait - a.wait ||
+        String(a.player.id).localeCompare(String(b.player.id),'ko'));
+  }
+
+  function relativePlayers(available, context, fairGap){
+    return relativeRows(available, context, fairGap).map(row=>row.player);
+  }
+
   function possiblePeers(player, available, level, side, maxPartnerGap, maxTeamDiff){
     const targetLevel = level(player), targetSide = side(player);
     // From |(a+b)-(c+d)| <= maxTeamDiff and both partner-gap limits,
@@ -96,7 +166,7 @@
     return peers;
   }
 
-  function notice({players, active, next, reservations, teamMode, startedAt, now, lineupChanges}){
+  function notice({players, completed, active, next, reservations, teamMode, startedAt, now, lineupChanges}){
     if(lineupChanges?.length){
       players=(players || []).map(player=>({...player}));
       restorePublishedWait(players, [], lineupChanges, startedAt);
@@ -104,14 +174,37 @@
     const assigned = new Set();
     for(const item of [...(active || []), ...(next || []), ...(reservations || [])]){
       if(!item)continue;
-      const ids = item.playerIds?.length ? item.playerIds :
-        [...(item.t1Ids || item.team1 || []), ...(item.t2Ids || item.team2 || [])];
-      for(const id of ids)assigned.add(String(id));
+      for(const id of lineupIds(item))assigned.add(String(id));
     }
     const available = (players || []).filter(p=>p?.id && p.status === 'wait' && !p.currentMatchId &&
       !p.registrationCancelled && (!teamMode || p.team) && !assigned.has(String(p.id)));
-    const overdue = overduePlayers(available, startedAt, now, p=>Number(p.fairExpected ?? p.games ?? 0) - Number(p.games || 0));
+    const gap = p=>{
+      const actual = Number(p.games || 0) + Number(p.status === 'playing' || !!p.currentMatchId);
+      return Number(p.fairExpected ?? actual) - actual;
+    };
+    const gaps = (players || []).filter(p=>!p.registrationCancelled && (!teamMode || p.team) &&
+      (p.status === 'wait' || p.status === 'playing')).map(gap).sort((a,b)=>a-b);
+    const middle = Math.floor(gaps.length / 2);
+    const medianGap = gaps.length ? (gaps[middle] + gaps[Math.floor((gaps.length-1)/2)]) / 2 : 0;
+    const relative = relativeRows(available, {players,completed,active,startedAt,now}, gap)
+      .filter(row=>row.repeatPeers >= 2 || row.gap - medianGap >= 1);
+    const overdue = overduePlayers(available, startedAt, now, gap);
+    if(relative.length){
+      const otherCount = overdue.filter(p=>!relative.some(row=>row.player === p)).length;
+      const rows = relative.map(({player,repeatPeers})=>{
+        const reason = repeatPeers >= 2 ? `다른 ${repeatPeers}명 두 번 이상 입장` : '기대 출전보다 1경기 이상 부족';
+        return `${player.name} · 대기 ${waitMinutes(player,startedAt,now)}분 · ${reason}`;
+      });
+      if(otherCount)rows.push(`그 밖에 ${minutes}분 이상 대기 ${otherCount}명`);
+      return {title:'우선 편성 · 출전 차례가 밀린 선수',detail:rows.join('\n'),
+        hint:'다음 자동 편성에서 이 선수가 들어갈 수 있는 조합을 먼저 찾습니다.'};
+    }
     if(!overdue.length)return null;
+    if(overdue.length >= 4)return {
+      title:`${minutes}분 이상 함께 대기 · ${overdue.length}명`,
+      detail:`가장 오래 기다린 선수 · ${overdue[0].name} ${waitMinutes(overdue[0], startedAt, now)}분`,
+      hint:'선수가 다음 대진에 편성되면 이 집계에서 빠집니다.'
+    };
     const rows = overdue.map(p=>
       `${p.name} · 완료 ${Number(p.games) || 0}게임 · 대기 ${waitMinutes(p, startedAt, now)}분`);
     return {
@@ -123,5 +216,5 @@
     };
   }
 
-  return {minutes, waitMs, waitMinutes, recordCourtEntry, exchangeCourtWait, restorePublishedWait, overduePlayers, possiblePeers, notice};
+  return {minutes, waitMs, waitMinutes, recordCourtEntry, exchangeCourtWait, restorePublishedWait, relativePlayers, overduePlayers, possiblePeers, notice};
 });

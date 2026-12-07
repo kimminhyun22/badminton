@@ -552,7 +552,9 @@ function applyFairOpportunity(session, match){
   if(!session || !match)return;
   recordCourtEntry(match, activePlayerIds(match).map(id=>playerById(session,id)),
     session.event.operationStartedAt || session.matchStartedAt || match.startedAt);
-  const pool = session.players.filter(player=>normalizeStatus(player?.status) === 'wait' && !text(player?.currentMatchId));
+  const pool = session.players.filter(player=>normalizeStatus(player?.status) === 'wait' &&
+    !text(player?.currentMatchId) && !player.registrationCancelled &&
+    (!session.event.teamMode || player.team === '청팀' || player.team === '홍팀'));
   if(!pool.length)return;
   const slots = Math.max(1, activePlayerIds(match).length || 4);
   const amount = slots / pool.length;

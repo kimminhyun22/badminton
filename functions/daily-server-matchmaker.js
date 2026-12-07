@@ -453,7 +453,7 @@ function eligiblePlayers(session){
   const teamMode = !!session.event?.teamMode;
   return (session.players || []).filter(player=>
     status(player?.status) === 'wait' &&
-    !player?.currentMatchId &&
+    !player?.currentMatchId && !player?.registrationCancelled &&
     (!teamMode || !!teamSide(player))
   );
 }
@@ -497,6 +497,13 @@ function reservationPlayerIds(reservation){
   return [...(reservation?.team1 || []), ...(reservation?.team2 || [])].map(text).filter(Boolean);
 }
 
+function relativePlayers(session, candidates, now, next=session.event.next){
+  return waitPriority.relativePlayers(candidates, {
+    players:session.players, completed:session.completedLog, active:session.event.active, next,
+    startedAt:session.event.operationStartedAt || session.matchStartedAt, now
+  }, fairGap);
+}
+
 function bestReservationPairing(session, reservation, available, reference, now){
   const requested = (reservation.team1 || []).map(id=>playerById(session, id)).filter(Boolean);
   if(requested.length !== 2 || playerId(requested[0]) === playerId(requested[1]) || requested.some(player=>!available.some(row=>playerId(row) === playerId(player))))return null;
@@ -515,6 +522,17 @@ function bestReservationPairing(session, reservation, available, reference, now)
   const candidates = available
     .filter(player=>!requested.some(row=>playerId(row) === playerId(player)) && !reservedElsewhere.has(playerId(player)))
     .sort((a,b)=>number(a.games)-number(b.games) || number(a.waitFrom)-number(b.waitFrom) || playerId(a).localeCompare(playerId(b), 'ko'));
+  // The requested pair is fixed. Its two open opponent seats can still serve the rotation.
+  for(const owed of relativePlayers(session, candidates, now)){
+    let bestForOwed = null;
+    for(const other of candidates){
+      if(other === owed)continue;
+      const pairing = pairingFor(session, requested, [owed, other], reference, now, true, reservation);
+      if(pairing && (!bestForOwed || pairing.score < bestForOwed.score ||
+        (pairing.score === bestForOwed.score && pairingKey(pairing) < pairingKey(bestForOwed))))bestForOwed = pairing;
+    }
+    if(bestForOwed)return bestForOwed;
+  }
   let best = null;
   // Keep the priority window. If it yields nothing, try pairs that include a later opponent.
   for(let start=0;start<candidates.length;start+=20){
@@ -531,27 +549,27 @@ function bestReservationPairing(session, reservation, available, reference, now)
   return best;
 }
 
-function bestUrgentGeneratedPairing(session, urgent, available, reference, now, companion){
+function bestUrgentGeneratedPairing(session, urgent, available, reference, now, companion, retained = []){
   if(!urgent)return null;
   const maxGap = fairGap(urgent) >= FAIR_CORRECTION_GAP ? PARTNER_GAP_CORRECTION_LIMIT : PARTNER_GAP_HARD;
   const peers = waitPriority.possiblePeers(urgent, available, effectiveLevel, p=>session.event.teamMode ? teamSide(p) : '', maxGap, TEAM_DIFF_LIMIT);
   if(!peers.length)return null;
-  if(companion){
-    const index = peers.indexOf(companion);
-    if(index < 0)return null;
-    peers.splice(index,1);
-    peers.unshift(companion);
-  }
+  const required = companion ? [companion] : retained;
+  if(required.length > 3 || required.some(player=>!peers.includes(player)))return null;
+  const orderedPeers = required.length ? [...required, ...peers.filter(player=>!required.includes(player))] : peers;
   const passes = available.length >= 8 ? [true, false] : [false];
   let correctionFallback = null;
   for(const avoidFourRepeat of passes){
     let strictBest = null;
     let flexibleBest = null;
-    const firstLimit = companion ? 1 : peers.length-2;
+    // Fixed players occupy the first positions, so only legal completions of that prefix are visited.
+    const firstLimit = required.length >= 1 ? 1 : orderedPeers.length-2;
+    const secondLimit = required.length >= 2 ? 2 : orderedPeers.length-1;
+    const thirdLimit = required.length >= 3 ? 3 : orderedPeers.length;
     for(let a=0;a<firstLimit;a++){
-      for(let b=a+1;b<peers.length-1;b++){
-        for(let c=b+1;c<peers.length;c++){
-          const four = [urgent, peers[a], peers[b], peers[c]];
+      for(let b=a+1;b<secondLimit;b++){
+        for(let c=b+1;c<thirdLimit;c++){
+          const four = [urgent, orderedPeers[a], orderedPeers[b], orderedPeers[c]];
           const fourCount = number(session.serverRuntime?.fourCounts?.[fourKeyFromIds(four.map(playerId))]);
           if(avoidFourRepeat && fourCount > 0)continue;
           const strict = bestPairingForFour(session, four, reference, now, true, null);
@@ -580,21 +598,24 @@ function bestUrgentGeneratedPairing(session, urgent, available, reference, now, 
   return correctionFallback;
 }
 
-function bestGeneratedPairing(session, available, reference, now, overdue){
+function bestGeneratedPairing(session, available, reference, now, relative, overdue){
   if(session.event.teamMode){
     const blue = available.filter(p=>teamSide(p) === '청팀').length;
     if(blue < 2 || available.length-blue < 2)return null;
   }
   const ordinary = normalPairing(session, available, reference, now);
-  if(!overdue.length)return ordinary;
+  if(!relative.length && !overdue.length)return ordinary;
   const startedAt = session.event.operationStartedAt || session.matchStartedAt;
   const ordinaryPlayers = ordinary ? [...ordinary.team1,...ordinary.team2] : [];
   const ordinaryWait = Math.max(0,...ordinaryPlayers.map(p=>waitPriority.waitMinutes(p, startedAt, now)));
   // Keep a late arrival's first opportunity when a normal-quality quartet can include both.
   const newcomer = ordinaryPlayers.filter(p=>!number(p.games) && latePriorityBonus(session,p,now)>0)
     .sort((a,b)=>priorityScore(session,a,now)-priorityScore(session,b,now) || playerId(a).localeCompare(playerId(b),'ko'))[0];
-  for(const player of overdue){
-    if(ordinaryWait >= waitPriority.waitMinutes(player, startedAt, now))return ordinary;
+  const owed = new Set(relative);
+  for(const player of [...relative, ...overdue.filter(p=>!owed.has(p))]){
+    // Equal wall-clock wait can share a normal quartet. A skipped turn needs that particular player.
+    if(ordinaryPlayers.includes(player) ||
+      (!owed.has(player) && ordinaryWait >= waitPriority.waitMinutes(player, startedAt, now)))return ordinary;
     if(newcomer){
       const together = bestUrgentGeneratedPairing(session, player, available, reference, now, newcomer);
       if(together)return together;
@@ -784,21 +805,26 @@ function replenishPrepared(session, options = {}){
       });
       const candidates = available.filter(player=>!held.has(playerId(player)));
       const overdue = waitPriority.overduePlayers(candidates, session.event.operationStartedAt || session.matchStartedAt, now, fairGap);
-      pairing = bestGeneratedPairing(session, candidates, reference, now, overdue);
-      const placedOverdue = pairing && [...pairing.team1, ...pairing.team2].some(player=>overdue.includes(player));
+      const relative = relativePlayers(session, candidates, now);
+      pairing = bestGeneratedPairing(session, candidates, reference, now, relative, overdue);
       // 출전이 밀린 선수가 현재 풀에서 짝을 못 찾으면 자동 대기 경기 한 개만 풀어 재탐색한다.
       // 진행 경기·수동 편성·신청 파트너는 유지하며, 대안이 실제 성립할 때만 대기표를 바꾼다.
-      const urgent = available.filter(player=>!held.has(playerId(player)) && fairGap(player)>=FAIR_FORCE_GAP)
-        .sort((a,b)=>fairGap(b)-fairGap(a)||number(a.waitFrom)-number(b.waitFrom))
-        .find(player=>!pairing || ![...pairing.team1,...pairing.team2].some(p=>playerId(p)===playerId(player)));
       // 입장 순서인 1순위 대진은 고정하고, 공정 보정은 뒤쪽 대진에서만 합니다.
-      if(urgent && !placedOverdue){
-        for(let index=session.event.next.length-1;index>=0;index--){
+      const assigned = pairing ? [...pairing.team1, ...pairing.team2] : [];
+      for(const urgent of relative){
+        if(assigned.includes(urgent))break;
+        const firstEditable = options.preserveFirst ? 1 : 0;
+        for(let index=session.event.next.length-1;index>=firstEditable;index--){
           const item=session.event.next[index];
-          if((options.preserveFirst && index===0) || !item.serverGenerated || item.manualComposed || hasProfileKeptLineup(item) || item.reservationId || item.notifiedAt || generated.some(row=>row.id===item.id))continue;
+          if(!item.serverGenerated || item.manualComposed || hasProfileKeptLineup(item) || item.reservationId ||
+            item.notifiedAt || item.restPass || item.yieldedAt || generated.some(row=>row.id===item.id))continue;
           const released=new Set(queueIds(item));
           const expanded=reference.filter(player=>(!used.has(playerId(player))||released.has(playerId(player)))&&!held.has(playerId(player)));
-          const rescued=bestUrgentGeneratedPairing(session,urgent,expanded,reference,now);
+          const order=relativePlayers(session,expanded,now,session.event.next.filter(row=>row!==item));
+          const rank=order.indexOf(urgent);
+          if(rank<0)continue;
+          const retained=order.slice(0,rank).filter(p=>released.has(playerId(p)));
+          const rescued=bestUrgentGeneratedPairing(session,urgent,expanded,reference,now,null,retained);
           if(!rescued)continue;
           if(item.serverGeneratedBy!==requestId)redrawn={item,index};
           session.event.next.splice(index,1);
@@ -807,6 +833,7 @@ function replenishPrepared(session, options = {}){
           pairing=rescued;
           break;
         }
+        if(pairing && [...pairing.team1,...pairing.team2].includes(urgent))break;
       }
     }
     if(!pairing)break;
@@ -856,6 +883,7 @@ function recordCompletedMatchHistory(session, match, now = 0){
     seq: number(match.seq),
     court: number(match.court),
     type: text(match.type),
+    playerIds: ids,
     t1: first.map(nameOf).filter(Boolean),
     t2: second.map(nameOf).filter(Boolean),
     // 시작 시각도 남긴다 — 실전의 실제 게임 소요시간(21점제 검증)은 여기서만 잴 수 있다
