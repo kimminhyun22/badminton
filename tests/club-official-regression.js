@@ -235,6 +235,7 @@ let session={players:[{id:'viewer',isClubOfficial:false}],event:{
     {idx:7,t1:['F1','F2'],t2:['F3','F4']}
   ]
 }};
+const officialFinishGuard=undefined;
 let officialRequests=[],sendingKey='',claimingOfficial=false;
 const document={getElementById:id=>id==='eventPanel'?eventPanel:null};
 function getLastSent(){return {playerId:'viewer'};}

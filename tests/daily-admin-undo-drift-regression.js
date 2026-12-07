@@ -52,6 +52,39 @@ Object.assign(r,{_dailyCheckinId:null,_dailyCaptureCompleteUndo:()=>{},_dailyCon
 vm.runInContext(fn('dailyCompleteMatch'),r);assert(r.dailyCompleteMatch('a',null,{syncReplay:true,awaitOfficialEntry:true,operationAt:2000}));
 assert(pp.slice(0,4).every(p=>p.status==='wait'&&p.games===1));
 console.log('PASS actual start/complete replay consumes two server entries without local regeneration or intermediate publication');
+// A local same-court successor must survive reload with only its finish-button guard.
+const finishGuard=require('../functions/daily-court-finish-guard');
+let saved;
+Object.assign(r,{_dailyNow:()=>Date.now(),_dailyAutoFlowEnabled:()=>true,_dailyAutoCourtLimit:()=>3,
+ _dailyWaveStarts:0,dailyEnsureQueue:()=>{},dailyRebuildQueue:()=>{},dailyRender:()=>{},
+ dailySave:()=>{saved=JSON.stringify({matches:r._dailyMatches});}});
+r._dailyQueue.push(q1);
+assert(r.dailyStartQueueItem('q1',{syncReplay:true,silent:true,court:1,matchId:'unrelated'}));
+const waiters=Array.from({length:4},(_,i)=>({id:'w'+i,name:'waiter'+i,status:'wait',partnerCount:{},opponentCount:{}}));
+pp.push(...waiters);
+r._dailyQueue.push({id:'next',team1:['w0','w1'],team2:['w2','w3']});
+assert(r.dailyCompleteMatch('b'));
+const fresh=JSON.parse(saved).matches.filter(m=>!m.completedAt);
+const successor=fresh.find(m=>m.court===2), unaffected=fresh.find(m=>m.court===1);
+assert.equal(successor.autoHandoffSource,'official-complete');
+assert.equal(successor.autoHandoffSourceMatchId,'b');
+assert.equal(successor.autoHandoffQueue,undefined);
+assert.equal(successor.autoHandoffExpiresAt,undefined);
+assert(!finishGuard.isFreshHandoff(unaffected,unaffected.startedAt+1));
+assert(finishGuard.isFreshHandoff(successor,successor.startedAt+4999));
+assert(!finishGuard.isFreshHandoff(successor,successor.startedAt+5000));
+const cold=finishGuard.create(()=>{});
+cold.observe('local',fresh);
+assert(!cold.begin(successor));assert(cold.begin(unaffected));
+cold.observe('closed',[]);
+// If the just-freed court is unavailable, a fallback court is an ordinary auto-fill.
+r._dailyQueue.push(q2);
+r._dailyCourtAvailable=()=>false;r._dailyAvailableCourt=()=>3;
+assert(r.dailyCompleteMatch('unrelated'));
+const fallback=JSON.parse(saved).matches.find(m=>m.court===3);
+assert(fallback&&!fallback.autoHandoffSourceMatchId);
+assert(!finishGuard.isFreshHandoff(fallback,fallback.startedAt+1));
+console.log('PASS local same-court successor keeps 5s finish guard after reload, without enabling yield or blocking other courts');
 // A live follower must not independently occupy a court while a server command fills it.
 const follower={_dailyPaused:false,_dailyCheckinId:'DTEST',_dailyServerRevision:15,_dailyAutoBusy:false,_dailyNaturalAutoInfo:()=>{throw Error('live admin generated an independent auto match');}};
 vm.createContext(follower);vm.runInContext(fn('dailyMaybeAutoAssign'),follower);assert.equal(follower.dailyMaybeAutoAssign(),0);

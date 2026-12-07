@@ -69,6 +69,16 @@ function team2Ids(item){
   return (item?.t2Ids || item?.team2 || []).map(text).filter(Boolean);
 }
 
+function profileLineupKey(item){
+  const a = team1Ids(item), b = team2Ids(item);
+  return a.length === 2 && b.length === 2 && new Set([...a,...b]).size === 4
+    ? JSON.stringify([a,b]) : '';
+}
+
+function hasProfileKeptLineup(item){
+  return !!item?.profileKeptLineup && item.profileKeptLineup === profileLineupKey(item);
+}
+
 function effectiveLevel(player){
     if(Number.isFinite(player?.skillRating))return player.skillRating;
   const level = number(player?.level, 4);
@@ -773,7 +783,7 @@ function replenishPrepared(session, options = {}){
       if(urgent){
         for(let index=session.event.next.length-1;index>=0;index--){
           const item=session.event.next[index];
-          if((options.preserveFirst && index===0) || !item.serverGenerated || item.manualComposed || item.reservationId || item.notifiedAt || generated.some(row=>row.id===item.id))continue;
+          if((options.preserveFirst && index===0) || !item.serverGenerated || item.manualComposed || hasProfileKeptLineup(item) || item.reservationId || item.notifiedAt || generated.some(row=>row.id===item.id))continue;
           const released=new Set(queueIds(item));
           const expanded=reference.filter(player=>(!used.has(playerId(player))||released.has(playerId(player)))&&!held.has(playerId(player)));
           const rescued=bestUrgentGeneratedPairing(session,urgent,expanded,reference,now);
@@ -847,6 +857,8 @@ module.exports = {
   PARTNER_GAP_SYMMETRY_LIMIT,
   TEAM_DIFF_LIMIT,
   effectiveLevel,
+  profileLineupKey,
+  hasProfileKeptLineup,
   pairBalance,
   PARTNER_GAP_WEIGHT,
   partnerGapSymmetry,

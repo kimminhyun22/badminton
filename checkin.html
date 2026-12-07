@@ -2366,6 +2366,23 @@ summary:focus-visible{
 }
 .official-guest-rename .ob-ic{width:15px;height:15px;}
 .official-guest-rename:disabled{opacity:.35;cursor:default;}
+.guest-profile-dialog{
+  box-sizing:border-box;width:min(360px,calc(100% - 32px));max-height:85dvh;overflow:auto;
+  padding:18px;border:1px solid var(--line);border-radius:16px;background:#fff;color:var(--txt);
+  box-shadow:0 16px 48px #182d4829;
+}
+.guest-profile-dialog::backdrop{background:#10233c66;}
+.guest-profile-dialog h2{margin:0 0 16px;font-size:17px;overflow-wrap:anywhere;}
+.guest-profile-fields{display:flex;gap:10px;}
+.guest-profile-fields label{flex:1;min-width:0;font-size:13px;font-weight:700;}
+.guest-profile-fields select{width:100%;min-height:44px;margin-top:4px;padding:6px 8px;font:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit;}
+.guest-profile-dialog p{margin:10px 0;font-size:13px;line-height:1.55;color:var(--mut);}
+.guest-profile-dialog [role="status"]:empty{display:none;}
+.guest-profile-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:12px;}
+.guest-profile-actions button{min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit;font:inherit;font-size:13px;font-weight:700;}
+.guest-profile-actions button:first-child{margin-right:auto;}
+.guest-profile-actions button[type="submit"]{background:var(--blue-deep,#436eb8);color:#fff;}
+.guest-profile-actions button:disabled{opacity:.5;}
 .official-player-remove-inline{
   flex:0 0 28px;width:28px;height:28px;min-height:28px;padding:0;
   display:inline-flex;align-items:center;justify-content:center;
@@ -3020,15 +3037,15 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
   .official-completed-row .oc-dur{margin-left:auto;}
 }
 </style>
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.811">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.811">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.811">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.811">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.812">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.812">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.812">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.812">
 </head>
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.811" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.812" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
     <span class="km-member-state" id="memberPageState">확인 중</span>
   </div>
 </header>
@@ -3037,7 +3054,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <div class="eyebrow">오늘 운동</div>
     <h1 id="pageTitle">내 경기 확인</h1>
     <p class="sub" id="sessionSub">명단을 불러오는 중입니다.</p>
-    <span class="version-chip" id="appVersion">v1.10.811</span>
+    <span class="version-chip" id="appVersion">v1.10.812</span>
     <div class="vote-summary hidden" id="voteSummary"></div>
     <div class="last-sent hidden" id="lastSent"></div>
   </section>
@@ -3057,6 +3074,26 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
   <section class="panel event-panel hidden" id="eventPanel"></section>
 </main>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="guestProfileDialog" class="guest-profile-dialog" aria-labelledby="guestProfileTitle">
+  <form id="guestProfileForm" onsubmit="saveOfficialGuestProfile(event)">
+    <h2 id="guestProfileTitle">게스트 정보 수정</h2>
+    <div class="guest-profile-fields">
+      <label>성별<select name="gender" required>
+        <option value="">선택</option><option value="M">남</option><option value="F">여</option>
+      </select></label>
+      <label>급수<select name="grade" required>
+        <option value="">선택</option><option>E</option><option>D</option><option>C</option><option>B</option><option>A</option><option>S</option>
+      </select></label>
+    </div>
+    <p>오늘 운동에 적용됩니다. 이미 배정된 선수와 코트는 그대로입니다.</p>
+    <p role="status" id="guestProfileNotice"></p>
+    <div class="guest-profile-actions">
+      <button type="button" id="guestProfileRename">이름 변경</button>
+      <button type="button" onclick="document.getElementById('guestProfileDialog').close()">취소</button>
+      <button type="submit">수정 저장</button>
+    </div>
+  </form>
+</dialog>
 <div id="completePicker" class="complete-picker-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="completePickerTitle">
   <div class="complete-picker">
     <div class="complete-picker-head">
@@ -3089,8 +3126,9 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="js/member-link-state.js?v=1.10.811"></script>
-<script src="js/court-recommendation.js?v=1.10.811"></script>
+<script src="functions/daily-court-finish-guard.js?v=1.10.812"></script>
+<script src="js/member-link-state.js?v=1.10.812"></script>
+<script src="js/court-recommendation.js?v=1.10.812"></script>
 <script>
 const FB_CONFIG={
   apiKey:"AIzaSyAo2AfN_ekzelCe17x1s6CVqCet0Hsq4II",
@@ -3102,7 +3140,7 @@ const FB_CONFIG={
   appId:"1:57349245242:web:6c0ac6f4cc131b44192803"
 };
 let db=null,checkinId='',session=null,query='',sendingKey='',statusRequests=[],reservationRequests=[],officialRequests=[],partyResponses={},operatorState=null,eventTimer=null,completePickerQueueId='',identityLookupOpen=false,officialOverviewFilter='',officialGrantToken='',officialGrantPlayerId='',pendingOfficialInvite='',claimingOfficial=false,officialClaimPromise=null,officialClaimPlayerId='',officialGrantError='';
-const APP_VERSION='1.10.811';
+const APP_VERSION='1.10.812';
 const LAST_COMPLETE_KEY='kokmatch_last_court_complete';
 const COMPLETE_UNDO_MS=45000;
 const OFFICIAL_OPERATION_TTL_MS=30*60*1000;
@@ -3265,6 +3303,8 @@ function sessionExpired(){
 }
 function showEndedLink(state='expired'){
   session=null;
+  const guestDialog=document.getElementById('guestProfileDialog');
+  if(guestDialog?.open)guestDialog.close();
   closeCourtCompletePicker();
   closeOfficialReplacePicker();
   render();
@@ -3346,7 +3386,7 @@ function sampleSession(){
     matchStartedAt:now-35*60*1000,
     expiresAt:now+47*60*60*1000,
     version:'sample',
-    capabilities:{officialOpsV1:true,memberStatusServerV1:true,temporaryOfficialV1:true,officialArrivalV1:true,officialRosterSetupV1:true,officialPartnerOpsV1:true,officialQueueYieldV1:true,officialQueueYieldOneStepV1:true,officialQueueCardOpsV1:true,officialAutoHandoffV1:true,pauseV1:true,afterPartyV1:true},
+    capabilities:{officialOpsV1:true,officialPlayerProfileV1:true,memberStatusServerV1:true,temporaryOfficialV1:true,officialArrivalV1:true,officialRosterSetupV1:true,officialPartnerOpsV1:true,officialQueueYieldV1:true,officialQueueYieldOneStepV1:true,officialQueueCardOpsV1:true,officialAutoHandoffV1:true,pauseV1:true,afterPartyV1:true},
     arrivalCandidates:[
       ...players.filter(player=>['invited','planned'].includes(player.status)).map(player=>({candidateKey:`player:${player.id}`,kind:'existing',playerId:player.id,name:player.name,status:player.status,lastStatusAt:player.lastStatusAt||0})),
       {candidateKey:'roster:sample_late',kind:'roster',memberId:'sample_late',name:'강지각'}
@@ -3709,9 +3749,22 @@ function officialOverviewPlayers(filter){
 let officialPartnerPickId='';
 let officialOverviewMode='';   // '' | 'partner' | 'helper'
 function officialGuestRenameButton(actor,target,viewKey){
-  if(viewKey==='party'||!actor?.isClubOfficial||!target?.isGuest)return '';
-  const disabled=eventFlowPaused()||!!sendingKey||claimingOfficial?'disabled':'';
-  return `<button type="button" class="official-guest-rename" ${disabled} onclick="sendOfficialPlayerRename('${esc(actor.id)}','${esc(target.id)}')" aria-label="${esc(target.name)} 게스트 이름 수정" title="게스트 이름 수정">${obIcon('edit')}</button>`;
+  if(viewKey==='party'||target?.isGuest!==true||!isLiveOperatorPlayer(actor))return '';
+  const edit=officialGuestProfileCapable();
+  if(edit?!canEditOfficialGuestProfile(actor,target):!actor.isClubOfficial)return '';
+  const disabled=sendingKey||claimingOfficial||(!edit&&eventFlowPaused())?'disabled':'';
+  const action=edit?'openOfficialGuestProfile':'sendOfficialPlayerRename';
+  const label=edit?'성별·급수 수정':'이름 수정';
+  return `<button type="button" id="guestEdit_${esc(target.id)}" class="official-guest-rename" ${disabled} data-actor-id="${esc(actor.id)}" data-target-id="${esc(target.id)}" onclick="${action}(this.dataset.actorId,this.dataset.targetId)" aria-label="${esc(target.name)} 게스트 ${label}" title="게스트 ${label}">${obIcon('edit')}</button>`;
+}
+function officialGuestProfileCapable(){
+  return officialServerCapable()||session?.capabilities?.officialPlayerProfileV1===true;
+}
+function canEditOfficialGuestProfile(actor,target){
+  const event=session?.event;
+  return target?.isGuest===true&&!target.registrationCancelled&&isLiveOperatorPlayer(actor)
+    &&!['invited','planned','done'].includes(actor.status)&&officialGuestProfileCapable()
+    &&!(event?.finishMode&&!event.active?.length&&!event.next?.length);
 }
 function officialPlayerRemoveButton(actor,target,viewKey){
   if(viewKey==='party'||!actor?.isClubOfficial)return '';
@@ -4489,6 +4542,7 @@ function placeEventPanelForViewer(isOfficial){
   if(already&&order[order.length-1].nextElementSibling===nextTarget)return;
   order.forEach(node=>main.insertBefore(node,nextTarget));
 }
+const officialFinishGuard=globalThis.DailyCourtFinishGuard?.create(renderEvent,document);
 function eventCourtRows(event){
   const matches=event?.active||[];
   const courts=[...new Set([...officialOperatingCourtIds(),...matches.map(m=>Number(m.court)).filter(n=>Number.isInteger(n)&&n>0)])].sort((a,b)=>a-b);
@@ -4528,15 +4582,17 @@ function renderEvent(){
   const summary=`<span class="event-chip">${ev.activeCount||0}경기 진행중</span><span class="event-chip">${ev.completed||0}경기 완료</span><span class="event-chip gold">뒷풀이 ${afterPartyNames().length}명</span>`;
   placeEventPanelForViewer(canOfficialOperate);
   // 경기 종료 뒤 잠깐 비어도 운영 코트 자체가 사라지지는 않습니다.
+  officialFinishGuard?.observe(checkinId,ev.active||[]);
   const active=eventCourtRows(ev).map(({court,match:m})=>{
-    if(!m)return `<div class="event-row event-active event-court-empty" data-court-id="${court}"><div class="event-row-main">${courtBadge(`${court}코트`)}<div><b>빈 코트</b><small>${flowPaused?'진행 일시 정지':ev.finishMode?'자율게임 가능':'다음 대진 준비 중'}</small></div></div></div>`;
+    if(!m)return `<div class="event-row event-active event-court-empty" data-finish-court="${court}" data-court-id="${court}"><div class="event-row-main">${courtBadge(`${court}코트`)}<div><b>빈 코트</b><small>${flowPaused?'진행 일시 정지':ev.finishMode?'자율게임 가능':'다음 대진 준비 중'}</small></div></div></div>`;
     const remain=remainMinutes(m);
     const state=remain==='진행중'?'':remain<=0?'due':remain<=5?'soon':'';
     const drainingCourt=officialDrainingCourt(m);
     const pendingComplete=officialRequests.some(r=>r.type==='official-court-complete'&&officialRequestPending(r)&&String(r.matchId||'')===String(m.id||''));
     const pendingActiveYield=officialRequests.some(r=>r.type==='official-active-yield'&&officialRequestPending(r)&&String(r.matchId||'')===String(m.id||''));
-    const completeDisabled=(flowPaused||sendingKey||claimingOfficial||pendingComplete||pendingActiveYield)?'disabled':'';
-    const completeButton=canOfficialOperate?`<button type="button" class="event-official-complete" data-official-action data-official-pending="${pendingComplete?'true':'false'}" ${completeDisabled} onclick="sendOfficialCourtComplete('${esc(selectedPlayer.id)}','${esc(m.id)}')">${pendingComplete?'종료 확인 중':obIcon('check')+'경기 종료'}</button>`:'';
+    const finishLabel=officialFinishGuard?.label(m)||'';
+    const completeDisabled=(flowPaused||sendingKey||claimingOfficial||pendingComplete||pendingActiveYield||finishLabel)?'disabled':'';
+    const completeButton=canOfficialOperate?`<button type="button" class="event-official-complete" data-official-action data-official-pending="${pendingComplete||pendingActiveYield||finishLabel?'true':'false'}" ${completeDisabled} onclick="sendOfficialCourtComplete('${esc(selectedPlayer.id)}','${esc(m.id)}',event)">${finishLabel||(pendingComplete?'종료 확인 중':obIcon('check')+'경기 종료')}</button>`:'';
     const pendingReplace=officialRequests.some(r=>r.type==='official-active-replace'&&officialRequestPending(r)&&String(r.matchId||'')===String(m.id||''));
     // 「선수 교체」 버튼은 없앴습니다 — 카드의 선수 이름을 직접 누릅니다(2026-08-09).
     const replaceStatus=canOfficialOperate&&pendingReplace?`<em class="event-replace-pending">교체 확인 중</em>`:'';
@@ -4549,7 +4605,7 @@ function renderEvent(){
       disabled:!!(flowPaused||sendingKey||claimingOfficial||pendingReplace||pendingComplete||pendingActiveYield)}:null;
     const activeYieldSeconds=officialActiveYieldSeconds(m);
     const activeYieldButton=canOfficialOperate&&officialActiveYieldAvailable(m)?`<button type="button" class="event-official-active-yield${drainingCourt?' is-court-close':''}" data-official-action data-official-pending="${pendingActiveYield?'true':'false'}" ${completeDisabled} onclick="sendOfficialActiveYield('${esc(selectedPlayer.id)}','${esc(m.id)}')">${pendingActiveYield?'처리 중':drainingCourt?'지금 닫기':'이번만 뒤로'}<small>${drainingCourt?'대진 1순위 복귀 · ':''}${activeYieldSeconds}초</small></button>`:`<em>${esc(remainText(m))}</em>`;
-    return `<div class="event-row event-active ${state}">
+    return `<div class="event-row event-active ${state}" data-finish-court="${court}">
     <div class="event-row-main">
       ${courtBadge(`${m.court}코트`,replaceCtx)}
       <div>
@@ -6661,6 +6717,94 @@ async function sendOfficialPlayerRename(actorId,targetId){
     source:'club-official-player-rename'
   },`${target.name} → ${next} 이름 변경`);
 }
+function officialGuestProfileValues(target){
+  const gender=String(target.gender||'').trim();
+  return {gender:gender==='남'?'M':gender==='여'?'F':gender,grade:String(target.grade||'').trim()};
+}
+function openOfficialGuestProfile(actorId,targetId){
+  const actor=officialActor(actorId);
+  const target=(session?.players||[]).find(p=>String(p.id)===String(targetId));
+  if(!canEditOfficialGuestProfile(actor,target))return toast('오늘 운동의 게스트와 운영 권한을 다시 확인해 주세요.');
+  const dialog=document.getElementById('guestProfileDialog');
+  if(dialog.open)return;
+  const form=document.getElementById('guestProfileForm');
+  const values=officialGuestProfileValues(target);
+  form.dataset.actor=actorId;
+  form.dataset.target=targetId;
+  form.dataset.expectedGender=values.gender;
+  form.dataset.expectedGrade=values.grade;
+  form.elements.gender.value=values.gender;
+  form.elements.grade.value=values.grade;
+  document.getElementById('guestProfileTitle').textContent=target.name+' · 게스트 정보 수정';
+  document.getElementById('guestProfileNotice').textContent='';
+  const rename=document.getElementById('guestProfileRename');
+  rename.hidden=!actor.isClubOfficial;
+  rename.disabled=eventFlowPaused();
+  rename.onclick=()=>{
+    dialog.close();
+    sendOfficialPlayerRename(actorId,targetId);
+  };
+  form.oninput=()=>{
+    form.querySelector('[type="submit"]').disabled=!form.elements.gender.value||!form.elements.grade.value
+      ||(form.elements.gender.value===form.dataset.expectedGender&&form.elements.grade.value===form.dataset.expectedGrade);
+  };
+  form.oninput();
+  dialog.onclose=()=>document.getElementById('guestEdit_'+targetId)?.focus({preventScroll:true});
+  dialog.showModal();
+}
+async function saveOfficialGuestProfile(event){
+  event.preventDefault();
+  const form=event.currentTarget,dialog=document.getElementById('guestProfileDialog');
+  if(!dialog.open||form.dataset.saving)return;
+  const actor=officialActor(form.dataset.actor);
+  const target=(session?.players||[]).find(p=>String(p.id)===form.dataset.target);
+  if(!canEditOfficialGuestProfile(actor,target)){
+    dialog.close();return toast('오늘 운동의 게스트와 운영 권한을 다시 확인해 주세요.');
+  }
+  const current=officialGuestProfileValues(target);
+  const {expectedGender,expectedGrade}=form.dataset;
+  const notice=document.getElementById('guestProfileNotice');
+  if(current.gender!==expectedGender||current.grade!==expectedGrade){
+    form.dataset.expectedGender=form.elements.gender.value=current.gender;
+    form.dataset.expectedGrade=form.elements.grade.value=current.grade;
+    notice.textContent='다른 운영진이 먼저 수정했습니다. 최신 값을 확인하고 다시 선택해 주세요.';
+    form.oninput();
+    return;
+  }
+  const gender=form.elements.gender.value,grade=form.elements.grade.value;
+  if(!['F','M'].includes(gender)||!Object.hasOwn(OFFICIAL_GRADE_LEVEL,grade)||(gender===expectedGender&&grade===expectedGrade))return;
+  const now=Date.now();
+  form.dataset.saving='1';
+  const controls=Array.from(form.elements);
+  const enabled=controls.filter(el=>!el.disabled);
+  enabled.forEach(el=>el.disabled=true);
+  dialog.oncancel=e=>e.preventDefault();
+  notice.textContent='저장 중…';
+  try{
+    const ok=await pushOfficialRequest({
+      type:'official-player-profile',operationId:createOfficialOperationId('guest-profile'),
+      actorPlayerId:actor.id,actorPlayerName:actor.name,playerId:target.id,
+      expectedGender,expectedGrade,gender,grade,
+      createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,observedUpdatedAt:session.updatedAt||0,
+      source:'official-guest-profile'
+    },`${target.name} 게스트 정보 수정`);
+    if(ok){
+      if(isSampleMode()){
+        target.gender=gender;target.grade=grade;
+        target.level=Math.max(1,OFFICIAL_GRADE_LEVEL[grade]-(gender==='F'?1:0));
+        render();
+      }
+      dialog.close();
+    }else{
+      notice.textContent=document.getElementById('toast').textContent||'수정 내용을 저장하지 못했습니다. 다시 시도해 주세요.';
+    }
+  }finally{
+    enabled.forEach(el=>el.disabled=false);
+    delete form.dataset.saving;
+    dialog.oncancel=null;
+    form.oninput();
+  }
+}
 async function sendOfficialPlayerRemove(actorId,targetId){
   const actor=officialActor(actorId);
   const target=(session?.players||[]).find(p=>String(p.id)===String(targetId));
@@ -6857,43 +7001,51 @@ async function sendOfficialActiveReplace(actorId,matchId,outPlayerId,chosen){
     source:'club-official-support'
   },`${m.court}코트 선수 교체 요청`);
 }
-async function sendOfficialCourtComplete(actorId,matchId){
+async function sendOfficialCourtComplete(actorId,matchId,event){
   const actor=officialActor(actorId);
   const m=activeMatchById(matchId);
   if(!actor||!m)return toast('진행 경기를 다시 확인해 주세요.');
+  if(!officialFinishGuard)return toast('화면을 새로고침한 뒤 경기 종료를 눌러 주세요.');
+  officialFinishGuard.observe(checkinId,session.event?.active||[]);
+  if(officialFinishGuard.label(m)||sendingKey)return;
   const autoHandoff=session?.capabilities?.officialAutoHandoffV1===true;
   const confirmText=autoHandoff
     ? `${activeMatchLabel(m)}\n\n경기를 종료할까요?\n다음 대진은 ${m.court||''}코트에 바로 투입됩니다.`
     : `${activeMatchLabel(m)}\n\n경기를 종료하고 다음 대진을 ${m.court||''}코트 입장 대기로 올릴까요?`;
-  if(!confirm(confirmText))return;
-  const now=Date.now();
-  const token='oct_'+now.toString(36)+'_'+Math.random().toString(36).slice(2,7);
-  const operationId=createOfficialOperationId('complete');
-  const ok=await pushOfficialRequest({
-    type:'official-court-complete',
-    operationId,
-    actorPlayerId:actor.id,actorPlayerName:actor.name,
-    matchId:m.id,court:m.court,token,
-    expectedStartedAt:m.startedAt||0,
-    expectedPlayerIds:[...(m.playerIds||[])],
-    createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
-    observedUpdatedAt:session.updatedAt||0,
-    source:'club-official-support'
-  },`${m.court||''}코트 종료 요청`);
-  if(ok){
-    setLastComplete({token,matchId:m.id,court:m.court,operation:'court-complete',official:true,actorPlayerId:actor.id});
-    if(isSampleMode()){
-      const handoff=(session.event.next||[]).find(item=>String(item.targetMatchId||'')===String(m.id));
-      session.event.active=(session.event.active||[]).filter(x=>x.id!==m.id);
-      session.event.activeCount=session.event.active.length;
-      session.event.completed=Number(session.event.completed||0)+1;
-      (m.playerIds||[]).forEach(id=>{
-        const player=(session.players||[]).find(item=>item.id===id);
-        if(player){player.games=Number(player.games||0)+1;player.status='wait';player.statusLabel='참가 중';player.locked=false;player.currentMatchId='';}
-      });
-      if(handoff)sampleAutoStartQueue(handoff,m.court,`sm_${operationId}`,m.id,now);
+  if(!confirm(confirmText)||!officialFinishGuard.begin(m,event))return;
+  let ok=false;
+  try{
+    const now=Date.now();
+    const token='oct_'+now.toString(36)+'_'+Math.random().toString(36).slice(2,7);
+    const operationId=createOfficialOperationId('complete');
+    ok=await pushOfficialRequest({
+      type:'official-court-complete',
+      operationId,
+      actorPlayerId:actor.id,actorPlayerName:actor.name,
+      matchId:m.id,court:m.court,token,
+      expectedStartedAt:m.startedAt||0,
+      expectedPlayerIds:[...(m.playerIds||[])],
+      createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
+      observedUpdatedAt:session.updatedAt||0,
+      source:'club-official-support'
+    },`${m.court||''}코트 종료 요청`);
+    if(ok){
+      setLastComplete({token,matchId:m.id,court:m.court,operation:'court-complete',official:true,actorPlayerId:actor.id});
+      if(isSampleMode()){
+        const handoff=(session.event.next||[]).find(item=>String(item.targetMatchId||'')===String(m.id));
+        session.event.active=(session.event.active||[]).filter(x=>x.id!==m.id);
+        session.event.activeCount=session.event.active.length;
+        session.event.completed=Number(session.event.completed||0)+1;
+        (m.playerIds||[]).forEach(id=>{
+          const player=(session.players||[]).find(item=>item.id===id);
+          if(player){player.games=Number(player.games||0)+1;player.status='wait';player.statusLabel='참가 중';player.locked=false;player.currentMatchId='';}
+        });
+        if(handoff)sampleAutoStartQueue(handoff,m.court,`sm_${operationId}`,m.id,now);
+      }
+      render();
     }
-    render();
+  }finally{
+    officialFinishGuard.settle(m,ok);
   }
 }
 async function sendOfficialActiveYield(actorId,matchId){

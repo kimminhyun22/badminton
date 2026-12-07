@@ -27,7 +27,12 @@ for(const order of [[0,1],[1,0]]){
 {
  let s=root();let r=submit(s,OFFICIALS[0],completeCommand(s,'m2','rapid_first','rapid_token'),NOW+5000);s=r.state;three(s);
  const fresh=s.session.event.active.find(m=>m.court===2);assert.notEqual(fresh.id,'m2');
- r=submit(s,OFFICIALS[1],completeCommand(s,fresh.id,'rapid_second','rapid_token_second'),NOW+8000);assert.equal(r.outcome.terminal.status,'applied');s=r.state;three(s);
+ const accidental=completeCommand(s,fresh.id,'rapid_second','rapid_token_second');
+ r=submit(s,OFFICIALS[1],accidental,NOW+8000);
+ assert.equal(r.outcome.terminal.status,'rejected');s=r.state;three(s);
+ assert(s.session.event.active.some(m=>m.id===fresh.id),'the replacement must still be playing');
+ const afterGuard=completeCommand(s,fresh.id,'later_finish','later_token');
+ r=submit(s,OFFICIALS[1],afterGuard,NOW+10000);assert.equal(r.outcome.terminal.status,'applied');s=r.state;three(s);
 }
 {
  let s=root();const cancel={...completeCommand(s,'m1','explicit_cancel','cancel_token'),type:'official-court-cancel'};

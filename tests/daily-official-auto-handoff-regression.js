@@ -242,4 +242,69 @@ assert.deepStrictEqual(simultaneous.session.event.active.map(match=>match.id).so
 const simultaneousIds=simultaneous.session.event.active.flatMap(match=>match.playerIds);
 assert.strictEqual(new Set(simultaneousIds).size,simultaneousIds.length,'동시 종료 처리에서 한 선수가 두 코트에 중복 투입되면 안 됩니다.');
 
+// With only one ready quartet, filling an already empty court can precede the handoff.
+{
+  const small=root();
+  small.session.players=small.session.players.filter(p=>p.id==='official'||/^p([5-9]|1[0-2])$/.test(p.id));
+  small.session.event.active=small.session.event.active.filter(m=>m.id==='m2');
+  small.session.event.next=small.session.event.next.slice(0,1);
+  const finished=complete(small,'staggered_end','m2').current;
+  const entries=finished.requests.staggered_end.serverResult.autoEntries;
+  const handoff=entries.find(e=>e.court===2), independent=entries.find(e=>e.court===1);
+  assert.equal(handoff.source,'official-complete');
+  assert.equal(handoff.sourceMatchId,'m2');
+  assert.equal(independent.source,'auto-free-court');
+  assert.equal(independent.sourceMatchId,'');
+  const duplicate=complete(structuredClone(finished),'too_soon',handoff.matchId,NOW+1100);
+  assert.equal(duplicate.terminal.status,'rejected','the replacement on the completed court must be protected');
+  assert.equal(duplicate.current.session.event.completed,1);
+  assert.equal(complete(structuredClone(finished),'other_court',independent.matchId,NOW+1100).terminal.status,'applied');
+
+  // Replay of a server fill must carry the same per-court provenance back to the public session.
+  const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+  const admin=fs.readFileSync(path.join(__dirname,'../js/daily.js'),'utf8');
+  const replay={_dailyMatches:[],_dailyServerQueueResultRequest:entry=>entry,_dailyPrepareServerQueueRequest:()=>true,
+    dailyStartQueueItem:(id,options)=>{replay.started.push(options);return true;},started:[]};
+  vm.runInNewContext(admin.slice(admin.indexOf('function _dailyStartServerAutoEnter('),admin.indexOf('function _dailyApplyOfficialActiveYield(')),replay);
+  assert(replay._dailyApplyServerAutoEntries({matchId:'m2',serverResult:{autoEntries:entries}}));
+  assert.deepEqual(replay.started.map(x=>[x.court,x.autoHandoffSource,x.autoHandoffSourceMatchId]),[
+    [1,'auto-free-court',''],[2,'official-complete','m2']]);
+  assert(replay._dailyApplyServerAutoEntries({serverResult:{autoEntries:[{...independent,source:undefined}]}}));
+  assert.equal(replay.started[2].autoHandoffSource,'official-auto-fill','older payloads remain compatible');
+}
+
+// The fourth waiting player returns on a second command, after the court was briefly empty.
+{
+  const small=root();
+  const activeIds=['p1','p2','p3','p4'];
+  small.session.players=small.session.players.filter(p=>['official',...activeIds,'p9','p10','p11','p12'].includes(p.id));
+  small.session.players.forEach(p=>{
+    if(activeIds.includes(p.id))p.afterMatchStatus='rest';
+    if(p.id==='official'||p.id==='p12')p.status='rest';
+  });
+  small.session.event.active=small.session.event.active.filter(m=>m.id==='m1');
+  small.session.event.next=[];
+  const ended=complete(small,'end_before_arrival','m1').current;
+  assert.equal(ended.session.event.active.length,0);
+  assert.equal(ended.session.serverRuntime.holds['1'].sourceMatchId,'m1');
+  function afterReturn(delay, initial=ended){
+    const player=initial.session.players.find(p=>p.id==='p12');
+    const result=submit(structuredClone(initial),{type:'official-player-status',operationId:'return_mate',playerId:player.id,
+      status:'wait',expectedLastStatusAt:player.lastStatusAt},NOW+delay);
+    assert.equal(result.terminal.status,'applied',result.terminal.reason);
+    return result.current;
+  }
+  for(const delay of [1200,4999,5000]){
+    const returned=afterReturn(delay);
+    const [next]=returned.session.event.active;
+    assert.equal(next.autoHandoffSource,delay<5000?'official-complete':'auto-free-court');
+    assert.equal(next.autoHandoffSourceMatchId,delay<5000?'m1':'');
+    const repeated=complete(returned,'retap_after_return',next.id,NOW+delay+1100);
+    assert.equal(repeated.terminal.status,delay<5000?'rejected':'applied');
+  }
+  const wrongCourt=structuredClone(ended);
+  wrongCourt.session.serverRuntime.holds['1'].court=2;
+  assert.equal(afterReturn(1,wrongCourt).session.event.active[0].autoHandoffSource,'auto-free-court');
+}
+
 console.log('daily official auto handoff regression ok');

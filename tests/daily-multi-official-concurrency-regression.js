@@ -259,7 +259,8 @@ for(const order of ['yield-first','complete-first']){
     : [[OFFICIALS[2],complete],[OFFICIALS[1],yieldCommand]];
   const terminals=[];
   commands.forEach(([actor,command],index)=>{
-    const result=submit(state,actor,command,NOW+6000+index);
+    // Both actions are intentional here, after the five-second handoff guard.
+    const result=submit(state,actor,command,NOW+11000+index);
     state=result.state;
     terminals.push(result.outcome.terminal?.status);
   });

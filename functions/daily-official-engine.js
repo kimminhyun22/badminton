@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const {isFreshHandoff, recentCompletionId} = require('./daily-court-finish-guard');
 const {
   FAIR_CORRECTION_GAP,
   PARTNER_GAP_HARD,
@@ -8,6 +9,8 @@ const {
   partnerGapSymmetryAllowed,
   pairBalance,
   TEAM_DIFF_LIMIT,
+  profileLineupKey,
+  hasProfileKeptLineup,
   preparedPairing,
   replenishPrepared,
   recordCompletedMatchHistory
@@ -66,6 +69,7 @@ const SUPPORTED_TYPES = new Set([
   'official-active-replace',
   'official-player-remove',
   'official-player-rename',
+  'official-player-profile',
   'official-player-create',
   'official-player-official',
   'official-queue-delete',
@@ -278,16 +282,6 @@ function preparedQualityValid(session, item){
   const team2 = team2Ids.map(id=>playerById(session, id)).filter(Boolean);
   if(team1.length !== 2 || team2.length !== 2)return false;
   const fairnessCorrection = !!item?.fairnessCorrection;
-  const partnerLimit = fairnessCorrection ? PARTNER_GAP_CORRECTION_LIMIT : PARTNER_GAP_HARD;
-  const gap1 = partnerGap(team1);
-  const gap2 = partnerGap(team2);
-  if(fairnessCorrection ? gap1 > partnerLimit || gap2 > partnerLimit : gap1 >= partnerLimit || gap2 >= partnerLimit)return false;
-  if(!partnerGapSymmetryAllowed(team1, team2, {
-    fairnessCorrection,
-    reservation:item?.reservationId
-  }))return false;
-  if(!pairBalance(team1, team2).allowed)return false;
-  if(fairnessCorrection && (item?.flexible || teamShape(team1) !== teamShape(team2)))return false;
   if(item?.teamMode){
     const firstSides = new Set(team1.map(player=>text(player?.team)).filter(Boolean));
     const secondSides = new Set(team2.map(player=>text(player?.team)).filter(Boolean));
@@ -300,6 +294,17 @@ function preparedQualityValid(session, item){
       !fairnessCorrectionEligible(session, [...team1Ids, ...team2Ids])
     )
   )return false;
+  if(hasProfileKeptLineup(item))return true;
+  const partnerLimit = fairnessCorrection ? PARTNER_GAP_CORRECTION_LIMIT : PARTNER_GAP_HARD;
+  const gap1 = partnerGap(team1);
+  const gap2 = partnerGap(team2);
+  if(fairnessCorrection ? gap1 > partnerLimit || gap2 > partnerLimit : gap1 >= partnerLimit || gap2 >= partnerLimit)return false;
+  if(!partnerGapSymmetryAllowed(team1, team2, {
+    fairnessCorrection,
+    reservation:item?.reservationId
+  }))return false;
+  if(!pairBalance(team1, team2).allowed)return false;
+  if(fairnessCorrection && (item?.flexible || teamShape(team1) !== teamShape(team2)))return false;
   return true;
 }
 
@@ -1632,6 +1637,7 @@ function autoEnterResult(match){
     expectedMinutes:number(match.expectedMinutes, MATCH_MINUTES),
     endAt:number(match.endAt),
     expiresAt:number(match.autoHandoffExpiresAt),
+    source:text(match.autoHandoffSource),
     sourceMatchId:text(match.autoHandoffSourceMatchId),
     reservation:match.autoHandoffReservation || null,
     playerStates:match.autoHandoffPlayerStates || []
@@ -1762,10 +1768,12 @@ function autoEnterFreeCourts(session, now, requestId, actorPlayerId){
     if(index < 0)break;
     const item = session.event.next[index];
     const court = number(item.targetCourt);
+    const sourceMatchId = recentCompletionId(session.serverRuntime.holds[text(court)], court, now);
     const match = startPreparedItem(session, item, index, court, now, requestId, {
       actorPlayerId,
       autoHandoff:true,
-      autoHandoffSource:'auto-free-court',
+      autoHandoffSource:sourceMatchId ? 'official-complete' : 'auto-free-court',
+      sourceMatchId,
       autoSuffix:`c${court}_${entered.length}`,
       queueIndex:index + 1
     });
@@ -1785,6 +1793,7 @@ function applyComplete(session, request, now, requestId, operation){
   if((request.expectedPlayerIds || []).length !== 4 || idsFingerprint(request.expectedPlayerIds) !== idsFingerprint(activePlayerIds(match))){
     return '코트의 선수 구성이 이미 바뀌었습니다.';
   }
+  if(isFreshHandoff(match, now))return '방금 다음 경기가 시작됐습니다. 코트와 선수를 확인해 주세요.';
   const autoHandoffEnabled = session.capabilities?.officialAutoHandoffV1 === true;
   const team1 = queueTeam1Ids(match).map(id=>playerById(session,id)).filter(Boolean);
   const team2 = queueTeam2Ids(match).map(id=>playerById(session,id)).filter(Boolean);
@@ -2601,6 +2610,45 @@ function applyPlayerRename(session, request, now, operation){
   return '';
 }
 
+function applyGuestProfile(session, request, operation){
+  const event = session.event || {};
+  if(event.finishMode && !event.active?.length && !event.next?.length)return '마무리된 운동입니다.';
+  if(!text(request.playerId).trim())return '수정할 게스트를 선택해 주세요.';
+  const player = playerById(session, request.playerId);
+  if(!player || player.isGuest !== true)return '오늘 명단의 게스트만 수정할 수 있습니다.';
+  const levels = {S:7,A:6,B:5,C:4,D:3,E:2};
+  if(!['F','M'].includes(request.gender) || typeof request.grade !== 'string' || !Object.hasOwn(levels, request.grade)){
+    return '성별과 급수를 다시 선택해 주세요.';
+  }
+  const genderCode = value=>value === '남' ? 'M' : value === '여' ? 'F' : text(value);
+  if(typeof request.expectedGender !== 'string' || typeof request.expectedGrade !== 'string'
+    || genderCode(request.expectedGender) !== genderCode(player.gender)
+    || request.expectedGrade !== text(player.grade)){
+    return '게스트 정보가 이미 바뀌었습니다. 최신 정보를 확인한 뒤 다시 수정해 주세요.';
+  }
+
+  if(genderCode(player.gender) === request.gender && player.grade === request.grade)return '이미 같은 성별과 급수입니다.';
+  player.gender = request.gender;
+  player.grade = request.grade;
+  player.level = levels[player.grade] - (player.gender === 'F' ? 1 : 0);
+  const id = text(player.id);
+  const refreshPairing = (item, announced)=>{
+    const a = queueTeam1Ids(item), b = queueTeam2Ids(item);
+    if(!a.includes(id) && !b.includes(id))return;
+    if(writePreparedTeams(session, item, a, b) && announced)item.profileKeptLineup = profileLineupKey(item);
+  };
+  for(const match of event.active || []){
+    refreshPairing(match, false);
+    // Yielding a just-started match returns this exact quartet to the queue.
+    if(match.autoHandoffQueue)refreshPairing(match.autoHandoffQueue, true);
+  }
+  for(const key of ['next','expected','serverStandby']){
+    for(const item of event[key] || [])refreshPairing(item, key === 'next');
+  }
+  operation.result = {playerProfile:{playerId:id, gender:player.gender, grade:player.grade, level:player.level}};
+  return '';
+}
+
 function applyPlayerCreate(session, request, now, operation, adminClaim){
   if(session.event?.finishMode)return '마무리 전환 후에는 선수를 추가할 수 없습니다.';
   const name = text(request.name).trim();
@@ -3116,6 +3164,7 @@ function applyByType(session, request, now, requestId, operation, access = {}){
     case 'official-manual-match': return applyManualMatch(session, request, now, requestId, operation);
     case 'official-player-remove': return applyPlayerRemove(session, request, now, operation);
     case 'official-player-official': return applyPlayerOfficial(session, request, now, operation);
+    case 'official-player-profile': return applyGuestProfile(session, request, operation);
     case 'official-player-rename': return applyPlayerRename(session, request, now, operation);
     case 'official-player-create': return applyPlayerCreate(session, request, now, operation, access.adminClaim);
     case 'official-queue-delete': return applyQueueDelete(session, request, now, operation);
@@ -3129,7 +3178,9 @@ function applyByType(session, request, now, requestId, operation, access = {}){
 }
 
 function applyOfficialRequest(rawSession, rawRequest, options = {}){
-  let session = ensureSession(rawSession);
+  // A profile edit is not a clock tick: preserve unrelated courts, rotation policy and waiting order.
+  const profileOnly = rawRequest?.type === 'official-player-profile';
+  let session = profileOnly ? clone(rawSession || {}) : ensureSession(rawSession);
   const request = clone(rawRequest || {});
   const now = number(options.now, Date.now());
   const requestId = text(options.requestId || request.key || request.operationId || `op_${now}`);
@@ -3170,14 +3221,14 @@ function applyOfficialRequest(rawSession, rawRequest, options = {}){
 
   // 복구 뒤 찍는 되돌리기 스냅샷에도 자동 운영 정책을 남겨, 되돌리기가 과거의
   // auto:false 상태를 되살리지 않게 합니다.
-  const inheritedRotationPolicy = ensureAutomaticRotation(session);
+  const inheritedRotationPolicy = profileOnly ? null : ensureAutomaticRotation(session);
   const before = UNDOABLE_TYPES.has(request.type) && request.token ? operationalSnapshot(session) : null;
   const operation = {result:null};
   const reason = applyByType(session, request, now, requestId, operation, {adminClaim:common.adminClaim === true});
   if(reason)return {status:'rejected', reason, session:rawSession, serverOps:receipts};
   // v1.10.665 이전에 임원이 게시한 세션은 운영 시작 상태인데도 수동 정책이 남아
   // 1코트만 진행되고 대기표가 0인 채 멈출 수 있습니다. 다음 임원 조작에서 복구합니다.
-  const rotationPolicy = ensureAutomaticRotation(session);
+  const rotationPolicy = profileOnly ? null : ensureAutomaticRotation(session);
   const repairedRotationPolicy = inheritedRotationPolicy?.repaired
     ? inheritedRotationPolicy
     : rotationPolicy?.repaired
@@ -3186,7 +3237,7 @@ function applyOfficialRequest(rawSession, rawRequest, options = {}){
   if(repairedRotationPolicy){
     operation.result = {...(operation.result || {}), rotationPolicy:repairedRotationPolicy};
   }
-  if(!['official-temporary-grant','official-temporary-revoke'].includes(request.type)){
+  if(!profileOnly && !['official-temporary-grant','official-temporary-revoke'].includes(request.type)){
     replenishPrepared(session, {preserveFirst:true, now, requestId});
     if(request.type === 'official-settings-update'){
       const releasedAutoQueue = trimAutomaticPreparedToTarget(session);
@@ -3209,7 +3260,7 @@ function applyOfficialRequest(rawSession, rawRequest, options = {}){
   session.serverUpdatedAt = now;
   session.serverLastRequestId = requestId;
   session.updatedAt = now;
-  refreshEvent(session, now);
+  if(!profileOnly)refreshEvent(session, now);
   operation.result = {
     ...(operation.result || {}),
     queueSync:preparedQueueSync(session)

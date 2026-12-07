@@ -26,8 +26,8 @@ const admin={
 };
 vm.createContext(admin);
 vm.runInContext(`${adminCode}\nthis.renderGuest=_dailyGuestRenameButton;`,admin);
-assert(admin.renderGuest({id:'g1',name:'게스트가',isGuest:true}).includes("dailyRenamePlayer('g1')"),
-  '관리자 게스트 카드에서 이름 수정을 바로 실행해야 합니다.');
+assert(admin.renderGuest({id:'g1',name:'게스트가',isGuest:true}).includes("dailyOpenGuestProfile('g1')"),
+  '관리자 게스트 카드에서 정보 수정을 열고 이름도 정정할 수 있어야 합니다.');
 assert(admin.renderGuest({id:'m1',name:'회원가',isGuest:false})==='',
   '명부 회원에게는 당일 이름 수정 버튼을 보이면 안 됩니다.');
 admin._dailyPaused=true;
@@ -37,6 +37,8 @@ assert(admin.renderGuest({id:'g1',name:'게스트가',isGuest:true}).includes('d
 const officialCode=functionSource(checkin,'officialGuestRenameButton','setOfficialPartnerPick');
 const official={
   sendingKey:'',claimingOfficial:false,
+  session:{capabilities:{}},officialServerCapable:()=>false,
+  isLiveOperatorPlayer:p=>!!(p?.isClubOfficial||p?.isTemporaryOfficial),
   eventFlowPaused:()=>false,
   esc:value=>String(value),
   obIcon:name=>`<svg data-icon="${name}"></svg>`
@@ -45,8 +47,11 @@ vm.createContext(official);
 vm.runInContext(`${officialCode}\nthis.renderGuest=officialGuestRenameButton;`,official);
 const actor={id:'o1',name:'임원',isClubOfficial:true};
 const guest={id:'g1',name:'게스트가',isGuest:true};
-assert(official.renderGuest(actor,guest,'current').includes("sendOfficialPlayerRename('o1','g1')"),
-  '임원 명단도 게스트 이름 옆에서 바로 수정해야 합니다.');
+assert(official.renderGuest(actor,guest,'current').includes('sendOfficialPlayerRename(this.dataset.actorId,this.dataset.targetId)'),
+  '구형 링크에서 기존 게스트 이름 수정 경로가 유지돼야 합니다.');
+official.session.capabilities.officialPlayerProfileV1=true;
+assert(official.renderGuest(actor,guest,'current').includes('openOfficialGuestProfile(this.dataset.actorId,this.dataset.targetId)'),
+  '현장 임원은 같은 연필에서 게스트 정보를 수정할 수 있어야 합니다.');
 assert(official.renderGuest({id:'h1',isClubOfficial:false},guest,'current')==='',
   '임시 운영진나 일반 회원에게 이름 수정 권한을 넘기면 안 됩니다.');
 assert(official.renderGuest(actor,{id:'m1',name:'회원가',isGuest:false},'current')==='',
