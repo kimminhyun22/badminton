@@ -56,14 +56,24 @@ assert(
 );
 
 const placeEvent = functionSource('placeEventPanelForViewer', 'renderEvent');
-assert(
-  placeEvent.includes('[myCard,panel,officialPanel]'),
-  '일반 회원은 내 카드 → 경기 현황 순으로 보여야 합니다.'
-);
-assert(
-  placeEvent.includes('[panel,officialPanel,myCard]'),
-  '임원은 본인 이름표보다 운영 대시보드를 먼저 봐야 합니다.'
-);
+{
+  const ids = ['officialQuickMenu','eventPanel','officialPanel','myCard','afterPartyPanel','lookupPanel'];
+  const nodes = Object.fromEntries(ids.map(id => [id,{id}]));
+  const inserted = [];
+  nodes.eventPanel.parentElement = {insertBefore(node,target) {
+    assert.strictEqual(target, nodes.afterPartyPanel);
+    inserted.push(node.id);
+  }};
+  const place = require('node:vm').runInNewContext(placeEvent + '\nplaceEventPanelForViewer', {
+    document: {getElementById:id => nodes[id]}
+  });
+  place(false);
+  assert.deepStrictEqual(inserted.splice(0), ['myCard','officialQuickMenu','eventPanel','officialPanel'],
+    '회원에게는 내 카드가 가장 먼저 보여야 합니다. 운영 메뉴는 권한 검사에서 숨깁니다.');
+  place(true);
+  assert.deepStrictEqual(inserted, ['officialQuickMenu','eventPanel','officialPanel','myCard'],
+    '운영진은 자주 쓰는 메뉴와 코트 현황을 내 카드보다 먼저 봐야 합니다.');
+}
 
 const renderEvent = functionSource('renderEvent', 'render');
 assert(

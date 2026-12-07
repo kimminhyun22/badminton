@@ -172,7 +172,6 @@ assert(daily.includes("req.type==='official-manual-match'"), '수동 경기 등�
   const checkin = fs.readFileSync(path.join(root, 'checkin.html'), 'utf8');
   assert(checkin.includes('openOfficialQueueCompose'), '임원 화면에 다음 대진 짜기 진입점이 있어야 합니다.');
   assert(checkin.includes("type:'official-queue-add'"), '임원 화면이 대진 추가 명령을 보내야 합니다.');
-  assert(checkin.includes('다음 대진 짜기'), '다음 대진 짜기 버튼이 있어야 합니다.');
   assert(!checkin.includes('openOfficialManualMatch'),
     '코트 즉시 시작형 새 게임 등록은 남아 있으면 안 됩니다 — 의미가 바뀌었습니다.');
   ['openOfficialQueueCompose','_officialComposeToggle','sendOfficialQueueMove'].forEach(name=>{

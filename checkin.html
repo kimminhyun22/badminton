@@ -3036,16 +3036,46 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
   .official-completed-row .oc-names{flex:1 1 100%;order:1;}
   .official-completed-row .oc-dur{margin-left:auto;}
 }
+/* 현장 메뉴는 시간 표시가 갱신되는 대진판과 별도 DOM에 둔다. */
+.official-quick-menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:10px}
+.official-quick-menu[hidden]{display:none}
+#officialOverviewDetail{scroll-margin-top:calc(60px + env(safe-area-inset-top,0px))}
+.official-quick-menu button,.official-task-dialog button{
+  display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;
+  padding:6px 10px;background:#fff;color:var(--ob-ink,#182d44);border:1px solid var(--line,#d2dae4);
+  border-radius:10px;font:inherit;font-size:14px;font-weight:750;line-height:1.35;touch-action:manipulation;
+}
+.official-quick-menu button{align-items:flex-start;flex-direction:column;gap:2px;text-align:left}
+.official-quick-menu small{word-break:keep-all;color:#526479;font-size:12px;font-weight:500;line-height:1.35}
+.official-quick-menu button:disabled,.official-task-dialog button:disabled{background:#f4f6f8;color:#637080;cursor:default}
+.official-quick-menu button:focus-visible,.official-task-dialog button:focus-visible{outline:3px solid #2459b8;outline-offset:1px}
+.official-task-dialog{
+  width:min(480px,calc(100% - 20px));max-height:85vh;max-height:85dvh;margin:auto;padding:0;
+  border:1px solid var(--line,#d2dae4);border-radius:16px;color:#182d44;background:#fff;
+}
+.official-task-dialog::backdrop{background:rgb(15 23 42 / .45)}
+.official-task-dialog[open]{display:flex;flex-direction:column}
+.official-task-head,.official-task-actions{display:flex;align-items:center;gap:8px}
+.official-task-head{justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line,#d2dae4)}
+.official-task-head h2{margin:0;font-size:18px}
+.official-task-list{min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 14px max(12px,env(safe-area-inset-bottom))}
+.official-task-group{display:grid;gap:6px;padding:10px 0;border-bottom:1px solid #e3e8ef}
+.official-task-group:last-child{border:0}
+.official-task-group strong{font-size:14px}
+.official-task-group small,.official-task-list p{font-size:13px;color:#526479;line-height:1.5}
+.official-task-actions{flex-wrap:wrap}
+.official-task-actions button{flex:1 1 68px;overflow-wrap:anywhere}
+@media(min-width:600px){.official-quick-menu{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.814">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.814">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.814">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.814">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.815">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.815">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.815">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.815">
 </head>
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.814" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.815" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
     <span class="km-member-state" id="memberPageState">확인 중</span>
   </div>
 </header>
@@ -3054,7 +3084,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <div class="eyebrow">오늘 운동</div>
     <h1 id="pageTitle">내 경기 확인</h1>
     <p class="sub" id="sessionSub">명단을 불러오는 중입니다.</p>
-    <span class="version-chip" id="appVersion">v1.10.814</span>
+    <span class="version-chip" id="appVersion">v1.10.815</span>
     <div class="vote-summary hidden" id="voteSummary"></div>
     <div class="last-sent hidden" id="lastSent"></div>
   </section>
@@ -3071,9 +3101,19 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
       <div id="players" class="empty">명단을 불러오는 중입니다.</div>
     </details>
   </section>
+  <nav id="officialQuickMenu" class="panel official-quick-menu" aria-label="현장 운영 메뉴" hidden>
+    <button type="button" data-official-tool="replace" aria-haspopup="dialog" onclick="openOfficialTask('replace')"><b>선수 교체</b><small>코트·대기 대진에서 선택</small></button>
+    <button type="button" data-official-tool="reserve" aria-haspopup="dialog" onclick="openOfficialTask('reserve')"><b>대진 예약</b><small>2명 예약 · 4명 편성</small></button>
+    <button type="button" data-official-tool="order" aria-haspopup="dialog" onclick="openOfficialTask('order')"><b>대진 순서 변경</b><small>대기 대진을 앞뒤로 이동</small></button>
+    <button type="button" data-official-tool="status" onclick="openOfficialTask('status')"><b>선수 상태</b><small>휴식·복귀·오늘 운동 종료</small></button>
+  </nav>
   <section class="panel event-panel hidden" id="eventPanel"></section>
 </main>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="officialTaskDialog" class="official-task-dialog" aria-labelledby="officialTaskTitle">
+  <div class="official-task-head"><h2 id="officialTaskTitle"></h2><button type="button" onclick="this.closest('dialog').close()">닫기</button></div>
+  <div id="officialTaskList" class="official-task-list" onclick="chooseOfficialTaskTarget(event)"></div>
+</dialog>
 <dialog id="guestProfileDialog" class="guest-profile-dialog" aria-labelledby="guestProfileTitle">
   <form id="guestProfileForm" onsubmit="saveOfficialGuestProfile(event)">
     <h2 id="guestProfileTitle">게스트 정보 수정</h2>
@@ -3107,7 +3147,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
   </div>
 </div>
 
-<div id="replacePicker" class="complete-picker-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="replacePickerTitle">
+<div id="replacePicker" onkeydown="if(this.dataset.quickTool && event.key==='Escape'){event.preventDefault();closeOfficialReplacePicker()}" class="complete-picker-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="replacePickerTitle">
   <div class="complete-picker">
     <div class="complete-picker-head">
       <div>
@@ -3126,11 +3166,11 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="functions/daily-wait-priority.js?v=1.10.814"></script>
-<script src="functions/daily-lineup-history.js?v=1.10.814"></script>
-<script src="functions/daily-court-finish-guard.js?v=1.10.814"></script>
-<script src="js/member-link-state.js?v=1.10.814"></script>
-<script src="js/court-recommendation.js?v=1.10.814"></script>
+<script src="functions/daily-wait-priority.js?v=1.10.815"></script>
+<script src="functions/daily-lineup-history.js?v=1.10.815"></script>
+<script src="functions/daily-court-finish-guard.js?v=1.10.815"></script>
+<script src="js/member-link-state.js?v=1.10.815"></script>
+<script src="js/court-recommendation.js?v=1.10.815"></script>
 <script>
 const FB_CONFIG={
   apiKey:"AIzaSyAo2AfN_ekzelCe17x1s6CVqCet0Hsq4II",
@@ -3142,7 +3182,7 @@ const FB_CONFIG={
   appId:"1:57349245242:web:6c0ac6f4cc131b44192803"
 };
 let db=null,checkinId='',session=null,query='',sendingKey='',statusRequests=[],reservationRequests=[],officialRequests=[],partyResponses={},operatorState=null,eventTimer=null,completePickerQueueId='',identityLookupOpen=false,officialOverviewFilter='',officialGrantToken='',officialGrantPlayerId='',pendingOfficialInvite='',claimingOfficial=false,officialClaimPromise=null,officialClaimPlayerId='',officialGrantError='';
-const APP_VERSION='1.10.814';
+const APP_VERSION='1.10.815';
 const LAST_COMPLETE_KEY='kokmatch_last_court_complete';
 const COMPLETE_UNDO_MS=45000;
 const OFFICIAL_OPERATION_TTL_MS=30*60*1000;
@@ -3889,9 +3929,9 @@ function officialOperationsSummaryHtml(player){
   const copyBtn=selected&&selected.key==='party'&&player.isClubOfficial
     ? `<button type="button" class="official-overview-copy" ${detailPlayers.length?'':'disabled'} onclick="copyAfterPartyRoster()">${obIcon('copy')}명단 복사</button>`
     : '';
-  const detail=selected?`<div class="official-overview-detail" id="officialOverviewDetail">
+  const detail=selected?`<div class="official-overview-detail" id="officialOverviewDetail" tabindex="-1">
     <div class="official-overview-detail-head"><b>${esc(selected.label)} ${detailPlayers.length}명</b>${copyBtn}<button type="button" onclick="setOfficialOverviewFilter('${selected.key}')" aria-label="${esc(selected.label)} 명단 닫기">×</button></div>
-    <div class="official-overview-list">${detailPlayers.length?detailPlayers.map(item=>`<div class="official-overview-player"><span class="official-overview-player-info"><span class="official-overview-name-line"><b>${esc(item.name)}</b>${officialGuestRenameButton(player,item,selected.key)}${officialPlayerRemoveButton(player,item,selected.key)}</span><small>${selected.key==='party'?'뒷풀이 참석':`${(item.status==='playing'||item.currentMatchId)?'<i class="live-dot" aria-hidden="true"></i>':''}${esc(compactLabel(item.status))} · 완료 ${Number(item.games||0)}게임`}</small></span>${officialOverviewStatusButtons(player,item,selected.key)}</div>`).join(''):'<div class="official-overview-player"><b>해당 회원 없음</b></div>'}</div>
+    <div class="official-overview-list" data-filter="${selected.key}">${detailPlayers.length?detailPlayers.map(item=>`<div class="official-overview-player"><span class="official-overview-player-info"><span class="official-overview-name-line"><b>${esc(item.name)}</b>${officialGuestRenameButton(player,item,selected.key)}${officialPlayerRemoveButton(player,item,selected.key)}</span><small>${selected.key==='party'?'뒷풀이 참석':`${(item.status==='playing'||item.currentMatchId)?'<i class="live-dot" aria-hidden="true"></i>':''}${esc(compactLabel(item.status))} · 완료 ${Number(item.games||0)}게임`}</small></span>${officialOverviewStatusButtons(player,item,selected.key)}</div>`).join(''):'<div class="official-overview-player"><b>해당 회원 없음</b></div>'}</div>
   </div>`:'';
   // 가끔 쓰는 도구는 상단에 모드로 둡니다. 삭제는 선수 이름 옆에서 바로 처리합니다.
   const helperOn=player.isClubOfficial&&session?.capabilities?.temporaryOfficialV1===true;
@@ -4368,7 +4408,7 @@ function eventNextList(){
   return visible;
 }
 function queueById(queueId){
-  return eventNextList().find(q=>String(q.queueId||'')===String(queueId||''))||null;
+  return eventNextList().find(q=>queueIdentity(q)===String(queueId||''))||null;
 }
 function officialRequestPending(request){
   return !!(request&&!request.appliedAt&&!request.ignoredAt&&!request.serverAppliedAt&&!request.serverRejectedAt);
@@ -4409,8 +4449,8 @@ function officialQueueCardActionsHtml(actor,q,index,list){
   // 뜻을 남깁니다 — 눌러 보면 아는 조작들입니다.
   const icons=[...holdIcons];
   if((list||[]).length>1){
-    icons.push(`<button type="button" class="event-official-icon" data-official-action title="위로" aria-label="한 칸 위로" ${disabled||queuePending||index<=0?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',-1)">${obIcon('up')}</button>`);
-    icons.push(`<button type="button" class="event-official-icon" data-official-action title="아래로" aria-label="한 칸 아래로" ${disabled||queuePending||index>=(list||[]).length-1?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',1)">${obIcon('down')}</button>`);
+    icons.push(`<button type="button" class="event-official-icon" data-official-action data-official-pending="${queuePending||index<=0?'true':'false'}" title="위로" aria-label="한 칸 위로" ${disabled||queuePending||index<=0?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',-1)">${obIcon('up')}</button>`);
+    icons.push(`<button type="button" class="event-official-icon" data-official-action data-official-pending="${queuePending||index>=(list||[]).length-1?'true':'false'}" title="아래로" aria-label="한 칸 아래로" ${disabled||queuePending||index>=(list||[]).length-1?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',1)">${obIcon('down')}</button>`);
   }
   // 다시 짜기·삭제(관리자 동일 기능, 2026-08-10). 클럽 임원 전용.
   if(actor.isClubOfficial){
@@ -4484,6 +4524,7 @@ function refreshMyCurrentMatch(){
 }
 function refreshLiveTimers(){
   renderEvent();
+  renderOfficialQuickMenu();
   refreshMyCurrentMatch();
   refreshMyQueueNotice();
   refreshOfficialConnection();
@@ -4546,6 +4587,166 @@ function pickCourtComplete(matchId){
   closeCourtCompletePicker();
   sendCourtComplete(qid,m.id,m.court,'queue');
 }
+// 현장 메뉴는 이미 열려 있는 라이브의 조작만 안내한다. 준비·새 운동일 권한은 별도다.
+function officialTaskState(){
+  const ev=session?.event;
+  const actor=selectedOfficialPlayer();
+  if(!actor||!['wait','playing','rest'].includes(actor.status)||session?.capabilities?.officialOpsV1!==true||!ev)return null;
+  const active=ev.active||[],next=eventNextList();
+  const started=ev.operationStarted??(active.length||next.length||ev.completed);
+  if(!started||(ev.finishMode&&!active.length&&!next.length))return null;
+  const blocked=ev.paused?'진행 일시 정지 중':sendingKey||claimingOfficial?'처리 확인 중':'';
+  const reasons={
+    replace:!active.length&&!next.some(q=>!q.reservationId)?'교체할 대진 없음':'',
+    reserve:ev.finishMode?'운동 마무리 중':officialRequests.some(r=>r.type==='official-queue-add'&&officialRequestPending(r))?'대진 추가 확인 중':'',
+    order:session.capabilities.officialQueueCardOpsV1!==true?'이 운동에서 지원하지 않음':next.length<2?'대기 대진 2개부터 가능':'',
+    status:''
+  };
+  return {actor,active,next,blocked,reasons};
+}
+function renderOfficialQuickMenu(){
+  const menu=document.getElementById('officialQuickMenu');
+  if(!menu)return;
+  const state=officialTaskState();
+  menu.hidden=!state;
+  if(state){
+    for(const button of menu.querySelectorAll('[data-official-tool]')){
+      const reason=state.blocked||state.reasons[button.dataset.officialTool];
+      button.disabled=!!reason;
+      const hint=button.querySelector('small');
+      if(!hint.dataset.defaultText)hint.dataset.defaultText=hint.textContent;
+      const fourOnly=button.dataset.officialTool==='reserve'&&session.capabilities.officialPartnerOpsV1!==true;
+      const text=reason||(fourOnly?'4명 직접 편성':hint.dataset.defaultText);
+      if(hint.textContent!==text)hint.textContent=text;
+    }
+  }
+  const dialog=document.getElementById('officialTaskDialog');
+  if(dialog?.open)renderOfficialTaskDialog(state);
+  const picker=document.getElementById('replacePicker');
+  if(picker?.dataset.quickTool&&(!state||picker.dataset.quickActor!==String(state.actor.id)
+    ||session.event.paused||(picker.dataset.quickTool==='reserve'&&session.event.finishMode)))closeOfficialReplacePicker();
+}
+function openOfficialTask(tool){
+  const state=officialTaskState();
+  if(!state||!Object.hasOwn(state.reasons,tool))return;
+  const reason=state.blocked||state.reasons[tool];
+  if(reason)return toast(reason);
+  if(tool==='status'){
+    officialOverviewFilter='total';
+    officialOverviewMode='';
+    officialPartnerPickId='';
+    render();
+    const detail=document.getElementById('officialOverviewDetail');
+    detail?.focus({preventScroll:true});
+    detail?.scrollIntoView({block:'start'});
+    return;
+  }
+  if(tool==='reserve'){
+    openOfficialQueueCompose(state.actor.id);
+    return focusOfficialTaskPicker(tool,state.actor.id);
+  }
+  const dialog=document.getElementById('officialTaskDialog');
+  dialog.dataset.tool=tool;
+  dialog.dataset.actor=String(state.actor.id);
+  document.getElementById('officialTaskTitle').textContent=tool==='replace'?'교체할 선수 선택':'대진 순서 변경';
+  renderOfficialTaskDialog(state);
+  if(!dialog.open)dialog.showModal();
+  document.getElementById('officialTaskList').scrollTop=0;
+}
+function focusOfficialTaskPicker(tool,actorId){
+  const picker=document.getElementById('replacePicker');
+  if(!picker||picker.classList.contains('hidden'))return;
+  picker.dataset.quickTool=tool;
+  picker.dataset.quickActor=String(actorId);
+  document.querySelector('main.wrap').inert=true;
+  picker.querySelector('.complete-picker-close').focus();
+}
+function officialTaskTargetBusy(row,kind){
+  if(kind==='queue'&&row.pendingYield)return true;
+  return officialRequests.some(request=>officialRequestPending(request)&&(kind==='match'
+    ?String(request.matchId||'')===String(row.id)&&['official-active-replace','official-active-yield','official-court-complete','official-court-cancel'].includes(request.type)
+    :String(request.queueId||'')===queueIdentity(row)));
+}
+function officialTaskLineup(row){
+  return (row.playerIds?.length?row.playerIds:[...(row.t1Ids||[]),...(row.t2Ids||[])]).map(String);
+}
+function renderOfficialTaskDialog(state){
+  const dialog=document.getElementById('officialTaskDialog');
+  const tool=dialog.dataset.tool;
+  if(!state||String(state.actor.id)!==dialog.dataset.actor){
+    if(dialog.open)dialog.close();
+    return;
+  }
+  const {next,active}=state;
+  const reason=state.blocked||state.reasons[tool];
+  const groups=[];
+  if(tool==='replace'){
+    const addGroup=(row,kind,label)=>{
+      const ids=officialTaskLineup(row),names=[...(row.t1||[]),...(row.t2||[])];
+      const key=kind==='match'?row.id:queueIdentity(row);
+      const locked=officialTaskTargetBusy(row,kind);
+      const buttons=key&&!(kind==='queue'&&row.reservationId)?ids.map((id,i)=>{
+        const name=names[i]||session.players.find(p=>String(p.id)===id)?.name;
+        return !name?'':`<button type="button" data-${kind}-id="${esc(key)}" data-out-id="${esc(id)}" aria-label="${esc(label+' '+name+' 교체')}" ${reason||locked?'disabled':''}>${esc(name)}</button>`;
+      }).join(''):'';
+      groups.push(`<div class="official-task-group"><strong>${esc(label)}</strong>${buttons?`<div class="official-task-actions">${buttons}</div>`:row.reservationId?'<small>게임 신청 대진은 신청을 먼저 정리하세요.</small>':'<small>선수 정보를 확인 중입니다.</small>'}</div>`);
+    };
+    active.forEach(row=>addGroup(row,'match',row.court+'코트 · 경기 중'));
+    next.forEach((row,index)=>addGroup(row,'queue','대기 '+(index+1)+'순위'));
+  }else if(tool==='order'){
+    next.forEach((row,index)=>{
+      const id=queueIdentity(row),locked=!id||officialTaskTargetBusy(row,'queue');
+      const moves=[[-1,'앞으로'],[1,'뒤로']].map(([delta,label])=>{
+        const neighbor=next[index+delta];
+        const disabled=reason||locked||!neighbor||officialTaskTargetBusy(neighbor,'queue');
+        return `<button type="button" data-queue-id="${esc(id)}" data-order-delta="${delta}" data-rank="${index}" data-neighbor="${esc(queueIdentity(neighbor))}" aria-label="${index+1}순위 한 칸 ${label}" ${disabled?'disabled':''}>${label}</button>`;
+      }).join('');
+      groups.push(`<div class="official-task-group"><strong>${index+1}순위</strong><small>${esc(teamNames(row))}</small><div class="official-task-actions">${moves}</div></div>`);
+    });
+  }
+  const body=document.getElementById('officialTaskList');
+  const html=(reason?`<p>${esc(reason)}</p>`:'')+groups.join('');
+  // 무관한 타이머/수신은 현재 터치 대상, 포커스, 스크롤 위치를 그대로 둔다.
+  if(body._lastHtml===html)return;
+  body._lastHtml=html;
+  const focused=body.contains(document.activeElement)?document.activeElement:null;
+  const position=body.scrollTop;
+  body.innerHTML=html;
+  body.scrollTop=position;
+  if(focused){
+    const controls=Array.from(body.querySelectorAll('button:not(:disabled)'));
+    const same=controls.find(button=>['matchId','queueId','outId','orderDelta'].every(key=>button.dataset[key]===focused.dataset[key]));
+    (same||dialog.querySelector('.official-task-head button')).focus({preventScroll:true});
+  }
+}
+async function chooseOfficialTaskTarget(event){
+  const button=event.target.closest('button');
+  if(!button||button.disabled)return;
+  const dialog=document.getElementById('officialTaskDialog');
+  const state=officialTaskState(),tool=dialog.dataset.tool;
+  if(!dialog.open||!state||String(state.actor.id)!==dialog.dataset.actor||state.blocked||state.reasons[tool])return renderOfficialTaskDialog(state);
+  const {outId,matchId,queueId,orderDelta,rank,neighbor}=button.dataset;
+  const row=matchId?state.active.find(m=>String(m.id)===matchId):state.next.find(q=>queueIdentity(q)===queueId);
+  if(!row||officialTaskTargetBusy(row,matchId?'match':'queue')){
+    renderOfficialTaskDialog(state);
+    return toast('대진이 바뀌었습니다. 다시 선택해 주세요.');
+  }
+  if(tool==='replace'){
+    if((!matchId&&row.reservationId)||!officialTaskLineup(row).includes(outId))return renderOfficialTaskDialog(state);
+    dialog.close();
+    if(matchId)openOfficialActiveReplace(state.actor.id,matchId,outId);
+    else openOfficialQueueReplace(state.actor.id,queueId,outId);
+    focusOfficialTaskPicker(tool,state.actor.id);
+  }else if(tool==='order'){
+    const index=state.next.indexOf(row),delta=Number(orderDelta),adjacent=state.next[index+delta];
+    if(![-1,1].includes(delta)||!adjacent||index!==Number(rank)||neighbor!==queueIdentity(adjacent)||officialTaskTargetBusy(adjacent,'queue')){
+      renderOfficialTaskDialog(state);
+      return toast('순서가 바뀌었습니다. 대기 순위를 다시 확인해 주세요.');
+    }
+    dialog.close();
+    await sendOfficialQueueMove(state.actor.id,queueId,delta);
+  }
+}
 function placeEventPanelForViewer(isOfficial){
   const panel=document.getElementById('eventPanel');
   const myCard=document.getElementById('myCard');
@@ -4558,7 +4759,8 @@ function placeEventPanelForViewer(isOfficial){
   // 임원은 본인 이름표보다 운영 대시보드를 훨씬 자주 봅니다.
   // 경기 현황 → 운영 현황(대시보드) → 내 카드 순으로 둡니다(운영자 요청 2026-08-03).
   // 일반 회원은 내 카드가 먼저입니다.
-  const order=(isOfficial?[panel,officialPanel,myCard]:[myCard,panel,officialPanel]).filter(Boolean);
+  const menu=document.getElementById('officialQuickMenu');
+  const order=(isOfficial?[menu,panel,officialPanel,myCard]:[myCard,menu,panel,officialPanel]).filter(Boolean);
   const already=order.every((node,index)=>index===0||order[index-1].nextElementSibling===node);
   if(already&&order[order.length-1].nextElementSibling===nextTarget)return;
   order.forEach(node=>main.insertBefore(node,nextTarget));
@@ -4704,14 +4906,12 @@ function renderEvent(){
     <strong>진행 일시 정지</strong>
     <span>${esc(ev.pauseReason||'생일축하·공지')} 중입니다. 경기 시간과 다음 대진 순서는 멈춘 상태로 유지됩니다.</span>
   </div>`:'';
-  const pendingCompose=officialRequests.some(r=>r.type==='official-queue-add'&&officialRequestPending(r));
   const longWait=canOfficialOperate&&(ev.operationStarted??(ev.active?.length||ev.completed))&&!ev.finishMode&&!flowPaused&&globalThis.DailyWaitPriority?.notice({
     players:session.players, completed:session.completedLog, active:ev.active, next:ev.next, reservations:session.reservations,
     lineupChanges:typeof officialLineupRows !== 'undefined' && officialLineupRows || ev.lineupChanges,
     teamMode:ev.teamMode, startedAt:ev.operationStartedAt||session.matchStartedAt, now:Date.now()
   });
   const longWaitNotice=longWait?`<div id="officialLongWaitNotice" class="km-long-wait"><strong>${esc(longWait.title)}</strong><p>${esc(longWait.detail)}</p><small>${esc(longWait.hint)}</small></div>`:'';
-  const newMatchButton=canOfficialOperate&&!ev.finishMode?`<button type="button" class="event-official-new-match" data-official-action ${flowPaused||pendingCompose?'disabled':''} onclick="openOfficialQueueCompose('${esc(selectedPlayer.id)}')">${pendingCompose?'대진 추가 확인 중':obIcon('plus')+'다음 대진 짜기'}<small>4명을 직접 골라 대기표에 추가합니다</small></button>`:'';
   el.innerHTML=`<div class="event-title"><b>운동 현황</b><span>${esc(updated)} 업데이트</span></div>
 
     <div>${summary}</div>
@@ -4720,7 +4920,7 @@ function renderEvent(){
     ${active?`<div class="event-section-title">코트 현황</div><div class="event-list">${active}</div>`:''}
     ${next||undo||longWait?`<div class="event-section-title">다음 대진</div>${longWaitNotice}${next||undo?`<div class="event-list">${undo}${next}</div>`:''}`:''}
     ${canOfficialOperate?officialPendingPairsHtml(selectedPlayer?.id,flowPaused?'disabled':''):''}
-    ${newMatchButton}`;
+    `;
 }
 function renderMemberPageState(){
   const el=document.getElementById('memberPageState');
@@ -4732,6 +4932,7 @@ function renderMemberPageState(){
   el.className=`km-member-state ${done?'done':live?'live':session?'ready':''}`.trim();
 }
 function render(){
+  renderOfficialQuickMenu();
   if(globalThis.DailyLineupHistory)observeOfficialLineupHistory();
   renderMemberPageState();
   const hero=document.querySelector('.hero');
@@ -5463,6 +5664,9 @@ function renderMyCard(last,players){
     const focused=document.activeElement&&officialPanel.contains(document.activeElement)?document.activeElement:null;
     const focusId=focused?.id||'';
     const caret=focused&&typeof focused.selectionStart==='number'?focused.selectionStart:null;
+    const previousList=officialPanel.querySelector('.official-overview-list');
+    const previousFilter=previousList?.dataset.filter;
+    const listScroll=previousList?.scrollTop||0;
     const boardScroll=officialPanel.querySelector('.official-fair-board-list')?.scrollTop??null;
     const logScroll=officialPanel.querySelector('.official-completed-list')?.scrollTop??null;
     officialPanel.innerHTML=officialHtml;
@@ -5471,6 +5675,8 @@ function renderMyCard(last,players){
       if(!el)return;
       if(keep[id].c)el.checked=!!keep[id].v;else el.value=keep[id].v;
     });
+    const currentList=officialPanel.querySelector('.official-overview-list');
+    if(currentList&&currentList.dataset.filter===previousFilter)currentList.scrollTop=listScroll;
     const board=officialPanel.querySelector('.official-fair-board-list');
     if(board&&boardScroll!=null)board.scrollTop=boardScroll;
     const doneList=officialPanel.querySelector('.official-completed-list');
@@ -5793,6 +5999,7 @@ async function sendOfficialPartnerReservation(actorId,firstId,secondId){
   const bId=secondId||document.getElementById('officialPartnerB_'+actorId)?.value||'';
   const players=(session?.players||[]);
   const a=players.find(p=>p.id===aId),b=players.find(p=>p.id===bId);
+  if(session?.capabilities?.officialPartnerOpsV1!==true)return toast('이 운동에서는 4명을 골라 대진을 편성해 주세요.');
   if(!actor||!a||!b)return toast('파트너 두 명을 선택해 주세요.');
   if(a.id===b.id)return toast('서로 다른 선수 두 명을 선택해 주세요.');
   if(session?.event?.finishMode)return toast('마무리 중에는 새 파트너 요청을 받지 않습니다.');
@@ -6076,6 +6283,13 @@ function closeOfficialReplacePicker(){
   _officialReplaceCtx=null;
   const el=document.getElementById('replacePicker');
   if(el)el.classList.add('hidden');
+  if(el?.dataset.quickTool){
+    document.querySelector('main.wrap').inert=false;
+    const tool=el.dataset.quickTool;
+    delete el.dataset.quickTool;
+    delete el.dataset.quickActor;
+    document.querySelector(`#officialQuickMenu [data-official-tool="${tool}"]`)?.focus({preventScroll:true});
+  }
 }
 function openOfficialActiveReplace(actorId,matchId,outPlayerId){
   const actor=officialActor(actorId);
@@ -6337,7 +6551,8 @@ function openOfficialQueueCompose(actorId,presetPlayerId){
   if(session?.event?.finishMode)return toast('마무리 전환 후에는 대진을 추가할 수 없습니다.');
   if(officialRequests.some(r=>r.type==='official-queue-add'&&officialRequestPending(r)))return toast('대진 추가를 확인하는 중입니다.');
   const players=officialQueueCandidatePool([]);
-  if(players.length<4)return toast('넣을 수 있는 선수가 4명보다 적습니다.');
+  const minimum=session?.capabilities?.officialPartnerOpsV1===true?2:4;
+  if(players.length<minimum)return toast(`예약할 수 있는 선수가 ${minimum}명보다 적습니다.`);
   // 게임 부족 경고 카드에서 이름을 눌러 들어오면 그 선수를 미리 담아 시작한다
   // (운영자 2026-08-15 "주시하고 있다가 대진을 짜서 넣으면 되거든").
   const preset=presetPlayerId!=null?players.find(pl=>String(pl.id)===String(presetPlayerId)):null;
@@ -6354,14 +6569,16 @@ function _officialComposeRender(){
       playing:at<0&&p.playing,queued:at<0&&p.queued};
   });
   const head=document.getElementById('replacePickerTitle');
-  if(head)head.textContent=ctx.kind==='court'?`${ctx.court}코트 진행 중 등록`:'다음 대진 짜기';
+  if(head)head.textContent=ctx.kind==='court'?`${ctx.court}코트 진행 중 등록`:'대진 예약';
+  const canPair=ctx.kind==='compose'&&session?.capabilities?.officialPartnerOpsV1===true;
   const sub=document.getElementById('replacePickerSub');
   if(sub)sub.textContent=ctx.kind==='court'
     ?`지금 이 코트에서 뛰고 있는 4명을 같은 편 두 명씩 누르세요 (${ctx.picked.length}/4)`
-    :`같은 편 두 명씩 4명을 누르세요 (${ctx.picked.length}/4)`;
+    :canPair?'아래 버튼으로 2명 예약, 4명을 채우면 대진 확인'
+      :'같은 편 두 명씩 고르세요. 네 번째 선수를 고르면 대진을 확인합니다.';
   const list=document.getElementById('replacePickerList');
   if(list){
-    const row=c=>`<button type="button" class="replace-picker-row${c.selected?' selected':''}${c.queued?' queued':''}${c.playing?' playing':''}" onclick="pickOfficialReplaceCandidate('${esc(c.id)}')">
+    const row=c=>`<button type="button" data-compose-player="${esc(c.id)}" aria-pressed="${!!c.selected}" class="replace-picker-row${c.selected?' selected':''}${c.queued?' queued':''}${c.playing?' playing':''}" onclick="pickOfficialReplaceCandidate('${esc(c.id)}')">
       <b>${esc(c.name)}</b><span>${esc(c.meta)}</span></button>`;
     // 2명만 골라도 예약이 된다 — 나머지 둘은 엔진이 자동 매칭(파트너 접수 재사용).
     // 운영자 2026-08-16 실전 피드백: "2명만 예약해도 자동으로 2명 매칭해주는 옵션".
@@ -6378,9 +6595,11 @@ function _officialComposeRender(){
       return `<div class="replace-picker-current"><b>${i+1}순위</b><span>${esc(names)}${esc(tag)}</span>${manualComposedBadge(q)}</div>`;
     }).join('');
     const st=list.scrollTop;
+    const focusedId=list.contains(document.activeElement)?document.activeElement.dataset.composePlayer:'';
     list.innerHTML=`${officialPendingPairsHtml(ctx.actorId,'')}${current?`<div class="replace-picker-group">현재 다음 대진 — 새 대진은 ${eventNextList().length+1}순위로 추가</div>${current}`:''}
-      <div class="replace-picker-group">처음 두 명이 A팀 · 경기중 선수는 경기 종료 후 투입 · 아래 버튼으로 2명 예약, 4명을 채우면 대진 (실력 차가 큰 두 명은 자동 매칭 예약이 안 됩니다 — 4명을 직접 골라 주세요)</div>${rows.map(row).join('')}`;
+      <div class="replace-picker-group">처음 두 명이 A팀입니다. 경기 중인 선수는 경기 종료 후에 들어갑니다.${canPair?' 실력 차가 큰 두 명은 자동 매칭 예약이 안 됩니다. 상대 두 명까지 골라 주세요.':''}</div>${rows.map(row).join('')}`;
     list.scrollTop=st;
+    if(focusedId)Array.from(list.querySelectorAll('[data-compose-player]')).find(button=>button.dataset.composePlayer===focusedId)?.focus({preventScroll:true});
   }
   _officialComposeFootRender();
   document.getElementById('replacePicker')?.classList.remove('hidden');
@@ -6403,8 +6622,13 @@ function _officialComposeFootRender(){
       ${n?`<button type="button" class="rp-clear" onclick="clearOfficialComposePicks()">선택 지우기</button>`:''}`;
     return;
   }
+  if(session?.capabilities?.officialPartnerOpsV1!==true){
+    foot.classList.remove('hidden');
+    foot.innerHTML=`<div class="rp-state">${n}/4명 선택 · ${4-n}명 더 고르면 대진을 확인합니다.</div>${n?'<button type="button" class="rp-clear" onclick="clearOfficialComposePicks()">선택 지우기</button>':''}`;
+    return;
+  }
   const state=n===0
-    ? '선수를 누르면 여기에서 예약할 수 있습니다'
+    ? '같은 편으로 뛸 두 명을 먼저 고르세요'
     : n===1
       ? `${names[0]} — 한 명 더 고르면 두 명 예약`
       : n===2
@@ -7012,6 +7236,10 @@ async function sendOfficialActiveReplace(actorId,matchId,outPlayerId,chosen){
   const outIdx=ids.indexOf(String(outPlayerId||''));
   if(outIdx<0)return toast('교체할 선수를 이 경기에서 찾지 못했습니다.');
   const outName=names[outIdx]||'선수';
+  const pool=officialActiveReplaceCandidates(m);
+  const candidate=pool.others.find(p=>p.id===chosen.id)||pool.waiting.find(p=>p.id===chosen.id);
+  if(!candidate||!!candidate.swap!==!!chosen.swap||candidate.court!==chosen.court||!!candidate.queued!==!!chosen.queued)
+    return toast('선수 상태가 바뀌었습니다. 현재 대진에서 교체할 선수를 다시 선택해 주세요.');
   const ask=chosen.swap
     ? `⚠️ 맞교환\n${chosen.name} 선수는 ${chosen.court}코트에서 경기 중입니다.\n${m.court}코트 ↔ ${chosen.court}코트 두 경기의 대진이 함께 바뀝니다.\n\n${outName} ↔ ${chosen.name} 교체할까요?`
     : `${outName} ↔ ${chosen.name} 교체할까요?\n${outName}님은 대기로 전환됩니다.`;
@@ -7134,6 +7362,9 @@ async function sendOfficialQueueReplace(actorId,queueId,outPlayerId,chosen){
   const outIdx=ids.indexOf(String(outPlayerId||''));
   if(outIdx<0)return toast('교체할 선수를 이 대진에서 찾지 못했습니다.');
   const outName=names[outIdx]||'선수';
+  const candidate=officialQueueCandidatePool(ids).find(p=>p.id===chosen.id);
+  if(q.reservationId||!candidate||candidate.playing!==chosen.playing||candidate.queueIdx!==chosen.queueIdx)
+    return toast('선수 상태가 바뀌었습니다. 현재 대진에서 교체할 선수를 다시 선택해 주세요.');
   const playingNote=chosen.playing?`\n${chosen.name} 선수는 경기 종료 후 이 대진에 투입됩니다.`:'';
   if(!confirm(`${outName} ↔ ${chosen.name} 교체할까요?\n${outName}님은 대기로 돌아갑니다.${playingNote}`))return;
   const now=Date.now();
