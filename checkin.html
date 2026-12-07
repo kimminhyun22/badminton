@@ -3067,15 +3067,15 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 .official-task-actions button{flex:1 1 68px;overflow-wrap:anywhere}
 @media(min-width:600px){.official-quick-menu{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.815">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.815">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.815">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.815">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.816">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.816">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.816">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.816">
 </head>
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.815" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.816" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
     <span class="km-member-state" id="memberPageState">확인 중</span>
   </div>
 </header>
@@ -3084,7 +3084,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <div class="eyebrow">오늘 운동</div>
     <h1 id="pageTitle">내 경기 확인</h1>
     <p class="sub" id="sessionSub">명단을 불러오는 중입니다.</p>
-    <span class="version-chip" id="appVersion">v1.10.815</span>
+    <span class="version-chip" id="appVersion">v1.10.816</span>
     <div class="vote-summary hidden" id="voteSummary"></div>
     <div class="last-sent hidden" id="lastSent"></div>
   </section>
@@ -3102,16 +3102,26 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     </details>
   </section>
   <nav id="officialQuickMenu" class="panel official-quick-menu" aria-label="현장 운영 메뉴" hidden>
-    <button type="button" data-official-tool="replace" aria-haspopup="dialog" onclick="openOfficialTask('replace')"><b>선수 교체</b><small>코트·대기 대진에서 선택</small></button>
-    <button type="button" data-official-tool="reserve" aria-haspopup="dialog" onclick="openOfficialTask('reserve')"><b>대진 예약</b><small>2명 예약 · 4명 편성</small></button>
-    <button type="button" data-official-tool="order" aria-haspopup="dialog" onclick="openOfficialTask('order')"><b>대진 순서 변경</b><small>대기 대진을 앞뒤로 이동</small></button>
-    <button type="button" data-official-tool="status" onclick="openOfficialTask('status')"><b>선수 상태</b><small>휴식·복귀·오늘 운동 종료</small></button>
+    <button type="button" data-official-tool="replace" aria-haspopup="dialog" onclick="openOfficialTask('replace')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/></svg></span><span class="official-quick-copy"><b>선수 교체</b><small>코트·대기 대진</small></span></button>
+    <button type="button" data-official-tool="reserve" aria-haspopup="dialog" onclick="openOfficialTask('reserve')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 2v5m8-5v5M4 10h16m-8 3v5m-2.5-2.5h5"/></svg></span><span class="official-quick-copy"><b>대진 예약</b><small>2명 예약 · 4명 편성</small></span></button>
+    <button type="button" data-official-tool="order" aria-haspopup="dialog" onclick="openOfficialTask('order')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16m-3-3 3 3 3-3M12 6h8m-8 6h6m-6 6h4"/></svg></span><span class="official-quick-copy"><b>대진 순서 변경</b><small>대기 순위 앞뒤로</small></span></button>
+    <button type="button" data-official-tool="status" aria-haspopup="dialog" onclick="openOfficialTask('status')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 10l2 2 3-4"/></svg></span><span class="official-quick-copy"><b>선수 상태</b><small>휴식·복귀·종료</small></span></button>
   </nav>
   <section class="panel event-panel hidden" id="eventPanel"></section>
 </main>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <dialog id="officialTaskDialog" class="official-task-dialog" aria-labelledby="officialTaskTitle">
   <div class="official-task-head"><h2 id="officialTaskTitle"></h2><button type="button" onclick="this.closest('dialog').close()">닫기</button></div>
+  <div id="officialStatusControls" hidden>
+    <div class="official-status-filters">
+      <label class="official-status-search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><input type="search" id="officialStatusSearch" aria-label="선수 이름 또는 초성 검색" placeholder="이름 또는 초성 검색" autocomplete="off" oninput="updateOfficialStatusView()"></label>
+      <select id="officialStatusFilter" aria-label="선수 상태 필터" onchange="updateOfficialStatusView()">
+        <option value="all">전체 상태</option><option value="wait">대기</option><option value="playing">경기 중</option><option value="rest">휴식</option><option value="done">운동 종료</option><option value="preArrival">도착 전</option>
+      </select>
+    </div>
+    <small id="officialStatusCount" role="status"></small>
+    <p id="officialStatusNotice" role="status" hidden></p>
+  </div>
   <div id="officialTaskList" class="official-task-list" onclick="chooseOfficialTaskTarget(event)"></div>
 </dialog>
 <dialog id="guestProfileDialog" class="guest-profile-dialog" aria-labelledby="guestProfileTitle">
@@ -3166,11 +3176,11 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="functions/daily-wait-priority.js?v=1.10.815"></script>
-<script src="functions/daily-lineup-history.js?v=1.10.815"></script>
-<script src="functions/daily-court-finish-guard.js?v=1.10.815"></script>
-<script src="js/member-link-state.js?v=1.10.815"></script>
-<script src="js/court-recommendation.js?v=1.10.815"></script>
+<script src="functions/daily-wait-priority.js?v=1.10.816"></script>
+<script src="functions/daily-lineup-history.js?v=1.10.816"></script>
+<script src="functions/daily-court-finish-guard.js?v=1.10.816"></script>
+<script src="js/member-link-state.js?v=1.10.816"></script>
+<script src="js/court-recommendation.js?v=1.10.816"></script>
 <script>
 const FB_CONFIG={
   apiKey:"AIzaSyAo2AfN_ekzelCe17x1s6CVqCet0Hsq4II",
@@ -3182,7 +3192,7 @@ const FB_CONFIG={
   appId:"1:57349245242:web:6c0ac6f4cc131b44192803"
 };
 let db=null,checkinId='',session=null,query='',sendingKey='',statusRequests=[],reservationRequests=[],officialRequests=[],partyResponses={},operatorState=null,eventTimer=null,completePickerQueueId='',identityLookupOpen=false,officialOverviewFilter='',officialGrantToken='',officialGrantPlayerId='',pendingOfficialInvite='',claimingOfficial=false,officialClaimPromise=null,officialClaimPlayerId='',officialGrantError='';
-const APP_VERSION='1.10.815';
+const APP_VERSION='1.10.816';
 const LAST_COMPLETE_KEY='kokmatch_last_court_complete';
 const COMPLETE_UNDO_MS=45000;
 const OFFICIAL_OPERATION_TTL_MS=30*60*1000;
@@ -3264,6 +3274,13 @@ escapeInAppBrowser();
 function qs(k){return new URLSearchParams(location.search).get(k)||'';}
 function isSampleMode(){return new URLSearchParams(location.search).has('sample');}
 function toast(msg){
+  const task=document.getElementById('officialTaskDialog');
+  if(task?.open&&task.dataset.tool==='status'){
+    const notice=document.getElementById('officialStatusNotice');
+    notice.hidden=false;
+    notice.textContent=msg;
+    return;
+  }
   const el=document.getElementById('toast');
   el.textContent=msg;el.classList.add('show');
   clearTimeout(toast._t);toast._t=setTimeout(()=>el.classList.remove('show'),2600);
@@ -3842,6 +3859,15 @@ function setOfficialPartnerPick(actorId,targetId){
   render();                  // 접수가 거절돼도 화면은 곧바로 평소로 돌아옵니다
   sendOfficialPartnerReservation(actorId,first,targetId);
 }
+function officialPlayerStatusChoices(target,actor){
+  const {status}=target;
+  if(['invited','planned'].includes(status))return ['arrive'];
+  if(target.locked||target.currentMatchId||status==='playing')return ['rest','done'];
+  if(['rest','lesson'].includes(status))return ['wait','done'];
+  if(['done','last','leaving'].includes(status))return ['wait'];
+  if(status==='wait')return actor.isClubOfficial&&Number(target.games||0)===0?['rest','done','unarrive']:['rest','done'];
+  return [];
+}
 function officialOverviewStatusButtons(actor,target,viewKey){
   if(!actor||!target)return '';
   const blocked=eventFlowPaused()||!!sendingKey||claimingOfficial;
@@ -3878,19 +3904,12 @@ function officialOverviewStatusButtons(actor,target,viewKey){
       <button type="button" class="join" ${dis} onclick="sendOfficialArrival('${esc(actor.id)}','${esc(candidate.candidateKey)}')">참가 등록</button>
     </span>`;
   }
-  const playing=!!target.locked||target.status==='playing';
-  const status=String(target.status||'');
-  const actions=playing
-    ? [{status:'rest',label:'휴식',cls:'rest'},{status:'done',label:'종료',cls:'done'}]
-    : status==='rest'
-      ? [{status:'wait',label:'복귀',cls:''},{status:'done',label:'종료',cls:'done'}]
-      : status==='done'
-        ? [{status:'wait',label:'복귀',cls:''}]
-        : [{status:'rest',label:'휴식',cls:'rest'},{status:'done',label:'종료',cls:'done'}];
-  const preArrival=!playing&&status==='wait'&&Number(target.games||0)===0
-    ? `<button type="button" class="pre" ${dis} onclick="sendOfficialUnarrive('${esc(actor.id)}','${esc(target.id)}')">도착 전</button>`
-    : '';
-  return `<span class="official-overview-actions">${actions.map(b=>`<button type="button" class="${b.cls}" ${dis} onclick="sendOfficialPlayerStatus('${esc(actor.id)}','${b.status}','${esc(target.id)}')">${b.label}</button>`).join('')}${preArrival}</span>`;
+  const controls=officialPlayerStatusChoices(target,actor).map(action=>{
+    if(action==='unarrive')return `<button type="button" class="pre" ${dis} onclick="sendOfficialUnarrive('${esc(actor.id)}','${esc(target.id)}')">도착 전</button>`;
+    const label={rest:'휴식',done:'종료',wait:'복귀'}[action];
+    return `<button type="button" class="${action==='wait'?'':action}" ${dis} onclick="sendOfficialPlayerStatus('${esc(actor.id)}','${action}','${esc(target.id)}')">${label}</button>`;
+  });
+  return `<span class="official-overview-actions">${controls.join('')}</span>`;
 }
 function setOfficialOverviewMode(mode){
   officialOverviewMode=officialOverviewMode===mode?'':mode;
@@ -4631,16 +4650,7 @@ function openOfficialTask(tool){
   if(!state||!Object.hasOwn(state.reasons,tool))return;
   const reason=state.blocked||state.reasons[tool];
   if(reason)return toast(reason);
-  if(tool==='status'){
-    officialOverviewFilter='total';
-    officialOverviewMode='';
-    officialPartnerPickId='';
-    render();
-    const detail=document.getElementById('officialOverviewDetail');
-    detail?.focus({preventScroll:true});
-    detail?.scrollIntoView({block:'start'});
-    return;
-  }
+  document.getElementById('toast')?.classList.remove('show');
   if(tool==='reserve'){
     openOfficialQueueCompose(state.actor.id);
     return focusOfficialTaskPicker(tool,state.actor.id);
@@ -4648,7 +4658,13 @@ function openOfficialTask(tool){
   const dialog=document.getElementById('officialTaskDialog');
   dialog.dataset.tool=tool;
   dialog.dataset.actor=String(state.actor.id);
-  document.getElementById('officialTaskTitle').textContent=tool==='replace'?'교체할 선수 선택':'대진 순서 변경';
+  document.getElementById('officialTaskTitle').textContent={replace:'교체할 선수 선택',order:'대진 순서 변경',status:'선수 상태'}[tool];
+  document.getElementById('officialStatusControls').hidden=tool!=='status';
+  if(tool==='status'){
+    document.getElementById('officialStatusSearch').value='';
+    document.getElementById('officialStatusFilter').value='all';
+    document.getElementById('officialStatusNotice').hidden=true;
+  }
   renderOfficialTaskDialog(state);
   if(!dialog.open)dialog.showModal();
   document.getElementById('officialTaskList').scrollTop=0;
@@ -4670,6 +4686,83 @@ function officialTaskTargetBusy(row,kind){
 function officialTaskLineup(row){
   return (row.playerIds?.length?row.playerIds:[...(row.t1Ids||[]),...(row.t2Ids||[])]).map(String);
 }
+function updateOfficialStatusView(){
+  const dialog=document.getElementById('officialTaskDialog');
+  if(!dialog.open||dialog.dataset.tool!=='status')return;
+  document.getElementById('officialTaskList').scrollTop=0;
+  renderOfficialTaskDialog(officialTaskState());
+}
+function officialStatusGroup(player){
+  if(player.locked||player.currentMatchId)return 'playing';
+  return {invited:'preArrival',planned:'preArrival',lesson:'rest',last:'done',leaving:'done'}[player.status]||player.status;
+}
+function officialStatusRevision(player){
+  return encodeURIComponent(JSON.stringify([!!player.locked,player.currentMatchId||'',player.afterMatchStatus||'',player.lastStatusAt||0,Number(player.games||0)]));
+}
+let officialStatusSendingId='';
+function officialStatusBusy(player){
+  return officialStatusSendingId===String(player.id)||officialRequests.some(r=>{
+    // 명령은 반영됐지만 해당 선수의 새 상태가 아직 내려오지 않은 짧은 구간도 잠근다.
+    const waitingForPlayer=r.type==='official-player-status'&&r.serverAppliedAt&&!r.serverRejectedAt
+      &&r.expectedStatus===player.status&&Number(r.expectedLastStatusAt||0)===Number(player.lastStatusAt||0);
+    if(!officialRequestPending(r)&&!waitingForPlayer)return false;
+    if(r.type==='official-roster-setup')return (r.candidateKeys||[]).includes('player:'+player.id);
+    return ['official-player-status','official-player-arrival','official-player-unarrive'].includes(r.type)
+      &&(String(r.playerId||'')===String(player.id)||r.candidateKey==='player:'+player.id);
+  });
+}
+function officialStatusRowsHtml(state){
+  const search=document.getElementById('officialStatusSearch').value;
+  const filter=document.getElementById('officialStatusFilter').value;
+  const roster=officialOverviewPlayers('total').filter(p=>p.id);
+  const players=roster.filter(p=>(filter==='all'||officialStatusGroup(p)===filter)&&playerMatchesQuery(p,search));
+  const count=document.getElementById('officialStatusCount');
+  const summary=filter==='all'&&!normalizeText(search)?`전체 ${roster.length}명`:`${players.length}명 / 전체 ${roster.length}명`;
+  if(count.textContent!==summary)count.textContent=summary;
+  const arrivals=new Set(officialArrivalPlayers().map(c=>String(c.playerId||'')));
+  return players.map(player=>{
+    const id=String(player.id),group=officialStatusGroup(player),playing=group==='playing';
+    const statusName={preArrival:'도착 전',playing:'경기 중',wait:'대기',rest:'휴식 중',done:'운동 종료'}[group]||compactLabel(player.status);
+    const court=playing&&state.active.find(match=>officialTaskLineup(match).includes(id))?.court;
+    const queue=group==='wait'?state.next.findIndex(row=>officialTaskLineup(row).includes(id)):-1;
+    const detail=[
+      player.isGuest?'게스트':'',court?`${court}코트`:queue>=0?`다음 대진 ${queue+1}순위`:'',
+      `완료 ${Number(player.games||0)}게임`,playing&&player.afterMatchStatus?`경기 후 ${compactLabel(player.afterMatchStatus)} 예정`:''
+    ].filter(Boolean).join(' · ');
+    const busy=officialStatusBusy(player);
+    const labels={rest:playing?'경기 후 휴식':'휴식',wait:'복귀',done:playing?'경기 후 종료':'운동 종료',arrive:'참가 등록',unarrive:'도착 전'};
+    const controls=officialPlayerStatusChoices(player,state.actor)
+      .filter(action=>action!=='arrive'||arrivals.has(id))
+      .map(action=>`<button type="button" data-player-id="${esc(id)}" data-status-action="${action}" data-observed-status="${esc(player.status)}" data-observed-revision="${esc(officialStatusRevision(player))}" ${state.blocked||busy||(playing&&player.afterMatchStatus===action)?'disabled':''}>${labels[action]}</button>`).join('');
+    return `<div class="official-status-player" role="group" tabindex="-1" aria-label="${esc(player.name+' · '+statusName)}" data-player-id="${esc(id)}" data-status="${esc(group)}">
+      <div class="official-status-identity"><b>${esc(player.name)}</b><span class="official-status-badge">${esc(statusName)}</span><small class="official-status-meta">${esc(detail)}</small></div>
+      <div class="official-status-actions">${controls}${busy?'<small>처리 중</small>':''}</div>
+    </div>`;
+  }).join('')||'<p class="official-status-empty">해당하는 선수가 없습니다.</p>';
+}
+async function chooseOfficialPlayerStatus(button,state){
+  const {playerId,statusAction,observedStatus,observedRevision}=button.dataset;
+  const player=(session?.players||[]).find(row=>String(row?.id)===playerId&&!row.registrationCancelled);
+  if(!player||!player.name||player.status!==observedStatus||officialStatusRevision(player)!==observedRevision
+    ||!officialPlayerStatusChoices(player,state.actor).includes(statusAction)){
+    renderOfficialTaskDialog(state);
+    return toast('선수 상태가 바뀌었습니다. 현재 상태를 확인해 주세요.');
+  }
+  if(officialStatusSendingId||officialStatusBusy(player))return toast('선수 상태 변경을 확인 중입니다.');
+  officialStatusSendingId=playerId;
+  renderOfficialTaskDialog(state);
+  try{
+    if(statusAction==='unarrive')await sendOfficialUnarrive(state.actor.id,playerId);
+    else if(statusAction==='arrive'){
+      const candidate=officialArrivalPlayers().find(c=>String(c.playerId||'')===playerId);
+      if(candidate)await sendOfficialArrival(state.actor.id,candidate.candidateKey);
+      else toast('참가 명단이 바뀌었습니다. 현재 명단을 확인해 주세요.');
+    }else await sendOfficialPlayerStatus(state.actor.id,statusAction,playerId);
+  }finally{
+    officialStatusSendingId='';
+    if(document.getElementById('officialTaskDialog').open)renderOfficialTaskDialog(officialTaskState());
+  }
+}
 function renderOfficialTaskDialog(state){
   const dialog=document.getElementById('officialTaskDialog');
   const tool=dialog.dataset.tool;
@@ -4680,7 +4773,8 @@ function renderOfficialTaskDialog(state){
   const {next,active}=state;
   const reason=state.blocked||state.reasons[tool];
   const groups=[];
-  if(tool==='replace'){
+  if(tool==='status')groups.push(officialStatusRowsHtml(state));
+  else if(tool==='replace'){
     const addGroup=(row,kind,label)=>{
       const ids=officialTaskLineup(row),names=[...(row.t1||[]),...(row.t2||[])];
       const key=kind==='match'?row.id:queueIdentity(row);
@@ -4689,7 +4783,7 @@ function renderOfficialTaskDialog(state){
         const name=names[i]||session.players.find(p=>String(p.id)===id)?.name;
         return !name?'':`<button type="button" data-${kind}-id="${esc(key)}" data-out-id="${esc(id)}" aria-label="${esc(label+' '+name+' 교체')}" ${reason||locked?'disabled':''}>${esc(name)}</button>`;
       }).join(''):'';
-      groups.push(`<div class="official-task-group"><strong>${esc(label)}</strong>${buttons?`<div class="official-task-actions">${buttons}</div>`:row.reservationId?'<small>게임 신청 대진은 신청을 먼저 정리하세요.</small>':'<small>선수 정보를 확인 중입니다.</small>'}</div>`);
+      groups.push(`<div class="official-task-group" data-kind="${kind}"><strong>${esc(label)}</strong>${buttons?`<div class="official-task-actions">${buttons}</div>`:row.reservationId?'<small>게임 신청 대진은 신청을 먼저 정리하세요.</small>':'<small>선수 정보를 확인 중입니다.</small>'}</div>`);
     };
     active.forEach(row=>addGroup(row,'match',row.court+'코트 · 경기 중'));
     next.forEach((row,index)=>addGroup(row,'queue','대기 '+(index+1)+'순위'));
@@ -4699,9 +4793,9 @@ function renderOfficialTaskDialog(state){
       const moves=[[-1,'앞으로'],[1,'뒤로']].map(([delta,label])=>{
         const neighbor=next[index+delta];
         const disabled=reason||locked||!neighbor||officialTaskTargetBusy(neighbor,'queue');
-        return `<button type="button" data-queue-id="${esc(id)}" data-order-delta="${delta}" data-rank="${index}" data-neighbor="${esc(queueIdentity(neighbor))}" aria-label="${index+1}순위 한 칸 ${label}" ${disabled?'disabled':''}>${label}</button>`;
+        return `<button type="button" data-queue-id="${esc(id)}" data-order-delta="${delta}" data-rank="${index}" data-neighbor="${esc(queueIdentity(neighbor))}" aria-label="${index+1}순위 한 칸 ${label}" ${disabled?'disabled':''}>${obIcon(delta===-1?'up':'down')}${label}</button>`;
       }).join('');
-      groups.push(`<div class="official-task-group"><strong>${index+1}순위</strong><small>${esc(teamNames(row))}</small><div class="official-task-actions">${moves}</div></div>`);
+      groups.push(`<div class="official-task-group" data-kind="order"><strong class="official-task-rank">${index+1}순위</strong><div class="official-task-teams"><span>${esc((row.t1||[]).join(' · '))}</span><i>vs</i><span>${esc((row.t2||[]).join(' · '))}</span></div><div class="official-task-actions">${moves}</div></div>`);
     });
   }
   const body=document.getElementById('officialTaskList');
@@ -4715,8 +4809,10 @@ function renderOfficialTaskDialog(state){
   body.scrollTop=position;
   if(focused){
     const controls=Array.from(body.querySelectorAll('button:not(:disabled)'));
-    const same=controls.find(button=>['matchId','queueId','outId','orderDelta'].every(key=>button.dataset[key]===focused.dataset[key]));
-    (same||dialog.querySelector('.official-task-head button')).focus({preventScroll:true});
+    const same=controls.find(button=>['matchId','queueId','outId','orderDelta','playerId','statusAction'].every(key=>button.dataset[key]===focused.dataset[key]))
+      ||(focused.dataset.playerId&&controls.find(button=>button.dataset.playerId===focused.dataset.playerId));
+    const row=focused.dataset.playerId&&Array.from(body.querySelectorAll('.official-status-player')).find(item=>item.dataset.playerId===focused.dataset.playerId);
+    (same||row||dialog.querySelector('.official-task-head button')).focus({preventScroll:true});
   }
 }
 async function chooseOfficialTaskTarget(event){
@@ -4725,6 +4821,7 @@ async function chooseOfficialTaskTarget(event){
   const dialog=document.getElementById('officialTaskDialog');
   const state=officialTaskState(),tool=dialog.dataset.tool;
   if(!dialog.open||!state||String(state.actor.id)!==dialog.dataset.actor||state.blocked||state.reasons[tool])return renderOfficialTaskDialog(state);
+  if(tool==='status')return chooseOfficialPlayerStatus(button,state);
   const {outId,matchId,queueId,orderDelta,rank,neighbor}=button.dataset;
   const row=matchId?state.active.find(m=>String(m.id)===matchId):state.next.find(q=>queueIdentity(q)===queueId);
   if(!row||officialTaskTargetBusy(row,matchId?'match':'queue')){

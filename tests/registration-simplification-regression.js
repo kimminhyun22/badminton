@@ -49,15 +49,22 @@ assert(officialSubmit.includes("const status='wait'"),
   '임원 명부 등록은 참가 상태로 고정해야 합니다.');
 
 const adminActions=sourceBetween(daily,'function _dailyPlayerRowActions(p)','function _dailyIcon');
+assert(adminActions.includes("label:'휴식'")&&adminActions.includes("label:'종료'"),'관리자 경기중 상태 동작이 명확해야 합니다.');
+assert(adminActions.includes("status==='done'")&&adminActions.includes("label:'복귀'"),'관리자는 종료 선수를 복귀시킬 수 있어야 합니다.');
+assert(adminActions.includes('Number(')&&adminActions.includes('games||0')&&adminActions.includes('도착 전'),
+  '관리자는 경기 전 오등록을 도착 전으로 바꿀 수 있어야 합니다.');
+
+const officialChoices=sourceBetween(checkin,'function officialPlayerStatusChoices(','\nfunction ');
 const officialActions=sourceBetween(checkin,'function officialOverviewStatusButtons(actor,target,viewKey)','function setOfficialOverviewMode');
-[adminActions,officialActions].forEach((src,index)=>{
-  assert(src.includes("label:'휴식'")&&src.includes("label:'종료'"),
-    `${index?'임원':'관리자'} 경기중 상태 동작이 명확해야 합니다.`);
-  assert(src.includes("status==='done'")&&src.includes("label:'복귀'"),
-    `${index?'임원':'관리자'} 종료 선수에게는 복귀 동작이 있어야 합니다.`);
-  assert(src.includes('Number(')&&src.includes('games||0')&&src.includes('도착 전'),
-    `${index?'임원':'관리자'}은 경기 전 오등록을 도착 전으로 바꿀 수 있어야 합니다.`);
+const renderOfficial=require('node:vm').runInNewContext(officialChoices+'\n'+officialActions+'\nofficialOverviewStatusButtons',{
+  esc:String,eventFlowPaused:()=>false,sendingKey:'',claimingOfficial:false,officialOverviewMode:''
 });
+const row=(status,games)=>renderOfficial({id:'actor',isClubOfficial:true},{id:'p',status,games},'total');
+assert(row('playing',1).includes('>휴식</button>')&&row('playing',1).includes('>종료</button>'),
+  '임원의 경기중 상태 동작이 명확해야 합니다.');
+assert(row('done',2).includes('>복귀</button>'),'임원은 종료 선수를 복귀시킬 수 있어야 합니다.');
+assert(row('wait',0).includes('>도착 전</button>')&&!row('wait',1).includes('>도착 전</button>'),
+  '임원은 첫 경기 전 오등록만 도착 전으로 바꿀 수 있습니다.');
 
 assert(index.includes('onclick="importSelected()">등록</button>')&&team.includes('onclick="importSelected()">등록</button>'),
   '팀전 참가자 선택도 등록이라는 같은 문구를 써야 합니다.');

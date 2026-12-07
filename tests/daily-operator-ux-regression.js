@@ -36,6 +36,7 @@ for(const name of ['index.html','team.html']){
  assert(html.indexOf('main-balance-entry')<html.indexOf('class="nav-bar"'),'메인 상단에 상시 노출');
 }
 const officialRow=load(member,'officialOverviewStatusButtons',{
+ officialPlayerStatusChoices:load(member,'officialPlayerStatusChoices',{}),
  eventFlowPaused:()=>false,sendingKey:'',claimingOfficial:false,officialOverviewMode:'',esc:x=>x
 });
 const officialHtml=officialRow({id:'actor'},{id:'p',status:'playing'},'current');

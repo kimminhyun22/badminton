@@ -36,7 +36,11 @@ const taskList = {
   set innerHTML(value) { this.markup=value; listWrites++; },
   get innerHTML() { return this.markup; }
 };
-const nodes = {officialQuickMenu:menuElement, officialTaskDialog:taskDialog, officialTaskList:taskList, officialTaskTitle:{}};
+const nodes = {
+  officialQuickMenu:menuElement, officialTaskDialog:taskDialog, officialTaskList:taskList, officialTaskTitle:{},
+  officialStatusControls:{hidden:true}, officialStatusSearch:{value:''}, officialStatusFilter:{value:'all'},
+  officialStatusCount:{}, officialStatusNotice:{hidden:true}
+};
 const app = vm.createContext({
   document: {body: {}, getElementById: id => nodes[id] || null},
   navigator: {userAgent: ''},
@@ -119,7 +123,8 @@ assert.equal(taskDialog.open, false, '열어 둔 선택창도 권한 회수 즉�
 function listedButton(identifiers) {
   for (const [tag] of taskList.innerHTML.matchAll(/<button\b[^>]*>/g)) {
     const dataset = Object.fromEntries([...tag.matchAll(/data-([\w-]+)="([^"]*)"/g)].map(([,key,value]) => [
-      key.replace(/-([a-z])/g, (_,letter) => letter.toUpperCase()), value
+      key.replace(/-([a-z])/g, (_,letter) => letter.toUpperCase()),
+      value.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')
     ]));
     if (Object.entries(identifiers).every(([key,value]) => dataset[key] === value))
       return {dataset, disabled:/\sdisabled\b/.test(tag)};
@@ -134,6 +139,131 @@ function expectCall(...expected) {
   assert.deepEqual(app.calls.splice(0).map(call => Array.from(call)), [expected]);
 }
 
+async function exercisePlayerStatus() {
+  // A helper's roster-edit panel may be open in the background. The status sheet
+  // must always offer player-state actions and must not expose delegation actions.
+  run("officialOverviewFilter = 'total'; officialOverviewMode = 'helper'");
+  const guest = players[13], finished = players[14], cancelled = players[15];
+  const arriving = players[12];
+  arriving.status = 'planned';
+  guest.isGuest = true;
+  guest.status = 'rest';
+  finished.status = 'done';
+  cancelled.registrationCancelled = true;
+  open('status');
+  assert.equal(taskDialog.open, true, '선수 상태는 운영 현황의 작은 명단 대신 별도의 대화상자를 엽니다.');
+  assert.equal(taskDialog.dataset.tool, 'status');
+  assert.equal(nodes.officialStatusControls.hidden, false);
+  assert.match(taskList.innerHTML, /가명14/);
+  assert.doesNotMatch(taskList.innerHTML, /가명16|sendOfficialTemporaryGrant|sendOfficialPlayerRemove/);
+  assert.equal(listedButton({playerId:'p14', statusAction:'wait'}).disabled, false);
+  assert.doesNotMatch(taskList.innerHTML, /data-status-action="unarrive"/,
+    '당일 운영진에게 정식 임원 전용 도착 전 되돌리기 버튼을 보이지 않습니다.');
+  actor.isClubOfficial = true;
+  refresh();
+  assert.equal(listedButton({playerId:'p6', statusAction:'unarrive'}).disabled, false);
+  actor.isClubOfficial = false;
+  refresh();
+
+  const search = nodes.officialStatusSearch, filter = nodes.officialStatusFilter;
+  function changeView(name, state) {
+    search.value = name;
+    filter.value = state;
+    run('updateOfficialStatusView()');
+  }
+  changeView('', 'preArrival');
+  assert.equal(listedButton({playerId:'p13', statusAction:'arrive'}).disabled, false);
+  assert.doesNotMatch(taskList.innerHTML, /가명16/);
+  changeView('ㄱㅁ14', 'all');
+  assert.match(taskList.innerHTML, /가명14/);
+  assert.doesNotMatch(taskList.innerHTML, /가명15/);
+  changeView('가명14', 'all');
+  assert.match(taskList.innerHTML, /가명14/);
+  assert.doesNotMatch(taskList.innerHTML, /가명15/);
+  const draws = listWrites;
+  taskList.scrollTop = 93;
+  refresh();
+  assert.equal(listWrites, draws, '화면이 같은 동안 누르는 버튼과 스크롤을 보존합니다.');
+  assert.equal(taskList.scrollTop, 93);
+  assert.equal(search.value, '가명14');
+  changeView('가명14', 'done');
+  assert.doesNotMatch(taskList.innerHTML, /data-player-id=/, '이름과 상태 조건을 모두 적용합니다.');
+  changeView('', 'done');
+  assert.match(taskList.innerHTML, /가명15/);
+  assert.doesNotMatch(taskList.innerHTML, /가명14/);
+  changeView('', 'rest');
+
+  const resume = listedButton({playerId:'p14', statusAction:'wait'});
+  const statusRequests = [];
+  const previousSend = app.pushOfficialRequest;
+  app.pushOfficialRequest = request => { statusRequests.push(request); };
+  await click(resume);
+  assert.deepEqual(statusRequests.map(({type,playerId,status,expectedStatus}) => [type,playerId,status,expectedStatus]),
+    [['official-player-status','p14','wait','rest']]);
+  statusRequests.length = 0;
+  assert.equal(taskDialog.open, true, '연속으로 여러 선수 상태를 처리할 수 있습니다.');
+
+  run("sendingKey = 'status-p14'");
+  refresh();
+  assert.equal(listedButton({playerId:'p14', statusAction:'wait'}).disabled, true);
+  await click(resume);
+  assert.equal(statusRequests.length, 0, '처리 중인 요청을 연타해도 같은 명령이 전송되지 않습니다.');
+  run("sendingKey = ''");
+  refresh();
+
+  run("officialRequests = [{type:'official-player-status', playerId:'p14'}]");
+  refresh();
+  assert.equal(listedButton({playerId:'p14', statusAction:'wait'}).disabled, true);
+  await click(resume);
+  assert.equal(statusRequests.length, 0);
+  run("officialRequests = []");
+  guest.lastStatusAt = 13; // Resting again after another status change on a second device.
+  await click(resume);
+  assert.equal(statusRequests.length, 0, '같은 휴식 상태로 돌아와도 이전 상태 변경을 잘못 덮지 않습니다.');
+  const currentResume = listedButton({playerId:'p14', statusAction:'wait'});
+  const acknowledgements = [];
+  app.pushOfficialRequest = request => {
+    statusRequests.push(request);
+    return new Promise(resolve => { acknowledgements.push(resolve); });
+  };
+  const attempts = [click(currentResume), click(currentResume)];
+  assert.equal(statusRequests.length, 1, '첫 전송 응답 전에 두 번째 탭이 중복 제출되지 않습니다.');
+  acknowledgements.forEach(resolve => resolve(false));
+  await Promise.all(attempts);
+  statusRequests.length = 0;
+  app.pushOfficialRequest = request => { statusRequests.push(request); };
+
+  guest.status = 'playing'; // Another device started this athlete's match.
+  await click(resume);
+  assert.equal(statusRequests.length, 0, '경기중이 된 선수의 오래된 복귀 버튼은 전송되지 않습니다.');
+  assert.doesNotMatch(taskList.innerHTML, /가명14/);
+  changeView('', 'playing');
+  const afterMatch = listedButton({playerId:'p14', statusAction:'rest'});
+  const prompts = [];
+  app.confirm = message => { prompts.push(message); return false; };
+  await click(afterMatch);
+  assert.equal(statusRequests.length, 0);
+  assert.match(prompts[0], /경기가 끝난 뒤/);
+  app.confirm = () => true;
+  await click(afterMatch);
+  assert.equal(statusRequests[0].status, 'rest');
+  assert.equal(statusRequests[0].expectedStatus, 'playing');
+  statusRequests.length = 0;
+
+  actor.isTemporaryOfficial = false;
+  await click(afterMatch);
+  assert.equal(statusRequests.length, 0);
+  assert.equal(taskDialog.open, false, '운영진 권한이 회수되면 열린 선수 상태 창을 닫습니다.');
+  actor.isTemporaryOfficial = true;
+  arriving.status = 'wait';
+  guest.status = 'wait';
+  delete guest.isGuest;
+  delete guest.lastStatusAt;
+  finished.status = 'wait';
+  delete cancelled.registrationCancelled;
+  app.pushOfficialRequest = previousSend;
+}
+
 async function exerciseMenu() {
   actor.isTemporaryOfficial = true;
   refresh();
@@ -145,12 +275,10 @@ async function exerciseMenu() {
   }
   open('reserve');
   expectCall('reserve', 'p1');
-  run("officialOverviewFilter = 'total'; officialOverviewMode = 'helper'");
-  open('status');
-  assert.equal(run('officialOverviewFilter'), 'total', '이미 열린 명단도 계속 열어 둡니다.');
-  assert.equal(run('officialOverviewMode'), '', '휴식·복귀 대신 권한 변경을 실행하면 안 됩니다.');
+  await exercisePlayerStatus();
 
   open('order');
+  assert.equal(nodes.officialStatusControls.hidden, true, '선수 전용 검색·필터가 다른 도구에 남지 않습니다.');
   assert.equal(listedButton({queueId:'q1', orderDelta:'-1'}).disabled, true);
   assert.equal(listedButton({queueId:'q2', orderDelta:'1'}).disabled, true);
   const down = listedButton({queueId:'q1', orderDelta:'1'});
