@@ -1,6 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
+const {recordCourtEntry, exchangeCourtWait, restorePublishedWait} = require('./daily-wait-priority');
+const lineupHistory = require('./daily-lineup-history');
 const {isFreshHandoff, recentCompletionId} = require('./daily-court-finish-guard');
 const {
   FAIR_CORRECTION_GAP,
@@ -527,6 +529,7 @@ function ensureSession(raw){
   session.serverRuntime.holds = session.serverRuntime.holds && typeof session.serverRuntime.holds === 'object'
     ? session.serverRuntime.holds
     : {};
+  restorePublishedWait(session.players, session.event.active, session.event.lineupChanges, session.event.operationStartedAt);
   normalizeCourtPlan(session.event);
   return session;
 }
@@ -547,6 +550,8 @@ function ensureFairExpected(player){
 
 function applyFairOpportunity(session, match){
   if(!session || !match)return;
+  recordCourtEntry(match, activePlayerIds(match).map(id=>playerById(session,id)),
+    session.event.operationStartedAt || session.matchStartedAt || match.startedAt);
   const pool = session.players.filter(player=>normalizeStatus(player?.status) === 'wait' && !text(player?.currentMatchId));
   if(!pool.length)return;
   const slots = Math.max(1, activePlayerIds(match).length || 4);
@@ -568,11 +573,12 @@ function rollbackFairOpportunity(session, match, now){
 }
 
 function operationalSnapshot(session){
+  const {lineupChanges, ...event} = session.event;
   return clone({
     players: session.players,
     reservations: session.reservations,
     arrivalCandidates: session.arrivalCandidates,
-    event: session.event,
+    event,
     serverRuntime: session.serverRuntime,
     completedLog: session.completedLog || []
   });
@@ -640,7 +646,9 @@ function restoreSnapshot(session, snapshot){
   session.players = clone(snapshot.players || []);
   session.reservations = clone(snapshot.reservations || []);
   session.arrivalCandidates = clone(snapshot.arrivalCandidates || []);
+  const changes = snapshot.lineupHistory ? snapshot.lineupHistory.rows : session.event?.lineupChanges;
   session.event = clone(snapshot.event || {});
+  if(changes?.length)session.event.lineupChanges = clone(changes);
   session.serverRuntime = clone(snapshot.serverRuntime || {holds:{}});
   session.completedLog = clone(snapshot.completedLog || []);
   return ensureSession(session);
@@ -798,6 +806,11 @@ function clearUnavailableRestPass(item, playerId){
   item.restPassText = '';
 }
 
+function recordLineupChange(session, at, stage, item, queueIndex, outId, inId, automatic, previousIds, outWaitMs){
+  session.event.lineupChanges = lineupHistory.append(session.event.lineupChanges, at, stage, item, queueIndex,
+    playerById(session, outId), playerById(session, inId), automatic, id=>playerById(session, id), previousIds, outWaitMs);
+}
+
 function repairPreparedForUnavailablePlayer(session, playerId, now){
   const targetId = text(playerId);
   const locations = preparedLocations(session);
@@ -914,6 +927,7 @@ function repairPreparedForUnavailablePlayer(session, playerId, now){
     target.item.reservationOriginalTeam2Ids = (target.item.reservationOriginalTeam2Ids || [])
       .map(id=>text(id) === targetId ? text(best.player.id) : id);
   }
+  if(target.key === 'next')recordLineupChange(session, now, 'next', target.item, target.index + 1, targetId, best.player.id, true, targetIds);
   clearUnavailableRestPass(target.item, targetId);
   target.item.replacementAt = now;
   target.item.replacedPlayerId = targetId;
@@ -1242,21 +1256,22 @@ function clearLiveAddition(player){
   delete player.liveAddedOperationId;
 }
 
-function reprioritizePreparedForLateArrival(session, now){
+function reprioritizePreparedForLateArrival(session, now, operation){
   const event=session?.event;
   const startedAt=number(session?.matchStartedAt);
   if(!event || !startedAt || now-startedAt<5*60*1000 || event.finishMode)return false;
-  const target=Math.max(0,number(event.nextTarget||event.queuePolicy?.official||event.next?.length));
   const current=Array.isArray(event.next)?event.next:[];
   if(current.length<=1)return false;
-  const preserved=current.filter((item,index)=>index===0||item?.reservationId||item?.restPass||item?.notifiedAt);
-  const next=preserved.slice(0,target);
-  if(next.length===current.length&&next.every((item,index)=>item===current[index]))return false;
+  const next=current.filter((item,index)=>index===0 || item?.manualComposed || hasProfileKeptLineup(item)
+    || item?.reservationId || item?.restPass || item?.notifiedAt);
+  if(next.length===current.length)return false;
+  lineupHistory.markRetainedOverflow(next,number(event.nextTarget));
+  if(operation)operation.arrivalRedraw={before:current,kept:next.slice()};
   event.next=next;
   return true;
 }
 
-function applyArrival(session, request, now, requestId){
+function applyArrival(session, request, now, requestId, operation){
   if(session.event?.finishMode)return '마무리 전환 후에는 자동대진 참가자를 추가할 수 없습니다.';
   const player = playerById(session, request.playerId);
   if(!player)return '참가 등록할 선수를 찾지 못했습니다.';
@@ -1280,7 +1295,7 @@ function applyArrival(session, request, now, requestId){
   player.arrivalConfirmedSource = 'club-official-arrival';
   markLiveAddition(session, player, request, now, 'existing', requestId);
   session.arrivalCandidates = session.arrivalCandidates.filter(item=>text(item.candidateKey) !== text(request.candidateKey));
-  reprioritizePreparedForLateArrival(session, now);
+  reprioritizePreparedForLateArrival(session, now, operation);
   return '';
 }
 
@@ -1428,7 +1443,7 @@ function applyRosterSetup(session, request, now, requestId, operation){
     session.arrivalCandidates=session.arrivalCandidates.filter(item=>text(item?.candidateKey)!==entry.candidateKey);
     applied.push(rosterSetupResultPlayer(player,entry.candidateKey));
   });
-  if(status==='wait')reprioritizePreparedForLateArrival(session,now);
+  if(status==='wait')reprioritizePreparedForLateArrival(session,now,operation);
   if(operation)operation.result={rosterSetup:{status,count:applied.length,players:applied}};
   return '';
 }
@@ -2163,10 +2178,12 @@ function extractPlayersFromPrepared(session, takenIds, now){
   const pool = unassignedWaitingPlayers(session).filter(player=>!taken.has(text(player.id)));
   const event = session.event;
   ['next', 'expected', 'serverStandby'].forEach(key=>{
-    event[key] = (event[key] || []).filter(item=>{
+    event[key] = (event[key] || []).filter((item, queueIndex)=>{
       if(!queuePlayerIds(item).some(id=>taken.has(id)))return true;
       const teams = {t1:queueTeam1Ids(item), t2:queueTeam2Ids(item)};
       const consumed = [];
+      const changes = [];
+      const previousIds = [...teams.t1, ...teams.t2];
       const apply = ()=>{
         item.t1Ids = [...teams.t1];
         item.t2Ids = [...teams.t2];
@@ -2207,8 +2224,10 @@ function extractPlayersFromPrepared(session, takenIds, now){
           item.replacedAt = now;
           item.replacedOutId = outId;
           item.replacedInId = inId;
+          if(key === 'next')changes.push({outId, inId});
         }
       }
+      for(const change of changes)recordLineupChange(session, now, 'next', item, queueIndex + 1, change.outId, change.inId, true, previousIds);
       return true;
     });
   });
@@ -2267,6 +2286,7 @@ function applyQueueReplace(session, request, now, operation){
   item.replacedAt = now;
   item.replacedOutId = outId;
   item.replacedInId = inId;
+  recordLineupChange(session, now, 'next', item, index + 1, outId, inId, !requestedInId);
   // 운영자가 지정해 만든 구성은 품질 기준(실력 차)으로 지우지 않습니다 —
   // 현장에서 보고 정한 것입니다. 정리 필터와 입장 검사가 이 표시를 봅니다.
   if(requestedInId)item.manualComposed = true;
@@ -2865,7 +2885,8 @@ function applySessionRollover(session, request, now, requestId, operation){
   // 대진 전문은 콜러블이 세션 밖 liveArchive/ 에 따로 적는다(archiveEntry).
   const summary = {at: now, startedAt, completed: number(event.completed), unfinished: unfinished.length,
     players: (session.players || []).map(player=>({id:text(player.id), name:text(player.name), games:number(player.games)}))};
-  const archiveEntry = {...summary, completedLog: clone(session.completedLog || []), unfinishedMatches: unfinished};
+  const archiveEntry = {...summary, completedLog: clone(session.completedLog || []), unfinishedMatches: unfinished,
+    ...(event.lineupChanges?.length ? {lineupChanges:clone(event.lineupChanges)} : {})};
   const archive = Array.isArray(session.archive) ? session.archive : [];
   archive.push(summary);
   session.archive = archive.slice(-ROLLOVER_ARCHIVE_KEEP);
@@ -2891,6 +2912,7 @@ function applySessionRollover(session, request, now, requestId, operation){
   session.completedLog = [];
   session.serverRuntime = {holds:{}, nextSeq:1, fourCounts:{}, exactCounts:{}};
   event.active = []; event.next = []; event.expected = []; event.serverStandby = [];
+  delete event.lineupChanges;
   event.completed = 0;
   event.operationStarted = false; event.operationStartedAt = 0;
   event.finishMode = false; event.finishStartedAt = 0;
@@ -3060,7 +3082,7 @@ function applyManualMatch(session, request, now, requestId, operation){
 
 
 // 진행 중 경기의 선수 교체(운영자 결정 2026-08-08).
-//  - 대기 선수 투입: 나간 선수는 휴식, 들어온 선수가 마저 뜁니다.
+//  - 대기 선수 투입: 나간 선수는 입장 전 대기 우선순위로 복귀하고, 들어온 선수가 마저 뜁니다.
 //    경기 수는 종료 시점의 명단으로 셉니다 — 끝까지 뛴 사람이 그 경기를 가져갑니다.
 //  - 다른 코트 선수와 맞교환: 두 경기의 명단을 한 번에 바꿉니다(타이머는 그대로).
 // 코트에서 4명이 동의하고 바꾸는 일을 시스템이 막으면 기록만 실제와 어긋납니다.
@@ -3097,15 +3119,19 @@ function applyActiveReplace(session, request, now, operation){
   };
 
   const otherMatch = event.active.find(m=>m !== match && activePlayerIds(m).map(text).includes(inId));
+  const operationStartedAt = event.operationStartedAt || session.matchStartedAt;
   if(otherMatch){
+    const credit = exchangeCourtWait(match, otherMatch, outPlayer, inPlayer, operationStartedAt, now);
     applyRoster(match);
     applyRoster(otherMatch);
+    recordLineupChange(session, now, 'active', match, 0, outId, inId, false);
+    recordLineupChange(session, now, 'active', otherMatch, 0, inId, outId, false);
     outPlayer.currentMatchId = text(otherMatch.id);
     inPlayer.currentMatchId = text(match.id);
     outPlayer.lastStatusAt = now;
     inPlayer.lastStatusAt = now;
     if(operation)operation.result = {activeReplace:{mode:'swap', matchId:text(match.id),
-      otherMatchId:text(otherMatch.id), outId, inId}};
+      otherMatchId:text(otherMatch.id), outId, inId, ...credit}};
     refreshEvent(session, now);
     return '';
   }
@@ -3115,7 +3141,9 @@ function applyActiveReplace(session, request, now, operation){
   }
   repairPreparedForUnavailablePlayer(session, inId, now);
   removePlayerReservations(session, inId);
+  const credit = exchangeCourtWait(match, null, outPlayer, inPlayer, operationStartedAt, now);
   applyRoster(match);
+  recordLineupChange(session, now, 'active', match, 0, outId, inId, false, undefined, credit.outWaitMs);
   inPlayer.status = 'playing';
   inPlayer.statusLabel = statusLabel('playing');
   inPlayer.locked = true;
@@ -3125,14 +3153,14 @@ function applyActiveReplace(session, request, now, operation){
   inPlayer.restPausedMs = 0;
   outPlayer.status = 'wait';
   outPlayer.statusLabel = statusLabel('wait');
-  outPlayer.waitFrom = now;
+  outPlayer.waitFrom = now - credit.outWaitMs;
   outPlayer.locked = false;
   outPlayer.currentMatchId = '';
   outPlayer.afterMatchStatus = '';
   outPlayer.lastStatusAt = now;
   outPlayer.restPausedMs = 0;
   promotePrepared(session);
-  if(operation)operation.result = {activeReplace:{mode:'sub', matchId:text(match.id), outId, inId}};
+  if(operation)operation.result = {activeReplace:{mode:'sub', matchId:text(match.id), outId, inId, ...credit}};
   refreshEvent(session, now);
   return '';
 }
@@ -3140,7 +3168,7 @@ function applyActiveReplace(session, request, now, operation){
 function applyByType(session, request, now, requestId, operation, access = {}){
   switch(request.type){
     case 'official-roster-setup': return applyRosterSetup(session, request, now, requestId, operation);
-    case 'official-player-arrival': return applyArrival(session, request, now, requestId);
+    case 'official-player-arrival': return applyArrival(session, request, now, requestId, operation);
     case 'official-player-add': return applyPlayerAdd(session, request, now, requestId, operation);
     case 'official-player-add-cancel': return applyPlayerAddCancel(session, request, now, operation);
     case 'official-player-status': return applyPlayerStatus(session, request, now, operation);
@@ -3222,6 +3250,7 @@ function applyOfficialRequest(rawSession, rawRequest, options = {}){
   // 복구 뒤 찍는 되돌리기 스냅샷에도 자동 운영 정책을 남겨, 되돌리기가 과거의
   // auto:false 상태를 되살리지 않게 합니다.
   const inheritedRotationPolicy = profileOnly ? null : ensureAutomaticRotation(session);
+  const historyBefore = session.event?.lineupChanges;
   const before = UNDOABLE_TYPES.has(request.type) && request.token ? operationalSnapshot(session) : null;
   const operation = {result:null};
   const reason = applyByType(session, request, now, requestId, operation, {adminClaim:common.adminClaim === true});
@@ -3261,11 +3290,19 @@ function applyOfficialRequest(rawSession, rawRequest, options = {}){
   session.serverLastRequestId = requestId;
   session.updatedAt = now;
   if(!profileOnly)refreshEvent(session, now);
+  if(operation.arrivalRedraw){
+    const {before,kept}=operation.arrivalRedraw, event=session.event;
+    const rows=lineupHistory.recordRebuild(event.lineupChanges,now,before,kept,event.next,'arrival',
+      id=>playerById(session,id),event.active.filter(match=>number(match.startedAt)===now));
+    if(rows?.length)event.lineupChanges=rows;
+  }
   operation.result = {
     ...(operation.result || {}),
     queueSync:preparedQueueSync(session)
   };
   if(before){
+    // Only an operation which actually replaced someone needs to restore the previous bounded list.
+    if(historyBefore !== session.event.lineupChanges)before.lineupHistory = {version:1, ...(historyBefore?.length ? {rows:historyBefore} : {})};
     receipts[text(request.token)] = {
       token:text(request.token),
       type:request.type,

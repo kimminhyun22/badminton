@@ -37,7 +37,12 @@ console.log('  노드 단위 쓰기: 팀전·rsvp 만, checkin_* 은 삭제만')
   assert(session[key] && session[key]['.write'] === false,
     `${key} 는 서버 함수(Admin SDK)만 써야 합니다. Admin SDK 는 규칙을 우회하므로 서버는 영향 없습니다.`);
 });
-console.log('  서버 전용 장부 3종 쓰기 차단');
+// The operator pages subscribe to this child. Only the two server functions write it.
+for(const rule of [rules.rules, rules.rules.live, session.$other, session.lineupHistory]){
+  assert(rule?.['.write'] === undefined || rule['.write'] === false,
+    '선수 교체 원본은 클라이언트 쓰기를 허용하지 않아야 합니다.');
+}
+console.log('  서버 전용 장부 및 선수 교체 원본 쓰기 차단');
 
 // 3) 클라이언트가 실제로 쓰는 자식 경로가 전부 규칙에 있어야 합니다.
 //    소스에서 경로를 뽑아 대조합니다 — 새 경로를 쓰기 시작하면 여기서 잡힙니다.
@@ -45,7 +50,7 @@ const sources = ['js/daily.js', 'checkin.html']
   .map(f=>fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
 const used = new Set();
 for(const m of sources.matchAll(/(?:_dailyCheckinPath\(\)|checkinPath\(\))\s*\+\s*'\/([a-zA-Z]+)/g)){
-  used.add(m[1]);
+  if(m[1] !== 'lineupHistory')used.add(m[1]);
 }
 // 관리자 게시가 노드에 얕게 남기는 값들(ref(path).update({...}))
 ['kind','createdAt','matchStartedAt','expiresAt','updatedAt'].forEach(k=>used.add(k));

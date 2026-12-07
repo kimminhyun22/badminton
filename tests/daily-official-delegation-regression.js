@@ -413,7 +413,13 @@ assert(checkin.includes('function sessionRolloverEligible()') && /isLiveOperator
       operationId:stored.operationId, payloadHash:hash(stored), clientId:CLIENT, grantPlayerId:actorId, grantClaimNonce:'nonce1',
       now:NOW+1000, checkinId:SESSION_ID, grantSecret:SECRET});
   }
-  const roll = wrapSend(playedSession(), {type:'official-session-rollover'}, 'p9');
+  const past = playedSession();
+  const finalChange = {stage:'next',at:NOW-5000,outId:'a',inId:'b'};
+  past.event.lineupChanges = [finalChange];
+  const roll = wrapSend(past, {type:'official-session-rollover'}, 'p9');
+  assert.deepStrictEqual(roll.archiveEntry.lineupChanges,[finalChange]);
+  assert(!roll.current.session.event.lineupChanges?.length && !roll.current.lineupHistory?.rows?.length,
+    'The new workout has no old substitutions in its canonical record or display');
   assert.strictEqual(roll.action, 'commit', `래퍼 경로에서 종료 상태 임원의 롤오버가 통과해야 합니다: ${roll.failureMessage || roll.terminal?.reason || ''}`);
   assert.strictEqual(roll.terminal?.status, 'applied');
   assert.strictEqual(roll.current.session.event.operationStarted, false);

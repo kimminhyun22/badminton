@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.812';
+const APP_VERSION = '1.10.813';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -1357,6 +1357,7 @@ function _dailyQueueStartCueHtml(idx){
   return `<span class="daily-start-cue ${info.state}" data-daily-queue-cue="${idx}">${esc(label)}</span>`;
 }
 function dailyRefreshTimers(){
+  dailyRenderLongWaitNotice();
   if(!_dailyPaused&&_dailyAutoEndIdleRestPlayers()){
     dailyEnsureQueue();
     dailySave();
@@ -1661,11 +1662,6 @@ function _dailyEligible(){
 const DAILY_FAIR_PRIORITY_GAP=0.75;
 const DAILY_FAIR_FORCE_GAP=1;
 const DAILY_FAIR_CORRECTION_GAP=1.5;
-// 서버(daily-server-matchmaker)와 같은 값 — 게임 수 격차가 없어도 동료 중앙값보다
-// 15분 이상(최소 30분) 오래 기다린 사람은 다음 편성에 강제 포함
-// (여복 그룹 대기 굶주림 방지, 2026-08-15). 절대값 기준은 대인원에서 오발동한다.
-const DAILY_WAIT_FORCE_MINUTES=30;
-const DAILY_WAIT_FORCE_OVER_MEDIAN=15;
 function _dailyFairActual(p){
   if(!p)return 0;
   return Number(p.games||0)+((p.status==='playing'||p.currentMatchId)?1:0);
@@ -1689,6 +1685,9 @@ function _dailyFairSummary(){
 }
 function _dailyApplyFairOpportunity(match){
   if(!match)return;
+  globalThis.DailyWaitPriority?.recordCourtEntry(match,
+    [...(match.team1||[]),...(match.team2||[])].map(_dailyPlayer),
+    _dailyOperationStartedAt || _dailyFirstMatchStartedAt() || match.startedAt);
   const pool=_dailyEligible();
   if(!pool.length)return;
   const slots=Math.max(1,[...(match.team1||[]),...(match.team2||[])].length||4);
@@ -1912,7 +1911,7 @@ function _dailyQueueItemValid(q,used){
   const team2Level=_dailyTeamLevel(t2);
   const m={team1A:t1[0],team1B:t1[1],team2C:t2[0],team2D:t2[1],levelDiff:Math.round(Math.abs(team1Level-team2Level)*10)/10,team1Level,team2Level,fairnessCorrection:!!q.fairnessCorrection,reservationId:q.reservationId||null};
   // A profile correction keeps this announced lineup, with its original sides.
-  if(q.profileKeptLineup&&q.profileKeptLineup===JSON.stringify([q.team1.map(String),q.team2.map(String)]))return true;
+  if(q.profileKeptLineup&&q.profileKeptLineup===JSON.stringify([(q.team1||[]).map(String),(q.team2||[]).map(String)]))return true;
   return _dailyMatchTeamBalanceOk(m)&&_dailyMatchPartnerGapOfficialOk(m);
 }
 function _dailyQueueFromMatch(m,score,strict){
@@ -1971,20 +1970,12 @@ function _dailyBuildQueueItem(excludeIds,options){
     const w=eligible.filter(p=>p.team==='홍팀').length;
     if(b<2||w<2)return null;
   }
-  const urgent=[...eligible]
-    .sort((a,b)=>_dailyFairGap(b)-_dailyFairGap(a)||_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||(a.waitFrom||0)-(b.waitFrom||0))
-    .find(p=>_dailyFairGap(p)>=DAILY_FAIR_FORCE_GAP)
-    // 게임 수 격차가 없어도 동료 중앙값보다 확연히 오래 기다린 사람은 강제 포함 —
-    // 서버와 같은 규칙 (여복 그룹 대기 굶주림 방지, 2026-08-15).
-    ||(()=>{
-      const waits=eligible.map(p=>_dailyMinutes(p.waitFrom||p.joinedAt)).sort((a,b)=>a-b);
-      const median=waits.length?waits[Math.floor(waits.length/2)]:0;
-      const threshold=Math.max(DAILY_WAIT_FORCE_MINUTES,median+DAILY_WAIT_FORCE_OVER_MEDIAN);
-      return [...eligible]
-        .sort((a,b)=>(a.waitFrom||0)-(b.waitFrom||0))
-        .find(p=>_dailyMinutes(p.waitFrom||p.joinedAt)>=threshold&&_dailyFairGap(p)>=DAILY_FAIR_PRIORITY_GAP)||null;
-    })()
-    ||null;
+  const waitPolicy=globalThis.DailyWaitPriority;
+  const startedAt=_dailyOperationStartedAt||_dailyFirstMatchStartedAt();
+  const now=_dailyEffectiveNow();
+  const overdue=waitPolicy?.overduePlayers(eligible,startedAt,now,_dailyFairGap)||[];
+  const urgentByGames=eligible.filter(p=>_dailyFairGap(p)>=DAILY_FAIR_FORCE_GAP)
+    .sort((a,b)=>_dailyFairGap(b)-_dailyFairGap(a)||_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||(a.waitFrom||0)-(b.waitFrom||0))[0];
   const ordered=[...eligible].sort((a,b)=>{
     if(!!a.projectedActive!==!!b.projectedActive)return a.projectedActive?1:-1;
     if((a.projectedRank??999)!==(b.projectedRank??999))return (a.projectedRank??999)-(b.projectedRank??999);
@@ -1994,10 +1985,9 @@ function _dailyBuildQueueItem(excludeIds,options){
   });
   const ranked=ordered.slice(0,22);
   let best=null,bestScore=Infinity,strictBest=false;
-  const pick=(avoidExactRepeat,requiredPlayerId,candidates=ranked)=>{
+  const pick=(avoidExactRepeat,requiredPlayerId,candidates=ranked,companion)=>{
     best=null;bestScore=Infinity;strictBest=false;
-    for(const four of _dailyCombos(candidates)){
-      if(requiredPlayerId&&!four.some(p=>p.id===requiredPlayerId))continue;
+    for(const four of _dailyCombos(candidates,requiredPlayerId,companion)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
       const m=_dailyTeamMode
         ? (formTeams(four,true,'any',DAILY_TEAM_DIFF_LIMIT)||formTeams(four,true,'adjust',DAILY_TEAM_DIFF_LIMIT))
@@ -2010,9 +2000,8 @@ function _dailyBuildQueueItem(excludeIds,options){
       if(score<bestScore){best=m;bestScore=score;strictBest=true;}
     }
     if(best)return true;
-    if(_dailyTeamMode)return false;
-    for(const four of _dailyCombos(candidates)){
-      if(requiredPlayerId&&!four.some(p=>p.id===requiredPlayerId))continue;
+    if(_dailyTeamMode||companion)return false;
+    for(const four of _dailyCombos(candidates,requiredPlayerId,companion)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
       const m=_dailyFlexibleMatch(four);
       if(!m)continue;
@@ -2024,8 +2013,7 @@ function _dailyBuildQueueItem(excludeIds,options){
   };
   const pickFairnessCorrection=(avoidExactRepeat,requiredPlayerId,candidates=ranked)=>{
     best=null;bestScore=Infinity;strictBest=false;
-    for(const four of _dailyCombos(candidates)){
-      if(requiredPlayerId&&!four.some(p=>p.id===requiredPlayerId))continue;
+    for(const four of _dailyCombos(candidates,requiredPlayerId)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
       const m=_dailyTeamMode
         ?formTeams(four,true,'any',DAILY_TEAM_DIFF_LIMIT)
@@ -2040,16 +2028,33 @@ function _dailyBuildQueueItem(excludeIds,options){
     }
     return !!best;
   };
-  if(urgent){
-    if(!pick(eligible.length>=8,urgent.id,eligible))pick(false,urgent.id,eligible);
-    if(!best&&_dailyFairGap(urgent)>=DAILY_FAIR_CORRECTION_GAP&&!pickFairnessCorrection(eligible.length>=8,urgent.id,eligible)){
-      pickFairnessCorrection(false,urgent.id,eligible);
-    }
-  }
+  const pickUrgent=(urgent,companion)=>{
+    const maxGap=_dailyFairGap(urgent)>=DAILY_FAIR_CORRECTION_GAP?DAILY_PARTNER_GAP_CORRECTION_LIMIT:DAILY_PARTNER_GAP_HARD;
+    const peers=waitPolicy?.possiblePeers(urgent,eligible,effLevel,p=>_dailyTeamMode?_dailyTeamSide(p):'',maxGap,DAILY_TEAM_DIFF_LIMIT);
+    if(peers&&!peers.length)return false;
+    const candidates=peers?[urgent,...peers]:eligible;
+    if(pick(eligible.length>=8,urgent.id,candidates,companion)||pick(false,urgent.id,candidates,companion))return true;
+    if(companion)return false;
+    return _dailyFairGap(urgent)>=DAILY_FAIR_CORRECTION_GAP &&
+      (pickFairnessCorrection(eligible.length>=8,urgent.id,candidates)||pickFairnessCorrection(false,urgent.id,candidates));
+  };
+  if(urgentByGames)pickUrgent(urgentByGames);
   if(!best&&!pick(ranked.length>=8))pick(false);
   if(!best&&ordered.length>ranked.length){
     const rescue=_dailyRepresentativePool(ordered,ranked.length);
     if(rescue.some(p=>!ranked.includes(p))&&!pick(true,null,rescue))pick(false,null,rescue);
+  }
+  if(overdue.length){
+    const ordinary=best,ordinaryScore=bestScore,ordinaryStrict=strictBest;
+    const ordinaryPlayers=ordinary?[ordinary.team1A,ordinary.team1B,ordinary.team2C,ordinary.team2D]:[];
+    const ordinaryWait=Math.max(0,...ordinaryPlayers.map(p=>waitPolicy.waitMinutes(p,startedAt,now)));
+    const newcomer=ordinaryPlayers.filter(p=>!Number(p.games)&&_dailyLatePriorityBonus(p)>0)
+      .sort((a,b)=>_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||String(a.id).localeCompare(String(b.id),'ko'))[0];
+    for(const player of overdue){
+      if(ordinaryWait>=waitPolicy.waitMinutes(player,startedAt,now))break;
+      if((newcomer&&pickUrgent(player,newcomer))||pickUrgent(player))break;
+      best=ordinary;bestScore=ordinaryScore;strictBest=ordinaryStrict;
+    }
   }
   if(!best)return null;
   const q=_dailyQueueFromMatch(best,bestScore,strictBest);
@@ -2066,27 +2071,36 @@ function _dailyBuildQueueItem(excludeIds,options){
 function _dailyRefreshNextFromQueue(){
   _dailyNext=_dailyQueue[0]?{queueId:_dailyQueue[0].id,match:_dailyQueueMatch(_dailyQueue[0]),score:_dailyQueue[0].score,strict:_dailyQueue[0].strict,createdAt:_dailyQueue[0].createdAt,label:'1순위'}:null;
 }
+function _dailyOperatorKeptQueue(q){
+  return q.manualComposed || (q.profileKeptLineup&&q.profileKeptLineup===JSON.stringify([(q.team1||[]).map(String),(q.team2||[]).map(String)]));
+}
 function dailyRebuildQueue(options){
   options=options||{};
   const target=_dailyQueueCapacity().target;
   const preserveCount=Math.max(0,Math.min(options.preserveCount||0,target));
   const next=[],used=new Set();
   let changed=_dailyQueue.length!==target;
-  for(const q of _dailyQueue){
-    if(next.length>=target)break;
-    const shouldPreserve=next.length<preserveCount||q.reservationId||(options.preserveNotified&&q.notifiedAt);
+  const prior=_dailyQueue.slice();
+  for(const q of prior){
+    const shouldPreserve=next.length<preserveCount||_dailyOperatorKeptQueue(q)||q.reservationId
+      ||_dailyQueueRestPassActive(q)||(options.preserveNotified&&q.notifiedAt);
     if(!shouldPreserve)continue;
     if(!_dailyQueueItemValid(q,used)){changed=true;continue;}
     _dailyRecalcQueueItem(q);
     next.push(q);
     _dailyQueueIds(q).forEach(id=>used.add(id));
   }
+  const kept=next.slice();
+  if(options.redrawReason)globalThis.DailyLineupHistory?.markRetainedOverflow(kept,target);
   while(next.length<target){
     if(_dailyFinishMode)break;
     const q=_dailyBuildQueueItem(used);
     if(!q)break;
     next.push(q);
     _dailyQueueIds(q).forEach(id=>used.add(id));
+  }
+  if(options.redrawReason&&globalThis.DailyLineupHistory&&!_dailyCheckinId){
+    DailyLineupHistory.local.rebuild(options.at||_dailyNow(),prior,kept,next,options.redrawReason,_dailyPlayer);
   }
   _dailyQueue=next;
   _dailyRefreshNextFromQueue();
@@ -2097,7 +2111,9 @@ function dailyEnsureQueue(){
   const next=[],used=new Set();
   let autoKept=0,changed=false;
   for(const q of _dailyQueue){
-    if(!q.manualComposed&&autoKept>=target){changed=true;continue;}
+    if(!q.manualComposed&&autoKept>=target){
+      if(!(q.redrawKeptAtTarget>0 && target>=q.redrawKeptAtTarget)){changed=true;continue;}
+    }else if(q.redrawKeptAtTarget)delete q.redrawKeptAtTarget;
     if(!_dailyQueueItemValid(q,used)){changed=true;continue;}
     _dailyRecalcQueueItem(q);
     next.push(q);
@@ -2254,7 +2270,7 @@ function _dailyApplyPreparationDraft(draft,options){
   _dailyPointSystem=Number(draft.pointSystem)===21?21:25;
   _dailyPlayers=_dailyPreparationPlayers(draft.players);
   if(!_dailyPlayers.length)return false;
-  _dailyMatches=[];_dailyNext=null;_dailyQueue=[];_dailyReservations=[];_dailySeq=1;_dailyWaveStarts=0;
+  _dailyMatches=[];globalThis.DailyLineupHistory?.local.restore([]);_dailyNext=null;_dailyQueue=[];_dailyReservations=[];_dailySeq=1;_dailyWaveStarts=0;
   _dailyAutoAssign=false;_dailyOperationStarted=false;_dailyOperationStartedAt=0;_dailyFinishMode=false;_dailyFinishStartedAt=0;
   _dailyPaused=false;_dailyPausedAt=0;_dailyPauseReason='';_dailyPauseRevision=0;_dailyResumedAt=0;
   _dailyPreparationDate=String(draft.targetDate||_dailyLocalDateKey(_dailyNow()));
@@ -2382,6 +2398,7 @@ function dailySave(options){
       courtOrder:_dailyCourtOrderForUse(),
       players:_dailyPlayers,
       matches:_dailyMatches,
+      lineupChanges:globalThis.DailyLineupHistory?.local.get(),
       queue:_dailyQueue,
       reservations:_dailyReservations,
       seq:_dailySeq,
@@ -2496,7 +2513,7 @@ function _dailyLoadAsNewDay(s){
   _dailyPointSystem=Number(s.pointSystem)===21?21:25;
   const preservedPlayers=_dailyPreparationState(s,now)?_dailyPreparationPlayers(s.players):[];
   _dailyPlayers=preservedPlayers;
-  _dailyMatches=[];_dailyNext=null;_dailyQueue=[];_dailyReservations=[];_dailySeq=1;_dailyWaveStarts=0;
+  _dailyMatches=[];globalThis.DailyLineupHistory?.local.restore([]);_dailyNext=null;_dailyQueue=[];_dailyReservations=[];_dailySeq=1;_dailyWaveStarts=0;
   _dailyAutoAssign=false;_dailyOperationStarted=false;_dailyOperationStartedAt=0;_dailyFinishMode=false;_dailyFinishStartedAt=0;_dailyPaused=false;_dailyPausedAt=0;_dailyPauseReason='';_dailyPauseRevision=0;_dailyResumedAt=0;_dailyTeamMode=false;_dailyTeamLocked=false;
   _dailyVoteDeadlineAt='';
   _dailyStartTime=s.operatingStart||_dailyStartTime||'19:00';
@@ -2542,6 +2559,7 @@ function dailyLoad(){
     }
     _dailyPlayers=(s.players||[]).map(_dailyNormalize).filter(p=>p.name);
     _dailyMatches=s.matches||[];
+    globalThis.DailyLineupHistory?.local.restore(s.lineupChanges);
     _dailyRebuildLiveTypeCounts();
     _dailyQueue=s.queue||[];
     _dailyReservations=(s.reservations||[]).filter(r=>r&&r.id);
@@ -2649,6 +2667,7 @@ function dailyApplyReviewSample(){
     id,teamMode:false,type,score,strict:true,createdAt:now,
     team1A:p(ids[0]),team1B:p(ids[1]),team2C:p(ids[2]),team2D:p(ids[3])
   });
+  globalThis.DailyLineupHistory?.local.restore([]);
   _dailyMatches=[
     match('dm1',1,1,['s1','s2','s3','s4'],5,'혼복'),
     match('dm2',2,2,['s5','s6','s7','s8'],8,'혼복'),
@@ -2768,6 +2787,7 @@ function _dailyApplyParticipantProfiles(source){
     lastStatusAt:now
   }));
   _dailyMatches=[];
+  globalThis.DailyLineupHistory?.local.restore([]);
   _dailyQueue=[];
   _dailyReservations=[];
   _dailyNext=null;
@@ -3130,7 +3150,7 @@ function _dailyApplyPlayerStatus(p,status,operationAt){
   if(status==='done'||status==='rest'||status==='planned'||status==='invited') p.currentMatchId=null;
   _dailyNext=null;
   if(newlyArrived&&!_dailyFinishMode&&_dailyLatePriorityInfo(p).late){
-    dailyRebuildQueue({preserveCount:1,preserveNotified:true});
+    dailyRebuildQueue({preserveCount:1,preserveNotified:true,redrawReason:'arrival',at:now});
   }
 }
 function _dailySetAfterMatchStatus(p,status,operationAt){
@@ -3542,7 +3562,7 @@ function _dailySortPlayersForManage(players){
 function _dailyPlayerMetaText(p){
   const partnerName=_dailyPartnerNameOf(p.id);
   const partner=partnerName?` · 파트너 ${esc(partnerName)}`:'';
-  return `${p.guestMissingGender?'성별 미확인':_dailyGenderLabel(p.gender)} · ${p.guestMissingGrade?'급수 미확인':esc(p.grade||'C')} · ${esc(p.ageGroup||'40대')} · ${p.games||0}게임 · 대기 ${_dailyMinutes(p.waitFrom)}분${partner}`;
+  return `${p.guestMissingGender?'성별 미확인':_dailyGenderLabel(p.gender)} · ${p.guestMissingGrade?'급수 미확인':esc(p.grade||'C')} · ${esc(p.ageGroup||'40대')} · 완료 ${p.games||0}게임 · 대기 ${_dailyMinutes(p.waitFrom)}분${partner}`;
 }
 function _dailyRenamePlayerEverywhere(oldName,newName){
   const renameMapKey=map=>{
@@ -3817,7 +3837,7 @@ function dailyReset(){
   if(!confirm('오늘 명단과 경기 기록을 지웁니다.\n명부는 그대로이고, 게시 전 준비 명단은 「복원」으로 되살릴 수 있습니다.\n초기화할까요?'))return;
   if(typeof _dailyStopOperatorHeartbeat==='function')_dailyStopOperatorHeartbeat();
   _dailyStopCheckinListener();
-  _dailyPlayers=[];_dailyMatches=[];_dailyNext=null;_dailyQueue=[];_dailyReservations=[];_dailySeq=1;_dailyWaveStarts=0;
+  _dailyPlayers=[];_dailyMatches=[];globalThis.DailyLineupHistory?.local.restore([]);_dailyNext=null;_dailyQueue=[];_dailyReservations=[];_dailySeq=1;_dailyWaveStarts=0;
   _dailyPairSelectId=null;
   _dailyAutoAssign=false;
   _dailyOperationStarted=false;
@@ -4206,8 +4226,22 @@ function dailyMaybeAutoAssign(force){
   else dailyEnsureQueue();
   return made;
 }
-function _dailyCombos(arr){
+function _dailyCombos(arr,requiredPlayerId,companion){
   const out=[];
+  if(requiredPlayerId){
+    const required=arr.find(p=>p.id===requiredPlayerId);
+    if(!required)return out;
+    if(companion&&!arr.includes(companion))return out;
+    const peers=arr.filter(p=>p.id!==requiredPlayerId&&p!==companion);
+    if(companion){
+      for(let i=0;i<peers.length-1;i++)for(let j=i+1;j<peers.length;j++)out.push([required,companion,peers[i],peers[j]]);
+      return out;
+    }
+    for(let i=0;i<peers.length-2;i++)for(let j=i+1;j<peers.length-1;j++)for(let k=j+1;k<peers.length;k++){
+      out.push([required,peers[i],peers[j],peers[k]]);
+    }
+    return out;
+  }
   for(let i=0;i<arr.length-3;i++)for(let j=i+1;j<arr.length-2;j++)for(let k=j+1;k<arr.length-1;k++)for(let l=k+1;l<arr.length;l++)out.push([arr[i],arr[j],arr[k],arr[l]]);
   return out;
 }
@@ -4704,6 +4738,9 @@ function _dailyTryReplaceQueuedPlayer(playerId,reason){
       .map(id=>id===playerId?found.candidate.id:id);
   }
   _dailyRecalcQueueItem(found.loc.q);
+  if(globalThis.DailyLineupHistory&&!_dailyCheckinId){
+    DailyLineupHistory.local.record(_dailyNow(),'next',found.loc.q,found.loc.idx+1,_dailyPlayer(playerId),found.candidate,true,_dailyPlayer);
+  }
   if(found.source==='tail'&&found.sourceId){
     _dailyQueue=_dailyQueue.filter(q=>q.id!==found.sourceId);
   }
@@ -4761,7 +4798,9 @@ async function dailyEditQueuePlayer(queueId,side,pos,newId){
     alert('같은 선수가 중복되었거나 게임신청 조건에 맞지 않습니다.');
     dailyRender();return;
   }
+  q.manualComposed=true;
   _dailyRecalcQueueItem(q);
+  globalThis.DailyLineupHistory?.local.record(_dailyNow(),'next',q,idx+1,_dailyPlayer(before[side][pos]),_dailyPlayer(newId),false,_dailyPlayer);
   dailySave();dailyRender();
 }
 function _dailyChooseReplacement(name,candidates){
@@ -4887,12 +4926,14 @@ async function dailyPickActiveReplacement(matchId,side,pos){
   dailyMaybeAutoAssign();
 }
 // 서버 재생과 로컬(게시 전) 경로가 같은 함수를 씁니다.
-// 대기 선수 투입이면 나간 선수는 휴식, 맞교환이면 두 경기의 명단만 서로 바꿉니다.
-function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt){
+// 대기 선수 투입이면 나간 선수는 코트 입장 전 대기 우선순위로 복귀합니다.
+function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt,serverInfo){
   const at=Number(operationAt)||_dailyNow();
   const swap=list=>(list||[]).map(id=>String(id)===String(outId)?inId:(String(id)===String(inId)?outId:id));
   const other=_dailyActiveMatches().find(x=>x.id!==m.id&&[...x.team1,...x.team2].some(id=>String(id)===String(inId)));
   const outPlayer=_dailyPlayer(outId), inPlayer=_dailyPlayer(inId);
+  const credit=globalThis.DailyWaitPriority?.exchangeCourtWait(m,other,outPlayer,inPlayer,
+    _dailyOperationStartedAt || _dailyFirstMatchStartedAt(),at,serverInfo);
   const applyRoster=match=>{
     match.team1=swap(match.team1); match.team2=swap(match.team2);
     // 완료 이력·서버 재게시도 교체 후 명단을 사용해야 합니다.
@@ -4900,8 +4941,14 @@ function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt){
     match.exactKey=_dailyExactKey(match.team1,match.team2);
   };
   applyRoster(m);
+  if(globalThis.DailyLineupHistory&&!_dailyCheckinId){
+    DailyLineupHistory.local.record(at,'active',m,0,outPlayer,inPlayer,false,_dailyPlayer,undefined,other?undefined:credit?.outWaitMs);
+  }
   if(other){
     applyRoster(other);
+    if(globalThis.DailyLineupHistory&&!_dailyCheckinId){
+      DailyLineupHistory.local.record(at,'active',other,0,inPlayer,outPlayer,false,_dailyPlayer);
+    }
     if(outPlayer){outPlayer.currentMatchId=other.id;outPlayer.lastStatusAt=at;}
     if(inPlayer){inPlayer.currentMatchId=m.id;inPlayer.lastStatusAt=at;}
     _dailyMarkFourCacheDirty();
@@ -4917,7 +4964,7 @@ function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt){
   }
   if(outPlayer){
     outPlayer.status='wait';
-    outPlayer.waitFrom=at;
+    outPlayer.waitFrom=at-(credit?.outWaitMs||0);
     outPlayer.currentMatchId=null;
     outPlayer.afterMatchStatus=null;
     outPlayer.lastStatusAt=at;
@@ -5577,7 +5624,7 @@ function dailyStartQueueItem(queueId,options){
       if(_dailyWaveStarts>=_dailyCourtCount()){
         _dailyWaveStarts=0;
         // 한 웨이브가 돌면 곧 시작할 1순위는 지키고, 나머지 미래 대기표는 다시 섞습니다.
-        dailyRebuildQueue({preserveCount:1,preserveNotified:true});
+        dailyRebuildQueue({preserveCount:1,preserveNotified:true,redrawReason:'rotation'});
       }else{
         dailyEnsureQueue();
       }
@@ -5682,7 +5729,22 @@ function _dailyRenderQueueItem(q,idx,mode){
     ${expected?`<div class="daily-reasons"><div class="daily-reason">${esc(q.projectedDetail||DAILY_EXPECTED_DETAIL)}</div></div>`:urgent?'':`<div class="daily-reasons">${_dailyReasons(next).slice(0,3).map(r=>`<div class="daily-reason">${esc(r)}</div>`).join('')}</div>`}
   </div>`;
 }
+function dailyRenderLongWaitNotice(){
+  const el=document.getElementById('dailyLongWaitNotice');
+  if(!el)return;
+  const info=_dailyOperationStarted&&!_dailyPaused&&!_dailyFinishMode&&globalThis.DailyWaitPriority?.notice({
+    players:_dailyPlayers, active:_dailyActiveMatches(), next:_dailyQueue, reservations:_dailyReservations,
+    lineupChanges:globalThis.DailyLineupHistory?.local.get(),
+    teamMode:_dailyTeamMode, startedAt:_dailyOperationStartedAt||_dailyFirstMatchStartedAt(), now:_dailyNow()
+  });
+  el.hidden=!info;
+  if(!info)return;
+  el.querySelector('strong').textContent=info.title;
+  el.querySelector('p').textContent=info.detail;
+  el.querySelector('small').textContent=info.hint;
+}
 function dailyRenderQueue(){
+  dailyRenderLongWaitNotice();
   const urgentBox=document.getElementById('dailyUrgentBox');
   const lockCount=_dailyQueueLockCount();
   const urgent=_dailyQueue.slice(0,lockCount);
@@ -5808,6 +5870,7 @@ function _dailyPublicEvent(){
       autoHandoffSourceMatchId:m.autoHandoffSourceMatchId||'',
       autoHandoffSourceRequestId:m.autoHandoffSourceRequestId||'',
       autoHandoffQueueIndex:Number(m.autoHandoffQueueIndex||0),
+      ...(m.entryWaitMsById?{entryWaitMsById:{...m.entryWaitMsById}}:{}),
       autoHandoffQueue:m.autoHandoffQueue||null,
       autoHandoffPlayerStates:m.autoHandoffPlayerStates||null,
       autoHandoffReservation:m.autoHandoffReservation||null,
@@ -5831,6 +5894,7 @@ function _dailyPublicEvent(){
       manualComposed:q.manualComposed===true,
       ...(Number.isFinite(q.adjustedLevelDiff)?{adjustedLevelDiff:q.adjustedLevelDiff,balancePolicy:q.balancePolicy}:{}),
       ...(q.profileKeptLineup?{profileKeptLineup:q.profileKeptLineup}:{}),
+      ...(q.redrawKeptAtTarget>0?{redrawKeptAtTarget:q.redrawKeptAtTarget}:{}),
       levelDiff:Number(q.levelDiff||m.levelDiff||0),
       team1Level:Number(q.team1Level||m.team1Level||0),
       team2Level:Number(q.team2Level||m.team2Level||0),
@@ -5911,6 +5975,7 @@ function _dailyPublicEvent(){
     teamWhite:teamNames.white,
     completed:st.completed.length,
     activeCount:st.active.length,
+    ...(globalThis.DailyLineupHistory?.local.get().length?{lineupChanges:globalThis.DailyLineupHistory.local.get()}:{}),
     courts:_dailyCourtCount(),
     operatingCourtIds,
     pointSystem:_dailyPointSystem,
@@ -5973,6 +6038,7 @@ function _dailyCloneStateForUndo(){
   return {
     players:JSON.parse(JSON.stringify(_dailyPlayers)),
     matches:JSON.parse(JSON.stringify(_dailyMatches)),
+    lineupChanges:globalThis.DailyLineupHistory?.local.get(),
     queue:JSON.parse(JSON.stringify(_dailyQueue)),
     reservations:JSON.parse(JSON.stringify(_dailyReservations)),
     seq:_dailySeq,
@@ -6008,6 +6074,7 @@ function dailyUndoMemberComplete(token,skipConfirm){
   const s=_dailyLastCompleteUndo.state;
   _dailyPlayers=JSON.parse(JSON.stringify(s.players||[]));
   _dailyMatches=JSON.parse(JSON.stringify(s.matches||[]));
+  if(globalThis.DailyLineupHistory&&!_dailyCheckinId)DailyLineupHistory.local.restore(s.lineupChanges);
   _dailyQueue=JSON.parse(JSON.stringify(s.queue||[]));
   _dailyReservations=JSON.parse(JSON.stringify(s.reservations||[]));
   _dailySeq=s.seq||_dailySeq;
@@ -6855,7 +6922,7 @@ function dailyRenderUnscheduled(){
     return `<div class="daily-unscheduled-row">
     <div>
       <div class="daily-unscheduled-name">${_dailyNameHtml(p)} ${_dailyStatusBadge(p.status)}${defer?` <span class="daily-status-badge warn">${esc(defer)}</span>`:''}</div>
-      <div class="daily-unscheduled-meta">${_dailyGenderLabel(p.gender)} · ${esc(p.grade||'C')} · 오늘 ${p.games||0}게임 · 대기 ${_dailyMinutes(p.waitFrom)}분${defer?` · ${esc(defer)}`:''}</div>
+      <div class="daily-unscheduled-meta">${_dailyGenderLabel(p.gender)} · ${esc(p.grade||'C')} · 완료 ${p.games||0}게임 · 대기 ${_dailyMinutes(p.waitFrom)}분${defer?` · ${esc(defer)}`:''}</div>
     </div>
     <div class="daily-player-actions"></div>
   </div>`;
@@ -7367,6 +7434,7 @@ function _dailyArchiveLocalDay(at){
     const key='daily_day_archive_v1';
     const list=JSON.parse(localStorage.getItem(key)||'[]');
     list.push({at,startedAt:_dailyOperationStartedAt,checkinId:_dailyCheckinId,
+      lineupChanges:globalThis.DailyLineupHistory?.local.get(),
       matches:_dailyMatches.filter(m=>m&&m.completedAt&&!m.cancelledAt).map(m=>({seq:m.seq,court:m.court,type:m.type,team1:m.team1,team2:m.team2,startedAt:m.startedAt,completedAt:m.completedAt})),
       players:_dailyPlayers.map(p=>({id:p.id,name:p.name,games:p.games||0}))});
     localStorage.setItem(key,JSON.stringify(list.slice(-8)));
@@ -7375,6 +7443,7 @@ function _dailyArchiveLocalDay(at){
 function _dailyAdoptServerSnapshot(remote,options){
   const now=_dailyNow();
   const rollover=!!options?.rollover;
+  if(remote?.event?.lineupChanges?.length)globalThis.DailyLineupHistory?.local.restore(remote.event.lineupChanges);
   _dailyPointSystem=Number(remote?.event?.pointSystem)===21?21:25;
   const remoteCourts=Math.max(1,Math.min(12,parseInt(remote?.event?.courts,10)||_dailyCourtCount()));
   const courtControl=document.getElementById('dailyCourts');
@@ -7424,6 +7493,7 @@ function _dailyAdoptServerSnapshot(remote,options){
       autoHandoffSourceMatchId:m.autoHandoffSourceMatchId||'',
       autoHandoffSourceRequestId:m.autoHandoffSourceRequestId||'',
       autoHandoffQueueIndex:Number(m.autoHandoffQueueIndex||0),
+      ...(m.entryWaitMsById?{entryWaitMsById:{...m.entryWaitMsById}}:{}),
       autoHandoffQueue:m.autoHandoffQueue||null,
       autoHandoffPlayerStates:m.autoHandoffPlayerStates||null,
       autoHandoffReservation:m.autoHandoffReservation||null,
@@ -7995,6 +8065,11 @@ function _dailyWriteCheckinPayload(path){
       if(remoteExpiresAt>Number(payload.expiresAt||0))payload.expiresAt=remoteExpiresAt;
       const remoteInviteExpiresAt=Number(current.officialInvite?.expiresAt||0);
       if(payload.officialInvite&&remoteInviteExpiresAt>Number(payload.officialInvite.expiresAt||0))payload.officialInvite.expiresAt=remoteInviteExpiresAt;
+      // A stale admin tab must not overwrite a completed replacement or resurrect an undone one.
+      if(remoteRevision>0&&payload.event){
+        if(current.event?.lineupChanges?.length)payload.event.lineupChanges=current.event.lineupChanges;
+        else delete payload.event.lineupChanges;
+      }
       // 서버 소유 키 — 관리자 페이로드에는 없어서 게시 때마다 지워졌다(AF-3)
       ['archive','rolloverAt','rolloverCount'].forEach(key=>{ if(current[key]!==undefined)payload[key]=current[key]; });
     }
@@ -8554,6 +8629,7 @@ function dailyStartCheckinListener(){
     _fbDb.ref(_dailyCheckinListeningPath+'/requests').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/party').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/session/event').off();
+    _fbDb.ref(_dailyCheckinListeningPath+'/lineupHistory').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/session/serverRevision').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/session/serverLastRequestId').off();
   }
@@ -8580,8 +8656,31 @@ function dailyStartCheckinListener(){
     dailyRenderCheckinRequests();
     dailyRenderAfterPartySpotlight();
   });
+  let canonicalLineupHistory=false;
+  const syncLineupHistory=rows=>{
+    if(path!==_dailyCheckinListeningPath||!globalThis.DailyLineupHistory?.local.sync(rows))return;
+    // Another tab may already own the stored session. Persist only this link's change history.
+    try{
+      const saved=JSON.parse(localStorage.getItem(DAILY_KEY)||'null');
+      if(saved?.checkinId===_dailyCheckinId){
+        saved.lineupChanges=DailyLineupHistory.local.get();
+        localStorage.setItem(DAILY_KEY,JSON.stringify(saved));
+      }
+    }catch(e){console.warn('선수 교체 기록 로컬 저장 실패',e);}
+    dailyRenderMatches();
+  };
+  _fbDb.ref(path+'/lineupHistory').on('value',snap=>{
+    const stored=snap.val();
+    if(stored?.version===1){
+      canonicalLineupHistory=true;
+      syncLineupHistory(stored.rows);
+    }
+  });
   _fbDb.ref(path+'/session/event').on('value',snap=>{
-    _dailyAdoptRemotePauseEvent(snap.val()||{});
+    const event=snap.val();
+    if(path!==_dailyCheckinListeningPath)return;
+    if(event?.lineupChanges?.length&&!canonicalLineupHistory)syncLineupHistory(event.lineupChanges);
+    _dailyAdoptRemotePauseEvent(event||{});
   });
   _fbDb.ref(path+'/session/rolloverAt').on('value',snap=>{
     if(Number(snap.val()||0)>_dailyRolloverAt)_dailyMaybeAdoptRollover().catch(()=>{});
@@ -8599,6 +8698,7 @@ function _dailyStopCheckinListener(){
     _fbDb.ref(_dailyCheckinListeningPath+'/requests').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/party').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/session/event').off();
+    _fbDb.ref(_dailyCheckinListeningPath+'/lineupHistory').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/session/serverRevision').off();
     _fbDb.ref(_dailyCheckinListeningPath+'/session/serverLastRequestId').off();
   }
@@ -8784,6 +8884,7 @@ function _dailyQueueFromServerSyncItem(item){
     manualComposed:item?.manualComposed===true,
     ...(Number.isFinite(item?.adjustedLevelDiff)?{adjustedLevelDiff:item.adjustedLevelDiff,balancePolicy:item.balancePolicy||'partner-gap-v1'}:{}),
     ...(item?.profileKeptLineup?{profileKeptLineup:item.profileKeptLineup}:{}),
+    ...(item?.redrawKeptAtTarget>0?{redrawKeptAtTarget:item.redrawKeptAtTarget}:{}),
     composedBy:item?.composedBy||'',
     composedByName:item?.composedByName||'',
     type:item?.type||'예외',
@@ -9760,7 +9861,7 @@ function dailyProcessCheckinRequests(){
           const inId=String(info.inId||req.inPlayerId||'');
           if(!m||!outId||!inId){finishOfficial(req,false,'교체 결과를 관리자 원본에 연결하지 못했습니다.');return;}
           const already=[...m.team1,...m.team2].some(id=>String(id)===inId);
-          const ok=already||_dailyApplyActiveReplaceLocal(m,outId,inId,req.serverAppliedAt||req.createdAt);
+          const ok=already||_dailyApplyActiveReplaceLocal(m,outId,inId,req.serverAppliedAt||req.createdAt,info);
           if(ok)changed=true;
           finishOfficial(req,ok,'교체 결과를 관리자 원본에 연결하지 못했습니다.',true);
           return;
@@ -10785,7 +10886,9 @@ function dailyRenderMatches(){
   const recentHtml=recent.length
     ? `<details class="daily-completed-fold"><summary>최근 완료 경기 ${recent.length}개</summary><div class="daily-completed-body">${recent.map(renderRecentMatch).join('')}</div></details>`
     : '';
-  el.innerHTML=courtHtml+recentHtml;
+  const history=globalThis.DailyLineupHistory;
+  const logHtml=history?.html(history.local.get(),esc,!!el.querySelector('[data-lineup-history][open]'))||'';
+  el.innerHTML=courtHtml+recentHtml+logHtml;
 }
 
 let _dailyImportClubIdx=0;
@@ -11275,7 +11378,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.812&from=daily';
+  location.href='team.html?v=1.10.813&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}

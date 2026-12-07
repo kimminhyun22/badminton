@@ -57,13 +57,13 @@ function makeSession(){
       active:[activeMatch('m1',1,['p1','p2','p3','p4']), activeMatch('m2',2,['p5','p6','p7','p8'])],
       next:[], expected:[], serverStandby:[]}};
 }
-function send(session, request, {admin=true}={}){
+function send(session, request, {admin=true, at=NOW+1000, serverOps}={}){
   return applyOfficialRequest(session, {
     operationId:'op_'+Math.random().toString(36).slice(2,9), commandProtocol:2,
     actorPlayerId:admin?'':'p9', actorPlayerName:admin?'관리자':'임원선수',
     officialGrantToken:admin?adminGrant:officialGrant,
-    createdAt:NOW+1000, expiresAt:NOW+30*60_000, ...request
-  }, {now:NOW+1000, grantSecret:SECRET, checkinId:SESSION_ID, adminClaim:admin});
+    createdAt:at, expiresAt:at+30*60_000, ...request
+  }, {now:at, grantSecret:SECRET, checkinId:SESSION_ID, adminClaim:admin, serverOps});
 }
 const base={type:'official-active-replace', matchId:'m1', court:1,
   expectedStartedAt:NOW-5*60_000, expectedPlayerIds:['p1','p2','p3','p4']};
@@ -88,7 +88,152 @@ const base={type:'official-active-replace', matchId:'m1', court:1,
   assert.strictEqual(done.status,'applied',`교체 후 종료가 되어야 합니다: ${done.reason||''}`);
   assert.strictEqual(done.session.players.find(p=>p.id==='w1').games,1,'교체 투입 선수가 경기 수를 가져갑니다.');
   assert.strictEqual(done.session.players.find(p=>p.id==='p1').games,0,'나간 선수는 경기 수가 오르지 않습니다.');
+  assert.strictEqual(done.session.event.lineupChanges.length,1);
+  const change=done.session.event.lineupChanges[0];
+  const expectedChange={
+    stage:'active',automatic:false,at:NOW+1000,matchId:'m1',seq:1,court:1,
+    outId:'p1',outName:'선수1',inId:'w1',inName:'대기선수',
+    before:['선수1','선수2','선수3','선수4'],after:['대기선수','선수2','선수3','선수4']
+  };
+  for(const key of Object.keys(expectedChange))assert.deepStrictEqual(change[key],expectedChange[key],key);
   console.log('  대기 선수 투입: 명단 교체 · 타이머 유지 · 종료 시 투입 선수 +1');
+}
+
+// When a deferred rest takes effect on completion the next lineup is repaired
+// inside the same transaction. Undo must remove that repair and keep older ones.
+for(const olderRecord of [false,true]){
+  const session=makeSession(), token='history_undo';
+  const previous=olderRecord?[{stage:'next',at:NOW-7000,queueId:'old',outId:'a',inId:'b'}]:[];
+  if(olderRecord)session.event.lineupChanges=previous;
+  session.players.find(p=>p.id==='p4').afterMatchStatus='rest';
+  session.event.next=[{queueId:'q',manualComposed:true,t1Ids:['p1','p2'],t2Ids:['p3','p4'],playerIds:['p1','p2','p3','p4']}];
+  const finished=send(session,{...base,type:'official-court-complete',token});
+  assert.equal(finished.status,'applied',finished.reason);
+  assert.equal(finished.session.event.lineupChanges.length,previous.length+1);
+  assert.equal(finished.session.event.lineupChanges.at(-1).automatic,true);
+  const undo=send(finished.session,{type:'official-court-complete-undo',token,matchId:'m1'},
+    {at:NOW+2000,serverOps:finished.serverOps});
+  assert.equal(undo.status,'applied',undo.reason);
+  assert.deepStrictEqual(undo.session.event.lineupChanges||[],previous);
+}
+
+// Old matches have no entry ledger. A known original entrant gets only the
+// wait before entry. New substitutes and cross-court swaps carry that duration.
+{
+  const min=60000;
+  let session=makeSession();
+  session.event.operationStartedAt=NOW-40*min;
+  function p(id){return session.players.find(row=>row.id===id);}
+  function m(id){return session.event.active.find(row=>row.id===id);}
+  p('p1').waitFrom=NOW-31*min;
+  p('p1').lastStatusAt=m('m1').startedAt;
+  p('w1').waitFrom=NOW-20*min;
+  p('p5').waitFrom=NOW-8*min;
+  p('p5').lastStatusAt=m('m2').startedAt;
+  function swap(matchId,outId,inId,at){
+    const match=m(matchId);
+    const reply=send(session,{type:'official-active-replace',matchId,court:match.court,
+      expectedStartedAt:match.startedAt,expectedPlayerIds:[...match.playerIds],outPlayerId:outId,inPlayerId:inId},{at});
+    assert.strictEqual(reply.status,'applied',reply.reason);
+    session=JSON.parse(JSON.stringify(reply.session));
+    return reply.result.activeReplace;
+  }
+  const first=swap('m1','p1','w1',NOW);
+  assert.strictEqual(first.outWaitMs,26*min);
+  assert.strictEqual(first.inWaitMs,20*min);
+  assert.strictEqual(p('p1').waitFrom,NOW-26*min);
+  assert.strictEqual(p('p1').lastStatusAt,NOW);
+  assert.strictEqual(p('p1').games,0);
+  swap('m1','w1','p5',NOW+2*min);
+  assert.strictEqual(m('m2').entryWaitMsById.w1,20*min);
+  assert.strictEqual(m('m1').entryWaitMsById.p5,3*min);
+  const second=swap('m2','w1','p1',NOW+4*min);
+  assert.strictEqual(second.inWaitMs,30*min);
+  assert.strictEqual(second.outWaitMs,20*min);
+  assert.strictEqual(p('w1').waitFrom,NOW+4*min-20*min);
+  assert.strictEqual(p('w1').games,0);
+  const active=m('m2');
+  const finish=send(session,{type:'official-court-complete',matchId:active.id,court:active.court,
+    token:'restore_wait',expectedStartedAt:active.startedAt,expectedPlayerIds:[...active.playerIds]},{at:NOW+8*min});
+  assert.strictEqual(finish.status,'applied',finish.reason);
+  const restored=send(finish.session,{type:'official-court-complete-undo',token:'restore_wait'},{at:NOW+8*min+1000,serverOps:finish.serverOps});
+  assert.strictEqual(restored.status,'applied',restored.reason);
+  session=restored.session;
+  assert.strictEqual(m('m2').entryWaitMsById.p1,30*min);
+  swap('m2','p1','w1',NOW+8*min+2000);
+  assert.strictEqual(p('p1').waitFrom,NOW+8*min+2000-30*min);
+  assert.strictEqual(p('p1').games,0);
+  console.log('  legacy wait, no on-court credit, repeated substitutions, cross-court transfer and undo');
+}
+
+// A still-open v812 admin tab republishes the lastStatusAt as the wait start,
+// and omits the active entry map. Its write cannot delete the sibling history.
+{
+  const min=60000, hist=require('../functions/daily-lineup-history');
+  const priority=require('../functions/daily-wait-priority');
+  const s=makeSession();
+  s.event.operationStartedAt=NOW-40*min;
+  const get=(session,id)=>session.players.find(p=>p.id===id);
+  Object.assign(get(s,'p1'),{waitFrom:NOW-31*min,lastStatusAt:s.event.active[0].startedAt});
+  get(s,'w1').waitFrom=NOW-20*min;
+  const sub=send(s,{...base,outPlayerId:'p1',inPlayerId:'w1'},{at:NOW});
+  assert.equal(sub.status,'applied',sub.reason);
+  const root={};
+  hist.commitSession(root,sub.session);
+  const row=root.lineupHistory.rows.find(x=>x.outId==='p1');
+  assert.deepStrictEqual([row.outWaitMs,row.inWaitMs],[26*min,20*min]);
+  get(root.session,'p1').waitFrom=NOW;
+  delete root.session.event.active[0].entryWaitMsById;
+  assert(!root.session.event.lineupChanges);
+  const loaded=hist.transactionSession(root);
+  // A read-only official notice can use the narrow receipt before another command.
+  const notice=priority.notice({players:loaded.players,active:loaded.event.active,next:[],now:NOW+4*min,
+    startedAt:s.event.operationStartedAt,lineupChanges:loaded.event.lineupChanges});
+  assert(notice?.detail.includes('선수1') && notice.detail.includes('30분'));
+  assert.equal(get(loaded,'p1').waitFrom,NOW,'rendering may not mutate the session');
+  const reply=send(loaded,{...base,expectedPlayerIds:loaded.event.active[0].playerIds,outPlayerId:'w1',inPlayerId:'p1'},{at:NOW+4*min});
+  assert.equal(reply.status,'applied',reply.reason);
+  assert.deepStrictEqual([reply.result.activeReplace.inWaitMs,reply.result.activeReplace.outWaitMs],[30*min,20*min]);
+  // Later rest/return, new exercise day or a different match ID are independent.
+  const eligible={id:'p1',status:'wait',waitFrom:NOW+1,lastStatusAt:NOW+1};
+  const activePlayer={id:'w1',status:'playing',currentMatchId:'different'};
+  const different={id:'different',startedAt:NOW+1,playerIds:['w1']};
+  priority.restorePublishedWait([eligible,activePlayer],[different],[row],s.event.operationStartedAt);
+  assert.equal(eligible.waitFrom,NOW+1);assert(!different.entryWaitMsById);
+  Object.assign(eligible,{waitFrom:NOW,lastStatusAt:NOW});
+  priority.restorePublishedWait([eligible],[],[row],NOW+1);
+  assert.equal(eligible.waitFrom,NOW);
+  eligible.status='rest';
+  priority.restorePublishedWait([eligible],[],[row],s.event.operationStartedAt);
+  assert.equal(eligible.waitFrom,NOW);
+  console.log('  v812 republish, authoritative rehydration before next operation, exact status/day/match guard');
+}
+
+// A newly started match freezes the first lineup before later status changes.
+{
+  const min=60000;
+  const s=makeSession();
+  s.event.active=[];
+  s.event.operationStartedAt=NOW-22*min;
+  for(const p of s.players){
+    p.status='wait';p.currentMatchId='';p.locked=false;p.waitFrom=NOW-40*min;
+  }
+  const started=send(s,{type:'official-manual-match',matchId:'fixed',court:1,
+    team1Ids:['p1','p2'],team2Ids:['p3','p4']},{at:NOW});
+  assert.strictEqual(started.status,'applied',started.reason);
+  const imported=send(s,{type:'official-manual-match',matchId:'import',court:1,transition:true,
+    team1Ids:['p1','p2'],team2Ids:['p3','p4']},{at:NOW});
+  assert.strictEqual(imported.status,'applied',imported.reason);
+  assert.strictEqual(imported.session.event.active[0].entryWaitMsById.p1,0,'unknown wait before an imported court');
+  const match=started.session.event.active.find(x=>x.id==='fixed');
+  assert.strictEqual(match.entryWaitMsById.p1,22*min,'pre-session waiting is excluded');
+  const p=started.session.players.find(row=>row.id==='p1');
+  // Subsequent after-game status choices may advance lastStatusAt.
+  p.lastStatusAt=NOW+2*min;
+  const sub=send(started.session,{...base,matchId:'fixed',outPlayerId:'p1',inPlayerId:'w1',
+    expectedStartedAt:match.startedAt,expectedPlayerIds:match.playerIds},{at:NOW+5*min});
+  assert.strictEqual(sub.status,'applied',sub.reason);
+  assert.strictEqual(sub.result.activeReplace.outWaitMs,22*min);
 }
 
 // 2) 맞교환: 두 코트의 명단이 한 번에 바뀝니다.
@@ -102,6 +247,8 @@ const base={type:'official-active-replace', matchId:'m1', court:1,
   assert.strictEqual(r.session.players.find(p=>p.id==='p1').currentMatchId,'m2');
   assert.strictEqual(r.session.players.find(p=>p.id==='p5').currentMatchId,'m1');
   assert.strictEqual(r.session.players.find(p=>p.id==='p1').status,'playing','맞교환은 둘 다 계속 경기중입니다.');
+  assert.deepStrictEqual(r.session.event.lineupChanges.map(row=>[row.court,row.outId,row.inId]),[[1,'p1','p5'],[2,'p5','p1']]);
+  assert.deepStrictEqual(r.session.event.lineupChanges[1].after,['선수1','선수6','선수7','선수8']);
   console.log('  코트 간 맞교환: 두 경기 동시 교체 · 둘 다 경기중 유지');
 }
 
@@ -205,19 +352,32 @@ function extractFunction(src, name){
 // 서버 재생과 게시 전 교체가 모두 같은 대기 상태로 돌아가야 합니다.
 {
   const vm=require('vm');
-  const players=[{id:'out',status:'playing',waitFrom:1,currentMatchId:'m'},
-    {id:'in',status:'wait',currentMatchId:null}];
-  const match={id:'m',team1:['out','a'],team2:['b','c']};
-  const box={_dailyNow:()=>NOW,_dailyActiveMatches:()=>[match],
-    _dailyPlayer:id=>players.find(p=>p.id===id),_dailyQueue:[],
-    _dailyCancelReservationsForPlayer:()=>{},_dailyMarkFourCacheDirty:()=>{}};
-  vm.createContext(box);
-  vm.runInContext(['_dailyFourKey','_dailyExactKey','_dailyApplyActiveReplaceLocal'].map(name=>extractFunction(daily,name)).join('\n'),box);
-  box._dailyApplyActiveReplaceLocal(match,'out','in',NOW+1000);
-  assert.strictEqual(players[0].status,'wait');
-  assert.strictEqual(players[0].waitFrom,NOW+1000);
-  assert.strictEqual(players[0].currentMatchId,null);
-  assert.strictEqual(players[1].status,'playing');
+  const at=NOW+1000,min=60000;
+  const priority=require('../functions/daily-wait-priority');
+  for(const variant of [
+    {credit:16*min,incoming:11*min+1000},
+    {result:{mode:'sub',outWaitMs:19*min,inWaitMs:10*min},credit:19*min,incoming:10*min},
+    {result:{mode:'sub'},credit:0,incoming:11*min+1000}
+  ]){
+    const players=[{id:'out',status:'playing',waitFrom:NOW-26*min,lastStatusAt:NOW-10*min,currentMatchId:'m'},
+      {id:'in',status:'wait',waitFrom:NOW-11*min,currentMatchId:null}];
+    const match={id:'m',startedAt:NOW-10*min,team1:['out','a'],team2:['b','c']};
+    const box={_dailyNow:()=>NOW,_dailyActiveMatches:()=>[match],_dailyOperationStartedAt:NOW-30*min,
+      _dailyPlayer:id=>players.find(p=>p.id===id),_dailyQueue:[],DailyWaitPriority:priority,
+      _dailyCancelReservationsForPlayer:()=>{},_dailyMarkFourCacheDirty:()=>{}};
+    vm.createContext(box);
+    vm.runInContext(['_dailyFourKey','_dailyExactKey','_dailyApplyActiveReplaceLocal'].map(name=>extractFunction(daily,name)).join('\n'),box);
+    box._dailyApplyActiveReplaceLocal(match,'out','in',at,variant.result);
+    assert.strictEqual(players[0].status,'wait');
+    assert.strictEqual(players[0].waitFrom,at-variant.credit);
+    assert.strictEqual(players[0].lastStatusAt,at);
+    assert.strictEqual(players[0].currentMatchId,null);
+    assert.strictEqual(players[1].status,'playing');
+    assert.strictEqual(match.entryWaitMsById.in,variant.incoming);
+  }
+  for(const fn of ['_dailyAdoptServerSnapshot','_dailyPublicEvent']){
+    assert(extractFunction(daily,fn).includes('entryWaitMsById'),'adoption and republication retain the same entry credit');
+  }
   assert(checkin.includes('님은 대기로 전환됩니다.'));
 }
 

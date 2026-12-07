@@ -10,8 +10,8 @@ const now = Date.now();
 const sid = 'DPOOL001';
 const secret = 'local-fake-grant-for-candidate-regression';
 const officialGrantToken = issueOfficialGrant({v:1,sid,cid:'test',pid:'P01',iat:now-1000,exp:now+60000},secret);
-const scripts = ['match-quality.js','daily.js'].map(file=>new vm.Script(
-  fs.readFileSync(path.join(__dirname,'../js',file),'utf8'),{filename:file}
+const scripts = ['functions/daily-wait-priority.js','js/match-quality.js','js/daily.js'].map(file=>new vm.Script(
+  fs.readFileSync(path.join(__dirname,'..',file),'utf8'),{filename:file}
 ));
 
 function roster(count){
@@ -22,16 +22,16 @@ function roster(count){
   }));
 }
 
-function browserQueue(players,reservations,teamMode){
+function browserQueue(players,reservations,teamMode,startedAt=now){
   const storage={getItem:()=>null,setItem(){}};
   const context=vm.createContext({
-    players,reservations,teamMode,localStorage:storage,sessionStorage:storage,
+    players,reservations,teamMode,startedAt,clock:now,localStorage:storage,sessionStorage:storage,
     window:{addEventListener(){}},navigator:{},
     document:{getElementById:id=>id==='dailyCourts'?{value:'1'}:null,addEventListener(){}}
   });
   for(const script of scripts)script.runInContext(context);
   return vm.runInContext(`
-    _dailyOperationStarted=true;
+    _dailyNow=()=>clock;_dailyOperationStartedAt=startedAt;_dailyOperationStarted=true;
     _dailyPlayers=players;_dailyReservations=reservations;_dailyTeamMode=teamMode;
     _dailyFirstStartableQueueForCourt(1);
   `,context);
@@ -103,3 +103,43 @@ for(const queue of [serverQueue,browserQueue]){
   assert.deepEqual(Array.from(first.team2),['P03','P04'],name+' must keep the existing priority window');
 }
 console.log('Daily server court entry and local queue pass truncated pool, partner request and team-side cases.');
+
+const {replenishPrepared}=require('../functions/daily-server-matchmaker');
+function serverDuringPlay(players,reservations,teamMode,startedAt){
+  const session={players,reservations,event:{courts:1,active:[],next:[],teamMode,operationStarted:true,operationStartedAt:startedAt}};
+  return replenishPrepared(session,{now,requestId:'waiting'}).generated[0];
+}
+const minute=60000;
+function waitRows(){
+  const rows=roster(8);
+  for(const row of rows)Object.assign(row,{games:1,fairExpected:1,joinedAt:now-90*minute,waitFrom:now-13*minute});
+  Object.assign(rows[0],{games:3,fairExpected:3,waitFrom:now-25*minute});
+  return rows;
+}
+for(const queue of [serverDuringPlay,browserQueue]){
+  const draw=(rows,startedAt=now-90*minute)=>queue(rows,[],false,startedAt);
+  const ids=item=>[...item.team1,...item.team2];
+  const rows=waitRows();
+  rows[0].waitFrom++;
+  assert(!ids(draw(rows)).includes('P01'),'24:59.999 uses ordinary ranking');
+  rows[0].waitFrom--;
+  assert(ids(draw(rows)).includes('P01'),'25:00 gives the next feasible slot even with zero opportunity deficit');
+  assert(!ids(draw(rows,now-5*minute)).includes('P01'),'preparation before exercise does not count as live waiting');
+
+  rows[0].waitFrom=now-37*minute;
+  rows[0].level=10;rows[0].skillRating=10;
+  rows.slice(1).forEach(row=>{row.level=2;row.skillRating=2;});
+  Object.assign(rows[1],{games:3,fairExpected:3,waitFrom:now-31*minute});
+  const second=ids(draw(rows));
+  assert(!second.includes('P01')&&second.includes('P02'),'if the longest wait has no valid partners, try the next long waiter before an ordinary quartet');
+
+  rows[1].status='rest';
+  assert(!ids(draw(rows)).includes('P02'),'resting players do not acquire a wait-priority slot');
+}
+
+const protectedRows=waitRows();
+const fixed={id:'announced',queueId:'announced',team1:['P05','P06'],team2:['P07','P08'],notifiedAt:now-minute,manualComposed:true};
+const session={players:protectedRows,reservations:[],event:{courts:1,active:[],next:[fixed],operationStarted:true,operationStartedAt:now-60*minute}};
+assert.deepEqual(replenishPrepared(session,{now,requestId:'full'}).generated,[]);
+assert.deepEqual(session.event.next,[fixed],'long waits must not replace an announced game when no new slot exists');
+console.log('25-minute server/local next draw, infeasible longest wait, availability, preparation and announced court passed');

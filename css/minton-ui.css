@@ -153,7 +153,18 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
   .km-admin-page .wrap{padding-left:16px;padding-right:16px;}
   body.km-member-page .wrap{padding-left:16px;padding-right:16px;}
 }
+.km-long-wait{margin:0 0 10px;padding:10px 12px;border-inline-start:3px solid var(--ui-amber);background:var(--ui-amber-soft);color:var(--ui-ink);min-width:0;overflow-wrap:anywhere;}
+.km-long-wait strong{display:block;font-size:14px;line-height:1.45;color:var(--ui-amber);}
+.km-long-wait p{margin:4px 0;font-size:13px;line-height:1.55;white-space:pre-line;}
+.km-long-wait small{display:block;color:var(--ui-muted);font-size:12px;line-height:1.5;}
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto;}
   .km-admin-page *,body.km-member-page *{animation:none!important;transition:none!important;}
 }
+
+/* The same compact, expandable substitution record in both daily operator views. */
+[data-lineup-history]{margin-top:8px;border:1px solid var(--line,var(--bdr,#dce4e0));border-radius:12px;background:#fff;color:inherit;}
+[data-lineup-history] summary{padding:10px 12px;cursor:pointer;font-size:13px;font-weight:700;}
+[data-lineup-history] ol{margin:0;padding:0 12px 8px;list-style:none;}
+[data-lineup-history] li{display:grid;gap:2px;border-top:1px solid var(--line,var(--bdr,#dce4e0));padding:7px 0;font-size:14px;overflow-wrap:anywhere;}
+[data-lineup-history] small{font-size:12px;color:var(--mut,var(--dim,#54635b));}

@@ -1,5 +1,7 @@
 'use strict';
 
+const lineupHistory = require('./daily-lineup-history');
+
 const {applyOfficialRequest, pruneCommandLedger} = require('./daily-official-engine');
 
 function applyCommandTransaction(current, input){
@@ -64,7 +66,7 @@ function applyCommandTransaction(current, input){
     return {action:'duplicate',terminal:previous};
   }
 
-  const applied = applyOfficialRequest(current.session, engineCommand, {
+  const applied = applyOfficialRequest(lineupHistory.transactionSession(current), engineCommand, {
     now,
     requestId:operationId,
     checkinId,
@@ -91,7 +93,7 @@ function applyCommandTransaction(current, input){
       resultRevision:Number(current.session.serverRevision || 0),createdAt:now
     };
   }else{
-    current.session = applied.session;
+    lineupHistory.commitSession(current, applied.session);
     const serverResult=applied.result&&typeof applied.result==='object'?applied.result:null;
     const temporaryOfficial=serverResult?.temporaryOfficial;
     if(temporaryOfficial && temporaryOfficial.enabled === false){

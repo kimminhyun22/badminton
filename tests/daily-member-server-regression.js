@@ -222,6 +222,12 @@ const firstTransaction = applyMemberCommandTransaction(root, input);
 assert.strictEqual(firstTransaction.action,'commit','회원 상태 변경은 세션과 요청 기록을 한 트랜잭션으로 저장해야 합니다.');
 assert.strictEqual(firstTransaction.terminal.status,'applied','회원 트랜잭션의 성공 결과를 호출자에게 돌려줘야 합니다.');
 assert(firstTransaction.current.requests[stored.operationId].serverAppliedAt,'관리자 재접속용 서버 적용 기록을 남겨야 합니다.');
+assert.strictEqual(firstTransaction.current.session.event.lineupChanges,undefined,'Server sessions avoid duplicating the root-owned change ledger');
+const history=firstTransaction.current.lineupHistory.rows;
+assert.strictEqual(history.length,1);
+assert.deepStrictEqual([history[0].at,history[0].stage,history[0].automatic,history[0].outId,history[0].inId],[NOW,'next',true,'p1','p5']);
+assert.deepStrictEqual(history[0].before,['P1','P2','P3','P4']);
+assert.deepStrictEqual(history[0].after,applied.session.event.next[0].playerIds.map(id=>id.toUpperCase()));
 const duplicate = applyMemberCommandTransaction(firstTransaction.current, input);
 assert.strictEqual(duplicate.action,'duplicate','같은 회원 요청이 재전송되어도 상태를 두 번 바꾸면 안 됩니다.');
 assert.strictEqual(duplicate.terminal.resultRevision,firstTransaction.current.session.serverRevision,'중복 요청은 최초 결과 리비전을 그대로 반환해야 합니다.');
@@ -241,6 +247,7 @@ const competing = applyMemberCommandTransaction(firstTransaction.current, {
   now:NOW+1,
   checkinId:CHECKIN_ID
 });
+assert.deepStrictEqual(competing.current.lineupHistory.rows,history,'Retries and stale concurrent requests do not append a change');
 assert.strictEqual(competing.terminal.status,'rejected','동시에 보낸 오래된 두 번째 상태 요청은 첫 번째 트랜잭션 뒤 거절되어야 합니다.');
 assert.strictEqual(competing.current.session.players.find(row=>row.id==='p1').status,'rest','경합한 오래된 요청이 먼저 적용된 상태를 덮어쓰면 안 됩니다.');
 assert.strictEqual(competing.current.session.serverRevision,firstTransaction.current.session.serverRevision,'거절된 경합 요청은 서버 리비전을 올리면 안 됩니다.');

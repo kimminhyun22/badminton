@@ -67,6 +67,34 @@ function send(session, request, {admin=false}={}){
   }, {now:NOW+1000, grantSecret:SECRET, checkinId:SESSION_ID, adminClaim:admin});
 }
 
+// A late arrival can redraw only unprotected later rows, even when confirmed rows exceed the automatic quota.
+{
+  const session=makeSession();
+  session.matchStartedAt=NOW-20*60_000;
+  session.event.courts=1;
+  session.event.nextTarget=1;
+  const late=session.players.find(p=>p.id==='w5');
+  late.status='planned';
+  function announced(id, extra={}){
+    const ids=[1,2,3,4].map(n=>id+n);
+    for(const pid of ids)session.players.push(player(pid,pid));
+    return {id,queueId:id,t1Ids:ids.slice(0,2),t2Ids:ids.slice(2),playerIds:ids,serverGenerated:true,...extra};
+  }
+  const first=announced('first'), released=announced('released'), manual=announced('manual',{manualComposed:true});
+  const profile=announced('profile'), notified=announced('notified',{notifiedAt:NOW-1000});
+  profile.profileKeptLineup=JSON.stringify([profile.t1Ids,profile.t2Ids]);
+  session.event.next=[first,released,manual,profile,notified];
+  const outcome=send(session,{type:'official-player-arrival',playerId:late.id,expectedStatus:'planned',
+    expectedLastStatusAt:late.lastStatusAt,candidateKey:'player:'+late.id});
+  assert.equal(outcome.status,'applied',outcome.reason);
+  assert.deepStrictEqual(outcome.session.event.next.map(q=>q.id),['first','manual','profile','notified']);
+  const history=outcome.session.event.lineupChanges;
+  assert.deepStrictEqual(history.map(r=>[r.kind,r.reason,r.queueId,r.queueIndex,r.before]),
+    [['redraw','arrival','released',2,released.playerIds]]);
+  assert.equal(history[0].after,undefined,'When old rank 2 now holds a protected rank 3, report only the release');
+  console.log('  지각 참가: 수동·프로필 정정·알림 보존, 풀린 대기표만 한 건 기록');
+}
+
 // 1) 임원이 실력 차 큰 구성(S+E 같은 편)을 짜도 적용되고 — 지워지지 않습니다.
 {
   const r=send(makeSession(), {type:'official-queue-add', queueId:'sq_manual1',
@@ -112,6 +140,8 @@ function send(session, request, {admin=false}={}){
     team1Ids:['w4','w6'], team2Ids:['w7','w8']});
   assert.strictEqual(b.status,'applied',`대기 팀 선수를 데려온 편성이 적용되어야 합니다: ${b.reason||''}`);
   const kept=b.session.event.next.find(x=>String(x.queueId||x.id)==='sq_keep1');
+  const change=b.session.event.lineupChanges.find(row=>row.queueId==='sq_keep1');
+  assert(change?.automatic&&change.outId==='w4'&&kept.playerIds.includes(change.inId),'Only the retained announced queue receives an automatic fill record');
   assert(kept,'선수를 내준 대기 팀이 해체되면 안 됩니다.');
   assert.strictEqual(String(b.session.event.next[0].queueId||b.session.event.next[0].id),'sq_keep1',
     '선수를 내준 팀의 순번(1순위)이 지켜져야 합니다.');
@@ -198,6 +228,9 @@ function send(session, request, {admin=false}={}){
   const item=r.session.event.next.find(x=>String(x.queueId||x.id)==='sq_rep1');
   assert(item.playerIds.includes('p2')&&!item.playerIds.includes('w3'),'지정한 경기 중 선수로 바뀌어야 합니다.');
   assert.strictEqual(item.manualComposed,true,'지정 교체된 대진도 수동 편성 표시를 받아야 합니다.');
+  assert.deepStrictEqual(r.session.event.lineupChanges.filter(row=>row.queueId==='sq_rep1').map(row=>
+    [row.stage,row.queueIndex,row.automatic,row.outId,row.inId,row.before,row.after]),
+    [['next',1,false,'w3','p2',['상급자','초급자','대기삼','대기사'],['상급자','초급자','뛰는이','대기사']]]);
   console.log('  대기 교체에 경기 중 선수 지정: applied');
 }
 

@@ -1,6 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
+const waitPriority = require('./daily-wait-priority');
+const lineupHistory = require('./daily-lineup-history');
 
 const PARTNER_GAP_OK = 1.25;
 const PARTNER_GAP_CAUTION = 2.25;
@@ -17,14 +19,6 @@ const LATE_PRIORITY_GAMES = 2;
 const FAIR_PRIORITY_GAP = 0.75;
 const FAIR_FORCE_GAP = 1;
 const FAIR_CORRECTION_GAP = 1.5;
-// 대기 강제(상대 기준): 게임 수 격차가 없어도, **동료들의 중앙값보다 15분 이상**
-// (최소 30분) 오래 기다린 사람은 다음 편성에 반드시 넣는다. 여복 풀은 그룹으로
-// 묶여 기다려서 게임 수 격차가 안 벌어져도 대기가 길어진다 (2026-08-15 30명
-// 시뮬: 여성 5명 45분 — 운영자 "임원이 넣을 바에야, 그냥 시스템이 대진 짜면
-// 되잖아"). 절대값 기준은 안 된다 — 인원이 많으면 자연 순환 주기 자체가 30분을
-// 넘어(36명/3코트=45분) 상시 발동해 배정을 왜곡한다(36p 회귀로 실측).
-const WAIT_FORCE_MINUTES = 30;
-const WAIT_FORCE_OVER_MEDIAN = 15;
 const MAX_CANDIDATES = 22;
 const AGE_BONUS = Object.freeze({'20대':0,'30대':-0.2,'40대':-0.5,'50대':-1.2,'60대+':-2});
 
@@ -537,16 +531,24 @@ function bestReservationPairing(session, reservation, available, reference, now)
   return best;
 }
 
-function bestUrgentGeneratedPairing(session, urgent, available, reference, now){
+function bestUrgentGeneratedPairing(session, urgent, available, reference, now, companion){
   if(!urgent)return null;
-  const urgentId = playerId(urgent);
-  const peers = available.filter(player=>playerId(player) !== urgentId);
+  const maxGap = fairGap(urgent) >= FAIR_CORRECTION_GAP ? PARTNER_GAP_CORRECTION_LIMIT : PARTNER_GAP_HARD;
+  const peers = waitPriority.possiblePeers(urgent, available, effectiveLevel, p=>session.event.teamMode ? teamSide(p) : '', maxGap, TEAM_DIFF_LIMIT);
+  if(!peers.length)return null;
+  if(companion){
+    const index = peers.indexOf(companion);
+    if(index < 0)return null;
+    peers.splice(index,1);
+    peers.unshift(companion);
+  }
   const passes = available.length >= 8 ? [true, false] : [false];
   let correctionFallback = null;
   for(const avoidFourRepeat of passes){
     let strictBest = null;
     let flexibleBest = null;
-    for(let a=0;a<peers.length-2;a++){
+    const firstLimit = companion ? 1 : peers.length-2;
+    for(let a=0;a<firstLimit;a++){
       for(let b=a+1;b<peers.length-1;b++){
         for(let c=b+1;c<peers.length;c++){
           const four = [urgent, peers[a], peers[b], peers[c]];
@@ -554,7 +556,7 @@ function bestUrgentGeneratedPairing(session, urgent, available, reference, now){
           if(avoidFourRepeat && fourCount > 0)continue;
           const strict = bestPairingForFour(session, four, reference, now, true, null);
           if(strict && (!strictBest || strict.score < strictBest.score || (strict.score === strictBest.score && pairingKey(strict) < pairingKey(strictBest))))strictBest = strict;
-          if(!strict){
+          if(!strict && !companion){
             const flexible = bestPairingForFour(session, four, reference, now, false, null);
             if(flexible && (!flexibleBest || flexible.score < flexibleBest.score || (flexible.score === flexibleBest.score && pairingKey(flexible) < pairingKey(flexibleBest))))flexibleBest = flexible;
             if(fairGap(urgent) >= FAIR_CORRECTION_GAP){
@@ -578,32 +580,38 @@ function bestUrgentGeneratedPairing(session, urgent, available, reference, now){
   return correctionFallback;
 }
 
-function bestGeneratedPairing(session, available, reference, now){
+function bestGeneratedPairing(session, available, reference, now, overdue){
+  if(session.event.teamMode){
+    const blue = available.filter(p=>teamSide(p) === '청팀').length;
+    if(blue < 2 || available.length-blue < 2)return null;
+  }
+  const ordinary = normalPairing(session, available, reference, now);
+  if(!overdue.length)return ordinary;
+  const startedAt = session.event.operationStartedAt || session.matchStartedAt;
+  const ordinaryPlayers = ordinary ? [...ordinary.team1,...ordinary.team2] : [];
+  const ordinaryWait = Math.max(0,...ordinaryPlayers.map(p=>waitPriority.waitMinutes(p, startedAt, now)));
+  // Keep a late arrival's first opportunity when a normal-quality quartet can include both.
+  const newcomer = ordinaryPlayers.filter(p=>!number(p.games) && latePriorityBonus(session,p,now)>0)
+    .sort((a,b)=>priorityScore(session,a,now)-priorityScore(session,b,now) || playerId(a).localeCompare(playerId(b),'ko'))[0];
+  for(const player of overdue){
+    if(ordinaryWait >= waitPriority.waitMinutes(player, startedAt, now))return ordinary;
+    if(newcomer){
+      const together = bestUrgentGeneratedPairing(session, player, available, reference, now, newcomer);
+      if(together)return together;
+    }
+    const match = bestUrgentGeneratedPairing(session, player, available, reference, now);
+    if(match)return match;
+  }
+  return ordinary;
+}
+
+function normalPairing(session, available, reference, now){
   const urgent = available
-    .slice()
+    .filter(player=>fairGap(player) >= FAIR_FORCE_GAP)
     .sort((a,b)=>fairGap(b)-fairGap(a) ||
       priorityScore(session, a, now)-priorityScore(session, b, now) ||
       number(a.waitFrom)-number(b.waitFrom) ||
-      playerId(a).localeCompare(playerId(b), 'ko'))
-    .find(player=>fairGap(player) >= FAIR_FORCE_GAP)
-    // 게임 수 격차가 없어도 동료 중앙값보다 확연히 오래 기다린 사람은 강제 포함 —
-    // 여복처럼 그룹으로 묶여 기다리는 풀의 굶주림 방지 (운영자 2026-08-15
-    // "시스템이 대진 짜면 되잖아"). 기준이 상대적이어야 순환 주기가 긴 대인원에서
-    // 오발동하지 않는다.
-    || (()=>{
-      const waits = available
-        .map(player=>minutesSince(player.waitFrom || player.joinedAt, now))
-        .sort((a,b)=>a-b);
-      const median = waits.length ? waits[Math.floor(waits.length / 2)] : 0;
-      const threshold = Math.max(WAIT_FORCE_MINUTES, median + WAIT_FORCE_OVER_MEDIAN);
-      return available
-        .slice()
-        .sort((a,b)=>number(a.waitFrom)-number(b.waitFrom) ||
-          playerId(a).localeCompare(playerId(b), 'ko'))
-        .find(player=>minutesSince(player.waitFrom || player.joinedAt, now) >= threshold &&
-          fairGap(player) >= FAIR_PRIORITY_GAP) || null;
-    })()
-    || null;
+      playerId(a).localeCompare(playerId(b), 'ko'))[0];
   const urgentBest = bestUrgentGeneratedPairing(session, urgent, available, reference, now);
   if(urgentBest)return urgentBest;
   const ordered = available
@@ -754,6 +762,7 @@ function replenishPrepared(session, options = {}){
   const attached = attachedReservationIds(session);
   let guard = 0;
   while(session.event.next.length < target && guard++ < target + 4){
+    let redrawn=null;
     const available = reference.filter(player=>!used.has(playerId(player)));
     if(available.length < 4)break;
     let pairing = null;
@@ -773,14 +782,17 @@ function replenishPrepared(session, options = {}){
         if(attached.has(text(row?.id)))return;
         reservationPlayerIds(row).forEach(id=>held.add(id));
       });
-      pairing = bestGeneratedPairing(session, available.filter(player=>!held.has(playerId(player))), reference, now);
+      const candidates = available.filter(player=>!held.has(playerId(player)));
+      const overdue = waitPriority.overduePlayers(candidates, session.event.operationStartedAt || session.matchStartedAt, now, fairGap);
+      pairing = bestGeneratedPairing(session, candidates, reference, now, overdue);
+      const placedOverdue = pairing && [...pairing.team1, ...pairing.team2].some(player=>overdue.includes(player));
       // 출전이 밀린 선수가 현재 풀에서 짝을 못 찾으면 자동 대기 경기 한 개만 풀어 재탐색한다.
       // 진행 경기·수동 편성·신청 파트너는 유지하며, 대안이 실제 성립할 때만 대기표를 바꾼다.
       const urgent = available.filter(player=>!held.has(playerId(player)) && fairGap(player)>=FAIR_FORCE_GAP)
         .sort((a,b)=>fairGap(b)-fairGap(a)||number(a.waitFrom)-number(b.waitFrom))
         .find(player=>!pairing || ![...pairing.team1,...pairing.team2].some(p=>playerId(p)===playerId(player)));
       // 입장 순서인 1순위 대진은 고정하고, 공정 보정은 뒤쪽 대진에서만 합니다.
-      if(urgent){
+      if(urgent && !placedOverdue){
         for(let index=session.event.next.length-1;index>=0;index--){
           const item=session.event.next[index];
           if((options.preserveFirst && index===0) || !item.serverGenerated || item.manualComposed || hasProfileKeptLineup(item) || item.reservationId || item.notifiedAt || generated.some(row=>row.id===item.id))continue;
@@ -788,6 +800,7 @@ function replenishPrepared(session, options = {}){
           const expanded=reference.filter(player=>(!used.has(playerId(player))||released.has(playerId(player)))&&!held.has(playerId(player)));
           const rescued=bestUrgentGeneratedPairing(session,urgent,expanded,reference,now);
           if(!rescued)continue;
+          if(item.serverGeneratedBy!==requestId)redrawn={item,index};
           session.event.next.splice(index,1);
           released.forEach(id=>used.delete(id));
           PENDING_PAIRS=buildPendingPairs(session);
@@ -799,6 +812,11 @@ function replenishPrepared(session, options = {}){
     if(!pairing)break;
     const item = queueItem(session, pairing, now, requestId, generated.length, reservation);
     session.event.next.push(item);
+    if(redrawn){
+      const rows=lineupHistory.appendRedraw(session.event.lineupChanges,now,redrawn.item,redrawn.index+1,item,session.event.next.length,
+        'priority',id=>playerById(session,id));
+      if(rows?.length)session.event.lineupChanges=rows;
+    }
     queueIds(item).forEach(id=>used.add(id));
     dropProjectedConflicts(session, queueIds(item));
     if(reservation)attached.add(text(reservation.id));
@@ -849,8 +867,6 @@ function recordCompletedMatchHistory(session, match, now = 0){
 
 module.exports = {
   FAIR_FORCE_GAP,
-  WAIT_FORCE_MINUTES,
-  WAIT_FORCE_OVER_MEDIAN,
   FAIR_CORRECTION_GAP,
   PARTNER_GAP_HARD,
   PARTNER_GAP_CORRECTION_LIMIT,
