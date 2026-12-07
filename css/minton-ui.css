@@ -495,3 +495,143 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
     line-height: 1.2;
   }
 }
+
+/* 운영진 링크의 태블릿 조작 화면. 직접 코트에서 연 선수 선택창도 같은 크기로 쓴다. */
+@media (min-width: 700px) and (min-height: 600px) and (max-width: 1366px) and (any-pointer: coarse) {
+  .km-checkin-page {
+    --tool-name: 1.5rem;
+    --tool-action: 1.25rem;
+    --tool-detail: 1.0625rem;
+    --tool-touch: 56px;
+  }
+  #officialQuickMenu:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (min-width: 960px) {
+    #officialQuickMenu:not([hidden]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  #officialQuickMenu button { min-height: 80px; padding: 10px 12px; gap: 12px; }
+  #officialQuickMenu .official-quick-icon { width: 44px; height: 48px; }
+  #officialQuickMenu .official-quick-icon svg { width: 26px; height: 26px; }
+  #officialQuickMenu b { font-size: 1.375rem; }
+  #officialQuickMenu small { font-size: var(--tool-detail); }
+
+  #officialTaskDialog,
+  :is(#replacePicker, #completePicker).complete-picker-backdrop .complete-picker {
+    --sheet-edge: 24px;
+    width: min(64rem, calc(100% - 2rem));
+    max-height: 93vh;
+    max-height: 93dvh;
+    margin: auto;
+  }
+  :is(#replacePicker, #completePicker).complete-picker-backdrop { align-items: center; padding: 0; }
+  #officialTaskDialog[data-tool="status"] { height: 93vh; height: 93dvh; }
+  #officialTaskDialog .official-task-head h2,
+  :is(#replacePicker, #completePicker).complete-picker-backdrop .complete-picker-head b,
+  #replacePicker[data-quick-tool] #replacePickerTitle,
+  #guestProfileTitle { font-size: 1.75rem; }
+  #officialTaskDialog .official-task-head button,
+  :is(#replacePicker, #completePicker).complete-picker-backdrop .complete-picker-close {
+    min-height: var(--tool-touch); min-width: 76px; font-size: var(--tool-action);
+  }
+  #replacePicker[data-quick-tool] #replacePickerSub,
+  :is(#replacePicker, #completePicker).complete-picker-backdrop .complete-picker-head span {
+    font-size: var(--tool-detail); overflow-wrap: anywhere;
+  }
+  #officialTaskList .official-task-group { gap: 12px; padding-block: 18px; }
+  #officialTaskList .official-task-group strong { font-size: var(--tool-action); }
+  #officialTaskList .official-task-group small, #officialTaskList > p { font-size: var(--tool-detail); }
+  #officialTaskList .official-task-actions button,
+  #officialTaskList [data-kind="order"] .official-task-actions button,
+  #officialTaskList .official-status-actions button {
+    min-width: 0; min-height: var(--tool-touch); padding: 9px 15px;
+    font-size: var(--tool-action); white-space: normal; overflow-wrap: anywhere;
+  }
+  #officialTaskList :is([data-kind="match"], [data-kind="queue"]) .official-task-actions button,
+  #officialTaskList .official-task-teams { font-size: var(--tool-name); }
+  #officialTaskList .official-task-teams i { font-size: var(--tool-detail); }
+  #officialTaskList .official-task-actions button svg,
+  #officialStatusControls .official-status-search svg { width: 23px; height: 23px; }
+  #officialStatusControls:not([hidden]) { gap: 10px; padding-bottom: 12px; }
+  #officialStatusSearch, #officialStatusFilter { height: var(--tool-touch); font-size: var(--tool-action); }
+  #officialStatusFilter { padding-inline: 16px 36px; background-size: 18px; }
+  #officialTaskList .official-status-player { padding-block: 16px; }
+  #officialTaskList .official-status-identity { flex: 1 1 12rem; }
+  #officialTaskList .official-status-identity b { font-size: var(--tool-name); }
+  #officialTaskList .official-status-badge, #officialTaskList .official-status-meta,
+  #officialStatusCount, #officialStatusNotice:not([hidden]) { font-size: var(--tool-detail); }
+  #officialTaskList .official-status-actions { gap: 8px; }
+
+  #replacePicker.complete-picker-backdrop .replace-picker-list {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: max-content;
+    align-content: start; gap: 0 16px; max-height: none; flex: 1 1 auto; min-height: 0;
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  #replacePicker .replace-picker-list > :not(.replace-picker-row) { grid-column: 1 / -1; }
+  #replacePicker.complete-picker-backdrop .replace-picker-group {
+    position: static; font-size: var(--tool-detail); line-height: 1.5; overflow-wrap: anywhere;
+  }
+  #replacePicker.complete-picker-backdrop .replace-picker-current { min-height: 46px; flex-wrap: wrap; }
+  #replacePicker.complete-picker-backdrop .replace-picker-current :is(b, span) {
+    font-size: var(--tool-detail); white-space: normal; overflow-wrap: anywhere;
+  }
+  #replacePicker.complete-picker-backdrop .replace-picker-row {
+    min-width: 0; min-height: 66px; height: auto; padding: 12px; gap: 9px;
+  }
+  #replacePicker.complete-picker-backdrop .replace-picker-row b {
+    /* autoFitNames can set an inline phone size. Full names wrap in the tablet grid. */
+    font-size: var(--tool-name) !important; line-height: 1.35;
+    overflow: visible; white-space: normal; overflow-wrap: anywhere;
+  }
+  #replacePicker.complete-picker-backdrop .replace-picker-row span {
+    max-width: 47%; font-size: var(--tool-detail); white-space: normal; overflow-wrap: anywhere;
+  }
+  #replacePicker[data-quick-tool="reserve"] [data-compose-player]::before { width: 26px; height: 26px; }
+  #replacePicker.complete-picker-backdrop .rp-state { font-size: var(--tool-detail); overflow-wrap: anywhere; }
+  #replacePicker.complete-picker-backdrop :is(.rp-go, .rp-clear, .replace-picker-pair),
+  :is(#replacePicker, #eventPanel) .event-pending-pair button {
+    min-height: var(--tool-touch); font-size: var(--tool-action);
+  }
+  :is(#replacePicker, #eventPanel) .event-pending-pair b { font-size: var(--tool-action); overflow-wrap: anywhere; }
+  :is(#replacePicker, #eventPanel) .event-pending-pair small { font-size: var(--tool-detail); }
+  #completePicker :is(.complete-picker-court, .complete-picker-teams) { font-size: var(--tool-name); }
+  #completePicker :is(.complete-picker-time, .complete-picker-teams em) { font-size: var(--tool-detail); }
+
+  #eventPanel .event-next-actionbar { flex-wrap: wrap; }
+  #eventPanel :is(.event-active-player, .event-next-player).replaceable { min-height: 52px; }
+  #eventPanel .event-official-icon-row { flex-wrap: wrap; max-width: 100%; gap: 8px; margin-inline-start: auto; }
+  #eventPanel .event-official-icon { width: 52px; height: 52px; }
+  #eventPanel .event-official-icon svg { width: 24px; height: 24px; }
+  #eventPanel :is(.event-official-complete, .event-official-active-yield, .event-official-cancel,
+                  .event-official-queue-actions button, .event-official-new-match, .event-undo-btn),
+  #officialPanel :is(.official-overview-actions button, .official-overview-tool, .official-overview-detail-head button,
+                     .official-arrival-actions button, .official-arrival-actions select, .official-overview-pick button,
+                     .official-add-grid input[type="text"], .official-add-grid select, .official-add-grid button,
+                     .official-add-guest, .official-roster-browse, .official-fair-alert-rows button,
+                     .official-court-recommendation button, .daily-score-options button, .official-court-step),
+  #guestProfileDialog :is(select, button) {
+    min-height: var(--tool-touch); font-size: var(--tool-action); white-space: normal; overflow-wrap: anywhere;
+  }
+  #eventPanel :is(.event-official-active-yield, .event-official-new-match) small,
+  #officialPanel :is(.official-overview-stat span, .official-overview-hint, .official-overview-player small,
+                     .official-court-value small, .official-court-recommendation small, .official-overview-pick),
+  #guestProfileDialog :is(label, p) { font-size: var(--tool-detail); }
+  #officialPanel .official-overview-tools { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
+  #officialPanel .official-court-stepper { grid-template-columns: var(--tool-touch) minmax(0, 1fr) var(--tool-touch); }
+  #officialPanel :is(.official-court-value b, .official-overview-detail-head b, .official-court-recommendation b) { font-size: var(--tool-action); }
+  #officialPanel .official-add-guest { gap: 8px; }
+  #officialPanel .official-add-grid select { min-width: var(--tool-touch); }
+  #officialPanel .official-add-guest input { width: 22px; height: 22px; }
+  #officialPanel .official-overview-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); max-height: min(65dvh, 40rem);
+  }
+  #officialPanel .official-overview-actions button { flex: 1 1 auto; }
+  #officialPanel :is(.official-overview-detail-head button, .official-guest-rename, .official-player-remove-inline) {
+    flex: none; width: auto; min-width: var(--tool-touch); min-height: var(--tool-touch);
+  }
+  #officialPanel :is(.official-guest-rename, .official-player-remove-inline) svg { width: 22px; height: 22px; }
+  #officialPanel .official-overview-player-info { flex-wrap: wrap; }
+  #officialPanel .official-overview-player-info b { font-size: var(--tool-name); white-space: normal; overflow-wrap: anywhere; }
+  #guestProfileDialog { width: min(34rem, calc(100% - 2rem)); padding: 24px; }
+}

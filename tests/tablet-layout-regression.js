@@ -48,7 +48,8 @@ function tabletBlock(css, query) {
 }
 // Both dimensions matter: an 800 × 390 phone in landscape stays on its phone rules.
 const tabletQuery=/@media\s*\(min-width:\s*700px\)\s*and\s*\(min-height:\s*600px\)\s*and\s*\(max-width:\s*1366px\)\s*and\s*\(any-pointer:\s*coarse\)\s*\{/;
-const dailyBoard=tabletBlock(read('css/minton-ui.css'),tabletQuery);
+const mintonCss=read('css/minton-ui.css');
+const dailyBoard=tabletBlock(mintonCss,tabletQuery);
 const liveBoard=tabletBlock(read('css/live.css'),tabletQuery);
 const dailyJs=read('js/daily.js'),liveJs=read('js/live-view.js');
 for(const [board,selector,markup,hook] of [
@@ -79,4 +80,62 @@ for(const [board,selector,markup,hook] of [
 }
 for(const file of ['index.html','checkin.html'])assert(read(file).includes('href="css/minton-ui.css'));
 assert(read('view.html').includes('href="css/live.css'));
+
+// Use the same touch/width/height boundary as the board, including when tools live
+// in a separate media block. Ordinary desktop and short landscape phones keep their sizes.
+const tabletStyles=[...mintonCss.matchAll(new RegExp(tabletQuery,'g'))]
+  .map(match=>tabletBlock(mintonCss.slice(match.index),tabletQuery));
+const toolStyles=tabletStyles.find(block=>block.includes('#officialStatusFilter'));
+assert(toolStyles,'운영 도구의 상세 화면에도 태블릿 전용 규칙이 필요합니다.');
+const otherStyles=tabletStyles.reduce((css,block)=>css.replace(block,''),mintonCss);
+assert(!/--tool-(?:touch|name|action|detail)\s*:/.test(otherStyles),
+  '운영 도구의 태블릿 크기가 스마트폰이나 마우스 전용 PC에 적용되면 안 됩니다.');
+const toolRules=new Map();
+for(const [,selectors,body] of toolStyles.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]+)\}/g)){
+  // Top-level commas separate selectors. Commas inside :is() share the same parent.
+  for(const selector of selectors.trim().split(/,(?![^()]*\))/)){
+    const group=selector.match(/:is\(([^()]+)\)/);
+    const expanded=group?group[1].split(',').map(item=>selector.replace(group[0],item.trim())):[selector];
+    for(const item of expanded){
+      const key=item.trim();
+      toolRules.set(key,(toolRules.get(key)||'')+';'+body);
+    }
+  }
+}
+function styleValue(selector,property){
+  return [...(toolRules.get(selector)||'').matchAll(new RegExp('(?:^|;)\\s*'+property+':\\s*([^;]+)','g'))].at(-1)?.[1].trim();
+}
+function pixels(selector,property){
+  let value=styleValue(selector,property)||'';
+  const token=value.match(/^var\((--[\w-]+)\)/)?.[1];
+  if(token)value=styleValue('.km-checkin-page',token)||'';
+  const size=value.match(/^([\d.]+)(px|rem)(?:\s*!important)?$/);
+  assert(size,selector+' '+property+' 태블릿 크기를 찾을 수 없습니다.');
+  return Number(size[1])*(size[2]==='rem'?16:1);
+}
+// Each check pairs an actual action/label emitted by checkin.html with its selector.
+const picker='#replacePicker.complete-picker-backdrop ';
+for(const [markup,selector,property,min] of [
+  ['<b>선수 교체</b>','#officialQuickMenu b','font-size',20],
+  ['class="official-task-head"><h2','#officialTaskDialog .official-task-head h2','font-size',24],
+  ['data-out-id="','#officialTaskList [data-kind="match"] .official-task-actions button','font-size',21],
+  ['data-order-delta="','#officialTaskList [data-kind="order"] .official-task-actions button','min-height',52],
+  ['class="official-task-teams"><span>','#officialTaskList .official-task-teams','font-size',21],
+  ['id="officialStatusFilter"','#officialStatusFilter','height',52],
+  ['class="official-status-identity"><b>','#officialTaskList .official-status-identity b','font-size',21],
+  ['data-status-action="','#officialTaskList .official-status-actions button','min-height',52],
+  ['class="replace-picker-row${c.swap?',picker+'.replace-picker-row','min-height',56],
+  ['<b>${esc(c.name)}</b><span>${esc(c.meta)}</span>',picker+'.replace-picker-row b','font-size',21],
+  ['data-compose-player="${esc(c.id)}"',picker+'.replace-picker-row span','font-size',16],
+  ['class="rp-go"',picker+'.rp-go','min-height',52],
+  ['class="rp-clear"',picker+'.rp-clear','font-size',18],
+  ['class="event-official-complete"','#eventPanel .event-official-complete','min-height',52],
+  ['class="event-undo-btn"','#eventPanel .event-undo-btn','min-height',52],
+  ['class="official-overview-actions"','#officialPanel .official-overview-actions button','font-size',18],
+  ['class="official-roster-browse"','#officialPanel .official-roster-browse','min-height',52],
+  ['id="guestProfileForm"','#guestProfileDialog select','min-height',52]
+]){
+  assert(checkin.includes(markup),'운영자 상세 화면에서 찾을 수 없는 요소 '+markup);
+  assert(pixels(selector,property)>=min,selector+' '+property+' ≥ '+min+'px');
+}
 console.log('tablet layout regression ok');
