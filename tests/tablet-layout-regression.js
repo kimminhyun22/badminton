@@ -46,11 +46,12 @@ function tabletBlock(css, query) {
   }
   assert.fail('unclosed tablet board media query');
 }
-// Both dimensions matter: an 800 × 390 phone in landscape stays on its phone rules.
-const tabletQuery=/@media\s*\(min-width:\s*700px\)\s*and\s*\(min-height:\s*600px\)\s*and\s*\(max-width:\s*1366px\)\s*and\s*\(any-pointer:\s*coarse\)\s*\{/;
+// The daily board and its tools also apply beyond 1366px. Both minimum dimensions matter: an 800 × 390 phone in landscape stays on its phone rules.
+const teamBoardQuery=/@media\s*\(min-width:\s*700px\)\s*and\s*\(min-height:\s*600px\)\s*and\s*\(max-width:\s*1366px\)\s*and\s*\(any-pointer:\s*coarse\)\s*\{/;
+const tabletQuery=/@media\s*\(min-width:\s*700px\)\s*and\s*\(min-height:\s*600px\)\s*and\s*\(any-pointer:\s*coarse\)\s*\{/;
 const mintonCss=read('css/minton-ui.css');
 const dailyBoard=tabletBlock(mintonCss,tabletQuery);
-const liveBoard=tabletBlock(read('css/live.css'),tabletQuery);
+const liveBoard=tabletBlock(read('css/live.css'),teamBoardQuery);
 const dailyJs=read('js/daily.js'),liveJs=read('js/live-view.js');
 for(const [board,selector,markup,hook] of [
   [dailyBoard,'#dailyMatchList .daily-court-title',dailyJs,'class="daily-court-title"'],

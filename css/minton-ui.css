@@ -399,7 +399,7 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
 }
 
 /* Courtside tablet boards. Keep each doubles pair in one column as names grow. */
-@media (min-width: 700px) and (min-height: 600px) and (max-width: 1366px) and (any-pointer: coarse) {
+@media (min-width: 700px) and (min-height: 600px) and (any-pointer: coarse) {
   :is(#dailyMatchList, #dailyUrgentBox, #eventPanel) {
     --court-label-size: 2.25rem;
     --active-name-size: 1.875rem;
@@ -494,10 +494,8 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
     font-size: 12px;
     line-height: 1.2;
   }
-}
 
-/* 운영진 링크의 태블릿 조작 화면. 직접 코트에서 연 선수 선택창도 같은 크기로 쓴다. */
-@media (min-width: 700px) and (min-height: 600px) and (max-width: 1366px) and (any-pointer: coarse) {
+  /* 운영진 링크와 코트에서 직접 연 선수 선택창도 같은 태블릿 기준을 쓴다. */
   .km-checkin-page {
     --tool-name: 1.5rem;
     --tool-action: 1.25rem;
