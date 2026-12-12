@@ -14,17 +14,20 @@ const {
   PARTNER_GAP_CORRECTION_LIMIT,
   FAIR_FORCE_GAP,
   effectiveLevel,
+  pairBalance,
   replenishPrepared
 } = require('../functions/daily-server-matchmaker');
 const {applyCommandTransaction} = require('../functions/daily-official-command');
 
+// --audit runs the 48 field scenarios and emits one JSON summary per event.
+const AUDIT = process.argv.includes('--audit');
 const BASE_NOW = 1_830_000_000_000;
 const MATCH_MINUTES = 15;
 const COURTS = 3;
 const WAVES = 10;
-const CHECKIN_ID = 'DROSTER36';
-const CLIENT_ID = 'official_roster36_client';
-const SECRET = 'minton-roster-36-fairness-secret';
+const CHECKIN_ID = crypto.randomBytes(6).toString('hex').slice(0,8).toUpperCase();
+const CLIENT_ID = 'fixture_' + crypto.randomBytes(10).toString('hex');
+const SECRET = crypto.randomBytes(32).toString('hex');
 const ACTOR_NAME = '운영임원';
 const FOCUS_NAME = '희소S';
 
@@ -460,6 +463,28 @@ function runScenario(options){
     completeWave(context,now,wave,wave===WAVES);
   }
   const result=summarize(context,options);
+  if(AUDIT){
+    const byId=new Map(context.state.session.players.map(p=>[p.id,p]));
+    const balances=context.matchLog.map(m=>pairBalance(m.t1Ids.map(id=>byId.get(id)),m.t2Ids.map(id=>byId.get(id))));
+    assert(balances.every(row=>row.allowed),'완료한 자동 대진이 허용 범위를 벗어났습니다.');
+    const regular=result.rows.filter(row=>row.group==='전체참석');
+    const counts=values=>values.reduce((totals,n)=>{totals[n]=(totals[n]||0)+1;return totals;},{});
+    const first=regular.map(row=>{
+      const p=playerByName(context,row.name);
+      const game=context.matchLog.find(m=>m.playerIds.includes(p.id));
+      assert(game,'전체 참석자가 첫 경기에 들어가지 못했습니다.');
+      return Math.round((game.startedAt-BASE_NOW)/60000);
+    });
+    result.audit={
+      label:options.label,idSeed:options.idSeed,games:balances.length,
+      types:counts(context.matchLog.map(m=>m.type)),
+      adjustedDiffTotal:balances.reduce((total,b)=>total+b.adjustedDiff,0),
+      maxAdjustedDiff:Math.max(...balances.map(b=>b.adjustedDiff)),
+      close:balances.filter(b=>b.adjustedDiff<=0.2).length,
+      regularGames:counts(regular.map(p=>p.games)),regularFirstMinutes:counts(first),
+      spread:result.regular.max-result.regular.min,maxPartnerRepeat:result.quality.maxPartnerRepeat
+    };
+  }
   result.issues=[];
   assert.strictEqual(result.quality.games,COURTS*WAVES,'총 30경기가 완료되어야 합니다.');
   assert(result.quality.maxTeamDiff<=TEAM_DIFF_LIMIT,'완료 경기의 팀 실력차가 하드 제한을 넘었습니다.');
@@ -493,7 +518,7 @@ const primary=scenario('기본 실전 배치',17,scheduleNames(20260801));
 const strongLate=scenario('A/B 상위권 5명 지각',31,scheduleNames(20260802,{strongLate:true}));
 const hajuLate=scenario('희소 S급 11:30 도착',47,scheduleNames(20260803,{hajuLate:true,hajuLateSlot:3}));
 const hajuEarly=scenario('희소 S급 12:15 조기종료',59,scheduleNames(20260804,{hajuEarly:true,hajuEarlySlot:2}));
-const randomScenarios=Array.from({length:12},(_,index)=>{
+const randomScenarios=Array.from({length:AUDIT?44:12},(_,index)=>{
   const seed=index+1;
   return scenario(`무작위 운영 ${seed}`,300+seed,scheduleNames(91000+seed));
 });
@@ -511,4 +536,5 @@ const hajuGames=randomScenarios.map(row=>row.haju.games);
 const maxRegularSpread=Math.max(...randomScenarios.map(row=>row.regular.max-row.regular.min));
 assert(Math.min(...hajuGames)>=3,'명단 ID와 지각·조기종료 순서가 바뀌어도 전체 참석 희소 S급은 세 경기 이상이어야 합니다.');
 assert(maxRegularSpread<=2,'전체 참석자의 출전 횟수 차이는 두 경기 이하여야 합니다.');
-console.log(`daily 36p 150m regression ok: 희소 S급 ${Math.min(...hajuGames)}~${Math.max(...hajuGames)}경기, 전체 참석 격차 ${maxRegularSpread}`);
+if(AUDIT)results.forEach(row=>console.log(JSON.stringify(row.audit)));
+else console.log(`daily 36p 150m regression ok: 희소 S급 ${Math.min(...hajuGames)}~${Math.max(...hajuGames)}경기, 전체 참석 격차 ${maxRegularSpread}`);

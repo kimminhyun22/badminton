@@ -133,7 +133,7 @@ function partnerGapSymmetry(team1, team2){
 function partnerGapSymmetryAllowed(team1, team2, options = {}){
   if(options.fairnessCorrection || options.reservation)return true;
   if([...team1, ...team2].some(player=>fairGap(player) >= FAIR_FORCE_GAP))return true;
-  return partnerGapSymmetry(team1, team2) <= PARTNER_GAP_SYMMETRY_LIMIT;
+  return partnerGapSymmetry(team1, team2) <= PARTNER_GAP_SYMMETRY_LIMIT + 1e-9;
 }
 
 // js/match-quality.js 와 같은 값을 씁니다(서버·클라이언트 동일 판단).
@@ -396,6 +396,8 @@ function scorePairing(session, pairing, reference, now, strict, reservation){
 function pairingFor(session, team1, team2, reference, now, strict, reservation, fairnessCorrection = false){
   const teamMode = !!session.event?.teamMode;
   if(!validTeamModePairing(team1, team2, teamMode))return null;
+  // A redraw excludes this exact team split, not everyone who was in the game.
+  if(PENDING_PAIRS?.avoidLineup && exactKeyFromTeams(team1.map(playerId),team2.map(playerId)) === PENDING_PAIRS.avoidLineup)return null;
   const type = strict ? strictMatchType(team1, team2) : '예외';
   if(strict && !type)return null;
   const diff = teamDiff(team1, team2);
@@ -488,6 +490,7 @@ function attachedReservationIds(session){
   ['next','expected','serverStandby'].forEach(key=>{
     (session.event?.[key] || []).forEach(item=>{
       if(item?.reservationId)attached.add(text(item.reservationId));
+      if(item?.partnerReservationId)attached.add(text(item.partnerReservationId));
     });
   });
   return attached;
@@ -504,7 +507,7 @@ function relativePlayers(session, candidates, now, next=session.event.next){
   }, fairGap);
 }
 
-function bestReservationPairing(session, reservation, available, reference, now){
+function bestReservationPairing(session, reservation, available, reference, now, attached){
   const requested = (reservation.team1 || []).map(id=>playerById(session, id)).filter(Boolean);
   if(requested.length !== 2 || playerId(requested[0]) === playerId(requested[1]) || requested.some(player=>!available.some(row=>playerId(row) === playerId(player))))return null;
   if(partnerGap(requested) >= PARTNER_GAP_HARD)return null;
@@ -523,7 +526,9 @@ function bestReservationPairing(session, reservation, available, reference, now)
     .filter(player=>!requested.some(row=>playerId(row) === playerId(player)) && !reservedElsewhere.has(playerId(player)))
     .sort((a,b)=>number(a.games)-number(b.games) || number(a.waitFrom)-number(b.waitFrom) || playerId(a).localeCompare(playerId(b), 'ko'));
   // The requested pair is fixed. Its two open opponent seats can still serve the rotation.
-  for(const owed of relativePlayers(session, candidates, now)){
+  const relative = relativePlayers(session, candidates, now);
+  const overdue = waitPriority.overduePlayers(candidates, session.event.operationStartedAt || session.matchStartedAt, now, fairGap);
+  for(const owed of new Set([...relative,...overdue])){
     let bestForOwed = null;
     for(const other of candidates){
       if(other === owed)continue;
@@ -545,6 +550,19 @@ function bestReservationPairing(session, reservation, available, reference, now)
       }
     }
     if(best)break;
+  }
+  // Never split a second request. If there are no unreserved opponents, try
+  // an entire compatible pair and carry both IDs through entry and undo.
+  if(!best){
+    for(const other of (session.reservations || []).slice().sort((a,b)=>number(a.createdAt)-number(b.createdAt))){
+      if(!other.id || text(other.id) === text(reservation.id) || attached.has(text(other.id)) || other.mode === 'match')continue;
+      const ids = reservationPlayerIds(other);
+      if(ids.length !== 2 || new Set([...ids, ...requested.map(playerId)]).size !== 4)continue;
+      const opponents = ids.map(id=>available.find(p=>playerId(p) === id));
+      if(!opponents.every(Boolean))continue;
+      const paired = pairingFor(session, requested, opponents, reference, now, true, reservation);
+      if(paired)return {...paired,partnerReservationId:other.id,partnerReservationLabel:other.label || ''};
+    }
   }
   return best;
 }
@@ -723,12 +741,16 @@ function queueItem(session, pairing, now, requestId, index, reservation){
     reservationId:reservation?.id || null,
     reservationLabel:reservation?.label || null,
     reservationMode:reservation?.mode || null,
+    ...(pairing.partnerReservationId ? {
+      partnerReservationId:pairing.partnerReservationId,
+      partnerReservationLabel:pairing.partnerReservationLabel
+    } : {}),
     restPass:false,
     restPassText:''
   };
 }
 
-function desiredNextTarget(session, waitingCount){
+function desiredNextTarget(session, waitingCount, freeCourts = 0){
   const event = session.event || {};
   const courts = Math.max(1, number(event.courts, 1));
   const official = Math.max(0, Math.min(courts, number(event.queuePolicy?.official, courts)));
@@ -745,7 +767,9 @@ function desiredNextTarget(session, waitingCount){
   // 접수된 게임신청이 있으면 건드리지 않습니다(신청한 짝의 자리를 뺏지 않도록).
   const hasReservation = (session.reservations || []).length > 0;
   const saturated = raw <= official && raw >= 2 && !hasReservation;
-  const maxGames = saturated ? raw - 1 : raw;
+  // Reserve a spare quartet for rotation only after all currently empty
+  // courts can start. Otherwise the last two starts cannot be planned together.
+  const maxGames = saturated ? Math.max(raw - 1, Math.min(raw, freeCourts)) : raw;
   const target = Math.min(official, maxGames);
   event.nextTarget = target;
   event.queuePolicy = event.queuePolicy && typeof event.queuePolicy === 'object' ? event.queuePolicy : {};
@@ -761,6 +785,65 @@ function dropProjectedConflicts(session, ids){
   });
 }
 
+// Retry the newest tentative draw before opening a court. All its players
+// keep a seat. If the final four still have no legal game, two new tentative
+// draws plus those four may be split together. Never reconsider published rows.
+// Each search uses at most 12 players, 495 quartets and 5,775 partitions.
+function splitForFreeCourts(session, prior, candidates, reference, now){
+  const selected = prior.flatMap(queueIds).map(id=>playerById(session,id));
+  if(selected.length !== prior.length*4 || !selected.every(Boolean) || candidates.length < 4)return null;
+  const startedAt = session.event.operationStartedAt || session.matchStartedAt;
+  const all = [...selected,...candidates];
+  const ahead = session.event.next.slice(0,-prior.length);
+  const priority = [...new Set([...relativePlayers(session,all,now,ahead),
+    ...waitPriority.overduePlayers(all,startedAt,now,fairGap)])];
+  const ranked = candidates.slice().sort((a,b)=>priorityScore(session,a,now)-priorityScore(session,b,now)
+    || number(a.waitFrom)-number(b.waitFrom) || playerId(a).localeCompare(playerId(b),'ko'));
+  const extra = [...new Set([...priority.filter(p=>!selected.includes(p)),...ranked])].slice(0,12-selected.length);
+  const bits = new Map([...selected,...extra].map((p,i)=>[p,1<<i]));
+  const cache = new Map();
+  function partition(pool){
+    const key = pool.reduce((mask,p)=>mask | bits.get(p),0);
+    if(cache.has(key))return cache.get(key);
+    let best = null;
+    if(pool.length === 4){
+      const game = bestPairingForFour(session,pool,reference,now,true,null)
+        || bestPairingForFour(session,pool,reference,now,false,null);
+      if(game)best = {games:[game],exceptions:Number(game.flexible),score:game.score};
+    }else{
+      // Fix one priority player for this court; every partition has exactly
+      // one quartet containing them. No ordering of the courts is repeated.
+      const anchor = priority.find(p=>pool.includes(p)) || pool[0];
+      const peers = pool.filter(p=>p!==anchor);
+      for(let a=0;a<peers.length-2;a++)for(let b=a+1;b<peers.length-1;b++)for(let c=b+1;c<peers.length;c++){
+        const four = [anchor,peers[a],peers[b],peers[c]];
+        const one = partition(four);
+        if(!one)continue;
+        const rest = partition(pool.filter(p=>!four.includes(p)));
+        if(!rest)continue;
+        const exceptions = one.exceptions + rest.exceptions;
+        const score = one.score + rest.score;
+        if(!best || exceptions < best.exceptions || (exceptions === best.exceptions && score < best.score)){
+          best = {games:[...one.games,...rest.games],exceptions,score};
+        }
+      }
+    }
+    cache.set(key,best);
+    return best;
+  }
+  let best = null;
+  forEachFour(extra, chosen=>{
+    const rank = extra.reduce((mask,p)=>mask*2+Number(priority.includes(p) && chosen.includes(p)),0);
+    if(best && rank < best.rank)return;
+    const proposal = partition([...selected,...chosen]);
+    if(proposal && (!best || rank > best.rank || (rank === best.rank &&
+      (proposal.exceptions < best.exceptions || (proposal.exceptions === best.exceptions && proposal.score < best.score))))){
+      best = {...proposal,rank};
+    }
+  });
+  return best?.games;
+}
+
 function replenishPrepared(session, options = {}){
   const now = number(options.now, Date.now());
   const requestId = text(options.requestId || `server_${now}`);
@@ -770,16 +853,32 @@ function replenishPrepared(session, options = {}){
     session.event?.queuePolicy?.auto === false
   )return {generated:[]};
   const reference = eligiblePlayers(session);
-  const target = desiredNextTarget(session, reference.length);
+  const active = session.event.active || [];
+  const occupied = new Set(active.map(m=>number(m.court)));
+  const freeCourts = session.event.operatingCourtIds?.length
+    ? session.event.operatingCourtIds.filter(court=>!occupied.has(number(court))).length
+    : Math.max(0,number(session.event.courts,1)-active.length);
+  const eligibleIds = new Set(reference.map(playerId));
+  const heldGames = session.event.next.filter(item=>item.restPass ||
+    (item.manualComposed && queueIds(item).some(id=>!eligibleIds.has(id))));
+  const heldPlayers = new Set(heldGames.flatMap(queueIds));
+  // One remaining free court can use the ordinary handoff sequence. Do not
+  // preempt an existing queue's entry or its just-completed court identity.
+  const ready = session.event.next.length - heldGames.length;
+  const planningFloor = freeCourts - ready >= 2 ? freeCourts : Math.min(ready,freeCourts);
+  const target = desiredNextTarget(session, reference.filter(p=>!heldPlayers.has(playerId(p))).length, planningFloor)
+    + heldGames.length;
   // 아직 끝나지 않은 조합(진행 중·대기표)도 반복으로 셉니다. 이 블록 안에서만
   // 켜고 finally 로 반드시 끕니다 — 세션에 남기면 저장 페이로드가 오염됩니다.
   PENDING_PAIRS = buildPendingPairs(session);
   try{
+  if(options.avoidLineup)PENDING_PAIRS.avoidLineup = exactKeyFromTeams(team1Ids(options.avoidLineup),team2Ids(options.avoidLineup));
   const used = new Set();
   (session.event?.active || []).forEach(match=>activeIds(match).forEach(id=>used.add(id)));
   (session.event?.next || []).forEach(item=>queueIds(item).forEach(id=>used.add(id)));
   (options.excludeIds || []).map(text).filter(Boolean).forEach(id=>used.add(id));
   const generated = [];
+  const tentative = new Set();
   const attached = attachedReservationIds(session);
   let guard = 0;
   while(session.event.next.length < target && guard++ < target + 4){
@@ -791,7 +890,7 @@ function replenishPrepared(session, options = {}){
     for(const row of (session.reservations || []).slice().sort((a,b)=>number(a?.createdAt)-number(b?.createdAt))){
       if(attached.has(text(row?.id)))continue;
       if(reservationPlayerIds(row).some(id=>used.has(id)))continue;
-      pairing = bestReservationPairing(session, row, available, reference, now);
+      pairing = bestReservationPairing(session, row, available, reference, now, attached);
       if(pairing){
         reservation = row;
         break;
@@ -811,7 +910,7 @@ function replenishPrepared(session, options = {}){
       // 진행 경기·수동 편성·신청 파트너는 유지하며, 대안이 실제 성립할 때만 대기표를 바꾼다.
       // 입장 순서인 1순위 대진은 고정하고, 공정 보정은 뒤쪽 대진에서만 합니다.
       const assigned = pairing ? [...pairing.team1, ...pairing.team2] : [];
-      for(const urgent of relative){
+      for(const urgent of options.avoidLineup ? [] : relative){
         if(assigned.includes(urgent))break;
         const firstEditable = options.preserveFirst ? 1 : 0;
         for(let index=session.event.next.length-1;index>=firstEditable;index--){
@@ -835,6 +934,27 @@ function replenishPrepared(session, options = {}){
         }
         if(pairing && [...pairing.team1,...pairing.team2].includes(urgent))break;
       }
+      if(!pairing && !options.avoidLineup && session.event.next.length-heldGames.length < freeCourts){
+        // First try the last tentative game alone. Expand to two only when
+        // exactly four candidates remain and no two-game split worked.
+        const limit = candidates.length === 4 ? 2 : 1;
+        for(let count=1;count<=limit && count<=generated.length;count++){
+          const prior = generated.slice(-count);
+          const offset = session.event.next.length-count;
+          if(prior.some((row,i)=>!tentative.has(row) || row !== session.event.next[offset+i]))break;
+          const split = splitForFreeCourts(session,prior,candidates,reference,now);
+          if(!split)continue;
+          for(let i=0;i<count;i++){
+            const index = generated.length-count+i;
+            const replacement = queueItem(session,split[i],now,requestId,index,null);
+            session.event.next[offset+i] = generated[index] = replacement;
+            queueIds(replacement).forEach(id=>used.add(id));
+            dropProjectedConflicts(session,queueIds(replacement));
+          }
+          pairing = split[count];
+          break;
+        }
+      }
     }
     if(!pairing)break;
     const item = queueItem(session, pairing, now, requestId, generated.length, reservation);
@@ -847,6 +967,8 @@ function replenishPrepared(session, options = {}){
     queueIds(item).forEach(id=>used.add(id));
     dropProjectedConflicts(session, queueIds(item));
     if(reservation)attached.add(text(reservation.id));
+    if(item.partnerReservationId)attached.add(text(item.partnerReservationId));
+    if(!reservation && !redrawn && !pairing.fairnessCorrection)tentative.add(item);
     generated.push(item);
   }
   return {generated};

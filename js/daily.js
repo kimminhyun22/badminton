@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.819';
+const APP_VERSION = '1.10.820';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -792,13 +792,32 @@ function _dailyClearReservationQueueMeta(q){
   q.reservationId=null;
   q.reservationLabel=null;
   q.reservationMode=null;
+  delete q.partnerReservationId;
+  delete q.partnerReservationLabel;
   delete q.reservationAttachedExisting;
   delete q.reservationOriginalTeam1Ids;
   delete q.reservationOriginalTeam2Ids;
 }
+function _dailyQueueHasReservation(q,id){
+  return !!id&&(q.reservationId===id||q.partnerReservationId===id);
+}
+function _dailyDetachReservation(q,id){
+  if(!q.partnerReservationId)return _dailyClearReservationQueueMeta(q);
+  if(q.reservationId===id){
+    q.reservationId=q.partnerReservationId;
+    q.reservationLabel=q.partnerReservationLabel;
+    q.reservationMode='pair';
+  }
+  delete q.partnerReservationId;
+  delete q.partnerReservationLabel;
+}
 function _dailyRemoveReservationQueue(id){
   _dailyQueue=_dailyQueue.filter(q=>{
-    if(q.reservationId!==id)return true;
+    if(!_dailyQueueHasReservation(q,id))return true;
+    if(q.partnerReservationId){
+      _dailyDetachReservation(q,id);
+      return true;
+    }
     if(q.reservationAttachedExisting){
       const team1=(q.reservationOriginalTeam1Ids||[]).filter(Boolean);
       const team2=(q.reservationOriginalTeam2Ids||[]).filter(Boolean);
@@ -819,11 +838,9 @@ function _dailyCancelReservationsForPlayer(playerId,reason,actor){
   removed.forEach(r=>_dailyMarkReservationCancelled(r,reason,actor));
   const ids=new Set(removed.map(r=>r.id));
   _dailyReservations=_dailyReservations.filter(r=>!ids.has(r.id));
-  _dailyQueue.forEach(q=>{
-    if(q.reservationId&&ids.has(q.reservationId)){
-      _dailyClearReservationQueueMeta(q);
-    }
-  });
+  _dailyQueue.forEach(q=>ids.forEach(id=>{
+    if(_dailyQueueHasReservation(q,id))_dailyDetachReservation(q,id);
+  }));
   return true;
 }
 function _dailyReservationNames(ids){
@@ -881,13 +898,11 @@ function _dailyReservationMatchFromTeams(r,t1,t2){
     type:_dailyQueueType(t1,t2),
     levelDiff,team1Level,team2Level,
     isFlexible:_dailyQueueType(t1,t2)==='예외',
-    reservationId:r.id,
-    reservationLabel:_dailyReservationLabel(r),
-    reservationMode:r.mode||''
+    ...(r?{reservationId:r.id,reservationLabel:_dailyReservationLabel(r),reservationMode:r.mode||''}:{})
   };
 }
-function _dailyReservationToQueueItem(r,excludeIds,ahead){
-  if(!r||ahead.some(q=>q.reservationId===r.id))return null;
+function _dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey){
+  if(!r||ahead.some(q=>_dailyQueueHasReservation(q,r.id)))return null;
   const team1=(r.team1||[]).map(_dailyPlayer).filter(Boolean);
   if(team1.length!==2||team1[0].id===team1[1].id)return null;
   if(team1.some(p=>excludeIds.has(p.id)||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId||p.registrationCancelled))return null;
@@ -898,7 +913,7 @@ function _dailyReservationToQueueItem(r,excludeIds,ahead){
     if(new Set(all.map(p=>p.id)).size!==4)return null;
     if(all.some(p=>excludeIds.has(p.id)||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId||p.registrationCancelled))return null;
     const m=_dailyReservationMatchFromTeams(r,team1,team2);
-    if(!m||!_dailyMatchTeamBalanceOk(m))return null;
+    if(!m||!_dailyMatchTeamBalanceOk(m)||(avoidKey&&_dailyMatchExactKey(m)===avoidKey))return null;
     const strict=m.type!=='예외'&&_dailyMatchPartnerGapOfficialOk(m);
     if(!strict)return null;
     return _dailyQueueFromMatch(m,_dailyScoreMatch(m,strict)-1200,strict);
@@ -908,7 +923,7 @@ function _dailyReservationToQueueItem(r,excludeIds,ahead){
     .filter(p=>!excludeIds.has(p.id)&&!heldByOthers.has(p.id)&&!team1.some(x=>x.id===p.id))
     .sort((a,b)=>{
       if((a.games||0)!==(b.games||0))return (a.games||0)-(b.games||0);
-      return (a.waitFrom||0)-(b.waitFrom||0);
+      return (a.waitFrom||0)-(b.waitFrom||0)||String(a.id).localeCompare(String(b.id),'ko');
     });
   let best=null,bestScore=Infinity;
   const consider=(a,b)=>{
@@ -916,11 +931,14 @@ function _dailyReservationToQueueItem(r,excludeIds,ahead){
     if(!_dailySameOpponentShape(team1,opponents))return;
     const m=_dailyReservationMatchFromTeams(r,team1,opponents);
     if(!m||m.type==='예외'||!_dailyMatchTeamBalanceOk(m)||!_dailyMatchPartnerGapOfficialOk(m))return;
+    if(avoidKey&&_dailyMatchExactKey(m)===avoidKey)return;
     const score=_dailyScoreMatch(m,true)-1200;
-    if(score<bestScore){best=m;bestScore=score;}
+    if(score<bestScore||(score===bestScore&&_dailyMatchExactKey(m)<_dailyMatchExactKey(best))){best=m;bestScore=score;}
   };
-  const relative=_dailyRelativePlayers(candidates,_dailyOperationStartedAt||_dailyFirstMatchStartedAt(),_dailyEffectiveNow(),ahead);
-  for(const player of relative){
+  const startedAt=_dailyOperationStartedAt||_dailyFirstMatchStartedAt(),now=_dailyEffectiveNow();
+  const relative=_dailyRelativePlayers(candidates,startedAt,now,ahead);
+  const overdue=globalThis.DailyWaitPriority?.overduePlayers(candidates,startedAt,now,_dailyFairGap)||[];
+  for(const player of new Set([...relative,...overdue])){
     for(const other of candidates)if(other!==player)consider(player,other);
     if(best)return _dailyQueueFromMatch(best,bestScore,true);
   }
@@ -930,18 +948,34 @@ function _dailyReservationToQueueItem(r,excludeIds,ahead){
     for(let i=0;i<end-1;i++)for(let j=Math.max(i+1,start);j<end;j++)consider(candidates[i],candidates[j]);
     if(best)break;
   }
+  // 일반 상대가 없으면 다른 신청의 두 사람을 한 팀으로 유지해 상대편에 배치합니다.
+  if(!best){
+    const available=_dailyEligible().filter(p=>!excludeIds.has(p.id));
+    for(const other of [..._dailyReservations].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))){
+      if(!other.id||other.id===r.id||other.mode==='match'||ahead.some(q=>_dailyQueueHasReservation(q,other.id)))continue;
+      const ids=_dailyReservationIds(other);
+      if(ids.length!==2||new Set([...ids,...team1.map(p=>p.id)]).size!==4)continue;
+      const opponents=ids.map(id=>available.find(p=>p.id===id));
+      if(!opponents.every(Boolean))continue;
+      consider(...opponents);
+      if(!best)continue;
+      best.partnerReservationId=other.id;
+      best.partnerReservationLabel=_dailyReservationLabel(other);
+      break;
+    }
+  }
   return best?_dailyQueueFromMatch(best,bestScore,true):null;
 }
-function _dailyBuildReservationQueueItem(excludeIds,onlyId,ahead=_dailyQueue){
-  const list=onlyId?_dailyReservations.filter(r=>r.id===onlyId):_dailyReservations;
+function _dailyBuildReservationQueueItem(excludeIds,onlyId,ahead=_dailyQueue,avoidKey){
+  const list=onlyId?_dailyReservations.filter(r=>r.id===onlyId):[..._dailyReservations].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
   for(const r of list){
-    const q=_dailyReservationToQueueItem(r,excludeIds,ahead);
+    const q=_dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey);
     if(q)return q;
   }
   return null;
 }
 function _dailyTryApplyReservationToExistingQueue(r){
-  if(!r||!r.id||_dailyQueue.some(q=>q.reservationId===r.id))return false;
+  if(!r||!r.id||_dailyQueue.some(q=>_dailyQueueHasReservation(q,r.id)))return false;
   const ids=_dailyReservationIds(r);
   if(!ids.length)return false;
   const locs=ids.map(_dailyQueuedPlayerLocation);
@@ -949,7 +983,14 @@ function _dailyTryApplyReservationToExistingQueue(r){
   const idx=locs[0].idx;
   if(!locs.every(x=>x.idx===idx))return false;
   const q=locs[0].q;
-  if(q.reservationId&&q.reservationId!==r.id)return false;
+  if(q.reservationId){
+    const first=_dailyReservations.find(row=>row.id===q.reservationId);
+    if(q.partnerReservationId||first?.mode!=='pair'||r.mode!=='pair'||ids.length!==2||
+       locs[0].side!==locs[1].side||ids.some(id=>first.team1.includes(id)))return false;
+    q.partnerReservationId=r.id;
+    q.partnerReservationLabel=_dailyReservationLabel(r);
+    return true;
+  }
   const before=JSON.parse(JSON.stringify(q));
   const restore=()=>{
     Object.keys(q).forEach(k=>delete q[k]);
@@ -1005,7 +1046,7 @@ function _dailyApplyReservationsToExistingQueue(){
 }
 function _dailyReservationStatus(r){
   _dailyTryApplyReservationToExistingQueue(r);
-  const qIdx=_dailyQueue.findIndex(q=>q.reservationId===r.id);
+  const qIdx=_dailyQueue.findIndex(q=>_dailyQueueHasReservation(q,r.id));
   if(qIdx>=0){
     return {
       cls:'queued',
@@ -1050,7 +1091,8 @@ function _dailyReservationStatus(r){
   if(r.mode==='pair'){
     const heldByOthers=_dailyReservationHeldIds(r.id);
     const pool=_dailyEligible().filter(p=>!ids.some(x=>x.id===p.id)&&!heldByOthers.has(p.id));
-    let sameShapeReady=false;
+    let sameShapeReady=_dailyReservations.some(other=>other.id!==r.id&&other.mode==='pair'&&
+      _dailySameOpponentShape(ids,(other.team1||[]).map(_dailyPlayer)));
     for(let i=0;i<pool.length-1&&!sameShapeReady;i++)for(let j=i+1;j<pool.length;j++){
       if(_dailySameOpponentShape(ids,[pool[i],pool[j]])){
         sameShapeReady=true;
@@ -1061,11 +1103,11 @@ function _dailyReservationStatus(r){
   }
   const used=new Set();
   _dailyQueue.forEach(q=>{
-    if(q.reservationId===r.id)return;
+    if(_dailyQueueHasReservation(q,r.id))return;
     _dailyQueueIds(q).forEach(id=>used.add(id));
   });
   const q=_dailyBuildReservationQueueItem(used,r.id);
-  if(q&&_dailyReservationPreservesOrder(r)&&_dailyQueue.length>=_dailyQueueCapacity().target){
+  if(q&&_dailyReservationPreservesOrder(r)&&_dailyQueue.length>=_dailyQueueLockCount()){
     return {
       cls:'',
       text:'기존 대진 뒤 반영 대기',
@@ -1086,7 +1128,7 @@ function _dailyPromoteReadyReservations(silent){
   let changed=false;
   for(const r of _dailyReservations){
     const preserveOrder=_dailyReservationPreservesOrder(r);
-    const existingIdx=_dailyQueue.findIndex(q=>q.reservationId===r.id);
+    const existingIdx=_dailyQueue.findIndex(q=>_dailyQueueHasReservation(q,r.id));
     if(existingIdx>=0){
       continue;
     }
@@ -1094,13 +1136,13 @@ function _dailyPromoteReadyReservations(silent){
       changed=true;
       continue;
     }
-    const locked=_dailyQueue.filter(q=>q.reservationId&&q.reservationId!==r.id);
+    const locked=_dailyQueue.filter(q=>q.reservationId||q.manualComposed||_dailyQueueRestPassActive(q)||q.notifiedAt);
     const lockedIds=new Set();
     locked.forEach(q=>_dailyQueueIds(q).forEach(pid=>lockedIds.add(pid)));
     const q=_dailyBuildReservationQueueItem(lockedIds,r.id);
     if(!q)continue;
     if(preserveOrder){
-      if(_dailyQueue.length>=_dailyQueueCapacity().target)continue;
+      if(_dailyQueue.length>=_dailyQueueLockCount()||_dailyQueueIds(q).some(id=>_dailyIsQueued(id)))continue;
       _dailyQueue.push(q);
       changed=true;
       continue;
@@ -1109,7 +1151,8 @@ function _dailyPromoteReadyReservations(silent){
     const lockedQueueIds=new Set(locked.map(item=>item.id));
     const flex=_dailyQueue
       .filter(item=>item.reservationId!==r.id&&!lockedQueueIds.has(item.id)&&!_dailyQueueIds(item).some(pid=>ids.has(pid)));
-    _dailyQueue=[...locked,q,...flex].slice(0,_dailyQueueCapacity().target);
+    if(locked.length>=_dailyQueueLockCount())continue;
+    _dailyQueue=[...locked,q,...flex].slice(0,_dailyQueueLockCount());
     changed=true;
   }
   if(!changed){
@@ -1125,7 +1168,6 @@ function dailyPromoteReadyReservations(){
 }
 async function _dailySendQueueYield(idx,q,targetIndex){
   const target=Number(targetIndex)||idx+2;
-  const free=target!==idx+2;
   return _dailySendAdminCommand({
     type:'official-queue-yield',
     queueId:q.id,
@@ -1133,10 +1175,13 @@ async function _dailySendQueueYield(idx,q,targetIndex){
     expectedQueueIndex:idx+1,
     targetQueueIndex:target,
     // 관리자 드래그는 임의 위치로 옮깁니다. 임원의 '이번만 뒤로'는 한 칸만입니다.
-    ...(free?{allowFreeMove:true}:{}),
+    allowFreeMove:true,
     expectedPlayerIds:[..._dailyQueueIds(q)],
     expectedTeam1Ids:[...(q.team1||[])],
     expectedTeam2Ids:[...(q.team2||[])],
+    queueReservationId:q.reservationId||null,queueReservationLabel:q.reservationLabel||null,queueReservationMode:q.reservationMode||null,
+    queuePartnerReservationId:q.partnerReservationId||null,queuePartnerReservationLabel:q.partnerReservationLabel||null,
+    queueManualComposed:q.manualComposed===true,
     source:'system-admin-queue-yield'
   },{action:'대진 순서 변경',tag:'queue-yield'});
 }
@@ -1293,18 +1338,20 @@ function _dailyCompleteButtonText(m){
 }
 function _dailyQueueRestPassActive(q){
   if(!q||!q.restPass)return false;
+  if(q.restPass===true||q.restPass.officialHold)return true;
   const created=parseInt(q.restPass.createdAt,10)||0;
   return created&&_dailyEffectiveNow()-created<DAILY_QUEUE_REST_PASS_MS;
 }
 function _dailyQueueRestPassLabel(q){
   if(!_dailyQueueRestPassActive(q))return '';
+  if(q.restPass===true||q.restPass.officialHold)return '일시정지';
   const name=q.restPass?.playerName||'대기 선수';
   return `${name}님이 조금 쉬고 입장`;
 }
 function _dailyClearQueueRestPasses(reason){
   let changed=false;
   _dailyQueue.forEach(q=>{
-    if(q.restPass){
+    if(q.restPass&&q.restPass!==true&&!q.restPass.officialHold){
       q.restPassClearedAt=_dailyNow();
       q.restPassClearReason=reason||'new-opportunity';
       delete q.restPass;
@@ -1337,11 +1384,12 @@ function _dailyQueueStartInfo(idx){
     });
   const freeCourts=_dailyFreeCourts();
   const q=_dailyQueue[idx]||null;
-  const usableBefore=_dailyQueue.slice(0,idx).filter(item=>_dailyQueueItemValid(item,null)&&!_dailyQueueRestPassActive(item)).length;
-  if(_dailyQueueRestPassActive(q)&&usableBefore<freeCourts.length){
-    return {state:'hold',text:'조금 쉬고',detail:'',court:null,matchId:''};
+  const usableBefore=_dailyQueue.slice(0,idx).filter(item=>_dailyQueueItemValid(item,null)&&!_dailyQueueRestPassActive(item)&&_dailyQueueItemStartable(item)).length;
+  if(q?.manualComposed&&!_dailyQueueItemStartable(q))return {state:'normal',text:'경기 종료 대기',detail:'경기 중인 선수 포함',court:null,matchId:''};
+  if(_dailyQueueRestPassActive(q)){
+    return {state:'hold',text:_dailyQueueRestPassLabel(q),detail:'',court:null,matchId:''};
   }
-  if(!_dailyQueueRestPassActive(q)&&usableBefore<freeCourts.length){
+  if(usableBefore<freeCourts.length){
     const court=freeCourts[usableBefore];
     const hold=_dailyCourtEntryHold(court);
     return {state:'free',text:`${court}코트`,detail:'입장 가능',court,matchId:'',holdId:_dailyCourtEntryHoldId(hold),holdAt:Number(hold?.officialEntryPendingAt||0)};
@@ -1749,13 +1797,19 @@ function _dailyQueueTarget(){
   return _dailyFinishMode?Math.min(base,_dailyQueue.length):base;
 }
 function _dailyQueueCapacity(){
-  const maxGames=Math.floor(_dailyEligible().length/4);
+  const held=_dailyQueue.filter(q=>_dailyQueueRestPassActive(q)||(q.manualComposed&&!_dailyQueueItemStartable(q)));
+  const heldPlayers=new Set(held.flatMap(_dailyQueueIds));
+  const maxGames=Math.floor(_dailyEligible().filter(p=>!heldPlayers.has(p.id)).length/4);
   const goal=_dailyQueueTarget();
+  const freeCourts=_dailyFreeCourts(goal).length;
+  const ready=_dailyQueue.length-held.length;
+  // 빈 코트 두 곳을 함께 채우고, 재렌더 시 방금 배정한 대진도 유지합니다.
+  const planningFloor=freeCourts-ready>=2?freeCourts:Math.min(ready,freeCourts);
   // 서버 desiredNextTarget과 같은 포화 기준: 한 경기분은 선택 풀에 남깁니다.
   // 관리자 렌더가 서버 대기표 뒤에 대진을 추가하면 종료 되돌리기 지문이 달라집니다.
   const saturated=maxGames<=goal&&maxGames>=2&&!_dailyReservations.length;
-  const target=Math.min(goal,saturated?maxGames-1:maxGames);
-  return {target,maxGames,goal,baseGoal:goal,boostGoal:0,extraGoal:0,boosted:false,short:maxGames<goal};
+  const target=Math.min(goal,saturated?Math.max(maxGames-1,Math.min(maxGames,planningFloor)):maxGames);
+  return {target,maxGames,goal,freeCourts,heldCount:held.length,baseGoal:goal,boostGoal:0,extraGoal:0,boosted:false,short:maxGames<goal};
 }
 function _dailyExpectedQueueTarget(){
   return 0;
@@ -1803,7 +1857,7 @@ function _dailyProjectedCandidatePlayers(){
 }
 function _dailyProjectedQueue(extraCount){
   const out=[],used=new Set();
-  const target=_dailyQueueCapacity().target;
+  const target=_dailyQueueLockCount();
   const projectedCandidates=_dailyProjectedCandidatePlayers();
   const ahead=_dailyQueue.slice(0,target);
   ahead.forEach(q=>_dailyQueueIds(q).forEach(id=>used.add(id)));
@@ -1842,7 +1896,8 @@ function _dailyCourtRecommendation(flowInfo){
   return recommendation?{...recommendation,cls:'warn'}:null;
 }
 function _dailyQueueLockCount(){
-  return _dailyQueueCapacity().target;
+  const {target,heldCount}=_dailyQueueCapacity();
+  return target+heldCount;
 }
 function _dailyQueueIds(q){
   return [...(q.team1||[]),...(q.team2||[])].filter(Boolean);
@@ -1856,7 +1911,8 @@ function _dailyCompactPairNames(players){
 function _dailyQueueMatch(q){
   const t1=(q.team1||[]).map(_dailyPlayer),t2=(q.team2||[]).map(_dailyPlayer);
   if(t1.length!==2||t2.length!==2||t1.some(p=>!p)||t2.some(p=>!p))return null;
-  return {team1A:t1[0],team1B:t1[1],team2C:t2[0],team2D:t2[1],type:q.type||'예외',levelDiff:q.levelDiff||0,team1Level:q.team1Level||0,team2Level:q.team2Level||0,isFlexible:!!q.flexible,teamMode:!!q.teamMode,fairnessCorrection:!!q.fairnessCorrection,reservationId:q.reservationId||null,reservationLabel:q.reservationLabel||null,reservationMode:q.reservationMode||null};
+  return {team1A:t1[0],team1B:t1[1],team2C:t2[0],team2D:t2[1],type:q.type||'예외',levelDiff:q.levelDiff||0,team1Level:q.team1Level||0,team2Level:q.team2Level||0,isFlexible:!!q.flexible,teamMode:!!q.teamMode,fairnessCorrection:!!q.fairnessCorrection,reservationId:q.reservationId||null,reservationLabel:q.reservationLabel||null,reservationMode:q.reservationMode||null,
+    ...(q.partnerReservationId?{partnerReservationId:q.partnerReservationId,partnerReservationLabel:q.partnerReservationLabel}:{})};
 }
 function _dailyIsPartnerReservation(item){
   if(!item)return false;
@@ -1885,11 +1941,12 @@ function _dailyQueueLabelForPlayer(id){
   return `<span class="daily-pair-badge">다음대진 ${idx+1}</span>`;
 }
 function _dailyQueueType(t1,t2){
+  const female=p=>p.gender==='F'||p.gender==='여';
   const all=[...t1,...t2];
-  const f=all.filter(p=>p.gender==='F').length;
+  const f=all.filter(female).length;
   if(f===4)return '여복';
   if(f===0)return '남복';
-  if(t1.filter(p=>p.gender==='F').length===1&&t2.filter(p=>p.gender==='F').length===1)return '혼복';
+  if(t1.filter(female).length===1&&t2.filter(female).length===1)return '혼복';
   return '예외';
 }
 function _dailyRecalcQueueItem(q){
@@ -1947,6 +2004,7 @@ function _dailyQueueFromMatch(m,score,strict){
     reservationId:m.reservationId||null,
     reservationLabel:m.reservationLabel||null,
     reservationMode:m.reservationMode||null,
+    ...(m.partnerReservationId?{partnerReservationId:m.partnerReservationId,partnerReservationLabel:m.partnerReservationLabel}:{}),
     score:Math.round(score||0),
     strict:!!strict
   };
@@ -1970,12 +2028,13 @@ function _dailyRepresentativePool(ordered,limit){
 }
 function _dailyBuildQueueItem(excludeIds,options){
   options=options||{};
+  const avoidKey=options.avoidLineup?_dailyExactKey(options.avoidLineup.team1,options.avoidLineup.team2):'';
   const source=Array.isArray(options.candidates)?options.candidates:_dailyEligible();
   const projectedActiveIds=new Set(source.filter(p=>p&&p.projectedActive).map(p=>p.id));
   const baseEligible=source.filter(p=>!excludeIds.has(p.id));
   if(baseEligible.length<4)return null;
   if(options.allowReservations!==false){
-    const reserved=_dailyBuildReservationQueueItem(excludeIds,null,options.ahead);
+    const reserved=_dailyBuildReservationQueueItem(excludeIds,null,options.ahead,avoidKey);
     if(reserved&&(!_dailyTeamMode||_dailyQueueItemValid(reserved,null)))return reserved;
   }
   const heldIds=_dailyReservationHeldIds();
@@ -2003,8 +2062,8 @@ function _dailyBuildQueueItem(excludeIds,options){
     for(const four of _dailyCombos(candidates,requiredPlayerId,requiredPeers)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
       const m=_dailyTeamMode
-        ? (formTeams(four,true,'any',DAILY_TEAM_DIFF_LIMIT)||formTeams(four,true,'adjust',DAILY_TEAM_DIFF_LIMIT))
-        : formTeams(four,false,'any',DAILY_TEAM_DIFF_LIMIT);
+        ? (formTeams(four,true,'any',DAILY_TEAM_DIFF_LIMIT,false,avoidKey)||formTeams(four,true,'adjust',DAILY_TEAM_DIFF_LIMIT,false,avoidKey))
+        : formTeams(four,false,'any',DAILY_TEAM_DIFF_LIMIT,false,avoidKey);
       if(!m)continue;
       if(_dailyTeamMode)m.teamMode=true;
       if(!_dailyMatchTeamBalanceOk(m))continue;
@@ -2016,7 +2075,7 @@ function _dailyBuildQueueItem(excludeIds,options){
     if(_dailyTeamMode||strictOnly)return false;
     for(const four of _dailyCombos(candidates,requiredPlayerId,requiredPeers)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
-      const m=_dailyFlexibleMatch(four);
+      const m=_dailyFlexibleMatch(four,avoidKey);
       if(!m)continue;
       if(!_dailyMatchTeamBalanceOk(m))continue;
       const score=_dailyScoreMatch(m,false);
@@ -2028,9 +2087,7 @@ function _dailyBuildQueueItem(excludeIds,options){
     best=null;bestScore=Infinity;strictBest=false;
     for(const four of _dailyCombos(candidates,requiredPlayerId,requiredPeers)){
       if(avoidExactRepeat&&_dailyFourRepeatCount(four)>0)continue;
-      const m=_dailyTeamMode
-        ?formTeams(four,true,'any',DAILY_TEAM_DIFF_LIMIT)
-        :formTeams(four,false,'any',DAILY_TEAM_DIFF_LIMIT);
+      const m=formTeams(four,_dailyTeamMode,'any',DAILY_TEAM_DIFF_LIMIT,false,avoidKey);
       if(!m)continue;
       if(_dailyTeamMode)m.teamMode=true;
       m.fairnessCorrection=true;
@@ -2102,9 +2159,94 @@ function _dailyRefreshNextFromQueue(){
 function _dailyOperatorKeptQueue(q){
   return q.manualComposed || (q.profileKeptLineup&&q.profileKeptLineup===JSON.stringify([(q.team1||[]).map(String),(q.team2||[]).map(String)]));
 }
+// 빈 코트를 동시에 채우는 동안 같은 호출에서 막 고른 일반 대진만 다시 나눕니다.
+// 기존 대기표와 예약, 우선권 교체, 공정 보정 대진은 그대로 둡니다.
+function _dailySplitForCourts(rows,used,count){
+  const held=_dailyReservationHeldIds();
+  const candidates=_dailyEligible().filter(p=>!used.has(p.id)&&!held.has(p.id));
+  if(candidates.length<4||(count===3&&candidates.length!==4))return null;
+  const selected=rows.slice(1-count).flatMap(_dailyQueuePlayers);
+  const all=[...selected,...candidates];
+  const startedAt=_dailyOperationStartedAt||_dailyFirstMatchStartedAt(),now=_dailyEffectiveNow();
+  const priority=[...new Set([..._dailyRelativePlayers(all,startedAt,now,rows.slice(0,1-count)),
+    ...(globalThis.DailyWaitPriority?.overduePlayers(all,startedAt,now,_dailyFairGap)||[])])];
+  const ranked=candidates.sort((a,b)=>_dailyQueuePriorityScore(a)-_dailyQueuePriorityScore(b)||
+    (a.waitFrom||0)-(b.waitFrom||0)||String(a.id).localeCompare(String(b.id),'ko'));
+  const extra=[...new Set([...priority.filter(p=>!selected.includes(p)),...ranked])].slice(0,12-selected.length);
+  // 최대 12명, 4인조 495개. 각 4인조는 세 팀 배치를 한 번만 검사합니다.
+  const bits=new Map([...selected,...extra].map((p,i)=>[p,1<<i]));
+  const cache=new Map();
+  const evaluate=four=>{
+    let best=null;
+    for(const [a,b,c,d] of [[0,1,2,3],[0,2,1,3],[0,3,1,2]]){
+      const t1=[four[a],four[b]],t2=[four[c],four[d]];
+      if(four.some(p=>p.partnerName&&four.some(other=>other.name===p.partnerName&&t1.includes(p)!==t1.includes(other))))continue;
+      const m=_dailyReservationMatchFromTeams(null,t1,t2);
+      if(!m||!_dailyMatchTeamBalanceOk(m)||!_dailyMatchPartnerGapOfficialOk(m))continue;
+      const strict=!m.isFlexible,score=_dailyScoreMatch(m,strict);
+      if(!best||(strict&&!best.strict)||(strict===best.strict&&(score<best.score||
+        (score===best.score&&_dailyMatchExactKey(m)<_dailyMatchExactKey(best.m)))))best={m,score,strict};
+    }
+    return best;
+  };
+  const better=(a,b)=>a.exceptions<b.exceptions||(a.exceptions===b.exceptions&&a.score<b.score);
+  function partition(pool){
+    const key=pool.reduce((mask,p)=>mask|bits.get(p),0);
+    if(cache.has(key))return cache.get(key);
+    let best=null;
+    if(pool.length===4){
+      const game=evaluate(pool);
+      if(game)best={games:[game],exceptions:Number(!game.strict),score:game.score};
+    }else{
+      // 우선 대상자를 기준으로 고정하면 코트 순서만 바뀌는 중복 조합을 제거할 수 있습니다.
+      const anchor=priority.find(p=>pool.includes(p))||pool[0];
+      for(const group of _dailyCombos(pool,anchor.id)){
+        const one=partition(group);
+        if(!one)continue;
+        const rest=partition(pool.filter(p=>!group.includes(p)));
+        if(!rest)continue;
+        const result={exceptions:one.exceptions+rest.exceptions,score:one.score+rest.score};
+        if(!best||better(result,best))best={...result,games:[...one.games,...rest.games]};
+      }
+    }
+    cache.set(key,best);
+    return best;
+  }
+  let best=null;
+  for(const chosen of _dailyCombos(extra)){
+    const rank=extra.reduce((mask,p)=>mask*2+Number(priority.includes(p)&&chosen.includes(p)),0);
+    if(best&&rank<best.rank)continue;
+    const result=partition([...selected,...chosen]);
+    if(result&&(!best||rank>best.rank||better(result,best)))best={...result,rank};
+  }
+  return best?.games.map(({m,score,strict})=>_dailyQueueFromMatch(m,score,strict));
+}
+function _dailyFillQueueRows(rows,used,capacity,original){
+  const {target,heldCount=0,freeCourts=0}=capacity;
+  let changed=false,fresh=0;
+  while(rows.length<target+heldCount){
+    const proposed=_dailyBuildQueueItem(used,{ahead:rows});
+    const q=original?_dailyRescuePrioritySlot(used,original,proposed):proposed;
+    if(!q){
+      if(!fresh||rows.length-heldCount>=freeCourts)break;
+      const split=_dailySplitForCourts(rows,used,2)||(fresh>=2&&_dailySplitForCourts(rows,used,3));
+      if(!split)break;
+      rows.splice(1-split.length,split.length-1,...split);
+      split.forEach(item=>_dailyQueueIds(item).forEach(id=>used.add(id)));
+      fresh=0;
+    }else{
+      rows.push(q);
+      _dailyQueueIds(q).forEach(id=>used.add(id));
+      fresh=q===proposed&&!q.reservationId&&!q.fairnessCorrection&&!q.notifiedAt&&
+        !q.restPass&&!q.yieldedAt&&!_dailyOperatorKeptQueue(q)?fresh+1:0;
+    }
+    changed=true;
+  }
+  return changed;
+}
 function dailyRebuildQueue(options){
   options=options||{};
-  const target=_dailyQueueCapacity().target;
+  const capacity=_dailyQueueCapacity(),target=capacity.target+(capacity.heldCount||0);
   const preserveCount=Math.max(0,Math.min(options.preserveCount||0,target));
   const next=[],used=new Set();
   let changed=_dailyQueue.length!==target;
@@ -2120,13 +2262,7 @@ function dailyRebuildQueue(options){
   }
   const kept=next.slice();
   if(options.redrawReason)globalThis.DailyLineupHistory?.markRetainedOverflow(kept,target);
-  while(next.length<target){
-    if(_dailyFinishMode)break;
-    const q=_dailyBuildQueueItem(used,{ahead:next});
-    if(!q)break;
-    next.push(q);
-    _dailyQueueIds(q).forEach(id=>used.add(id));
-  }
+  if(!_dailyFinishMode&&next.length<target&&_dailyFillQueueRows(next,used,capacity))changed=true;
   if(options.redrawReason&&globalThis.DailyLineupHistory&&!_dailyCheckinId){
     DailyLineupHistory.local.rebuild(options.at||_dailyNow(),prior,kept,next,options.redrawReason,_dailyPlayer);
   }
@@ -2170,32 +2306,26 @@ function _dailyRescuePrioritySlot(used,original,proposed){
   return proposed;
 }
 function dailyEnsureQueue(){
-  const target=_dailyQueueCapacity().target;
+  const capacity=_dailyQueueCapacity(),target=capacity.target;
   const next=[],used=new Set();
   let autoKept=0,changed=false;
   for(const q of _dailyQueue){
-    if(!q.manualComposed&&autoKept>=target){
+    const auto=!q.manualComposed&&!(q.restPass&&_dailyQueueRestPassActive(q));
+    if(auto&&autoKept>=target){
       if(!(q.redrawKeptAtTarget>0 && target>=q.redrawKeptAtTarget)){changed=true;continue;}
     }else if(q.redrawKeptAtTarget)delete q.redrawKeptAtTarget;
     if(!_dailyQueueItemValid(q,used)){changed=true;continue;}
     _dailyRecalcQueueItem(q);
     next.push(q);
-    if(!q.manualComposed)autoKept++;
+    if(auto)autoKept++;
     _dailyQueueIds(q).forEach(id=>used.add(id));
   }
   _dailyQueue=next;
   if(!_dailyFinishMode&&_dailyApplyReservationsToExistingQueue())changed=true;
   used.clear();
   _dailyQueue.forEach(q=>_dailyQueueIds(q).forEach(id=>used.add(id)));
-  const original=new Set(_dailyQueue);
-  while(_dailyQueue.length<target){
-    if(_dailyFinishMode)break;
-    const q=_dailyRescuePrioritySlot(used,original,_dailyBuildQueueItem(used));
-    if(!q)break;
-    _dailyQueue.push(q);
-    _dailyQueueIds(q).forEach(id=>used.add(id));
-    changed=true;
-  }
+  if(!_dailyFinishMode&&_dailyQueue.length<target+(capacity.heldCount||0)&&
+     _dailyFillQueueRows(_dailyQueue,used,capacity,new Set(_dailyQueue)))changed=true;
   if(_dailyEmergencyEditQueueId&&!_dailyQueue.some(q=>q.id===_dailyEmergencyEditQueueId))_dailyEmergencyEditQueueId=null;
   _dailyRefreshNextFromQueue();
   return changed;
@@ -3243,11 +3373,12 @@ function _dailyApplyQueueYield(playerId,queueId,source,options){
   const requestedTarget=Object.prototype.hasOwnProperty.call(options||{},'targetQueueIndex')
     ?Number(options.targetQueueIndex)
     :idx+2;
-  if(!Number.isInteger(requestedTarget)||requestedTarget!==idx+2||requestedTarget>_dailyQueue.length)return {ok:false,reason:'이번만 뒤로는 한 순번만 이동할 수 있습니다.'};
+  const freeMove=options?.allowFreeMove===true;
+  if(!Number.isInteger(requestedTarget)||requestedTarget<1||requestedTarget>_dailyQueue.length||requestedTarget===idx+1||(!freeMove&&requestedTarget!==idx+2))return {ok:false,reason:'이번만 뒤로는 한 순번만 이동할 수 있습니다.'};
   const targetIdx=requestedTarget-1;
   const item=_dailyQueue.splice(idx,1)[0];
   let promotedQueueId='';
-  if(options?.expectedCueState==='free'){
+  if(!freeMove&&options?.expectedCueState==='free'){
     const promoted=_dailyQueue[idx]||null;
     const promotedInfo=_dailyQueueStartInfo(idx);
     const sameCourt=Number(promotedInfo.court||0)===Number(options.expectedTargetCourt||0);
@@ -3263,15 +3394,15 @@ function _dailyApplyQueueYield(playerId,queueId,source,options){
   item.yieldedBy=options?.yieldedBy||playerId;
   item.yieldedSource=source||'member';
   item.yieldedCount=Number(item.yieldedCount||0)+1;
-  item.yieldedSteps=targetIdx-idx;
+  item.yieldedSteps=Math.abs(targetIdx-idx);
   item.yieldedFromIndex=idx+1;
   item.yieldedToIndex=targetIdx+1;
-  if(options?.expectedCueState==='free'){
+  if(!freeMove&&options?.expectedCueState==='free'){
     item.yieldedHeldCourt=Number(options.expectedTargetCourt)||null;
     item.yieldedHoldId=options.expectedHoldId||'';
     item.yieldedPromotedQueueId=promotedQueueId;
   }
-  if(options?.clearRestPass&&item.restPass){
+  if(!freeMove&&options?.clearRestPass&&item.restPass&&!item.restPass.officialHold){
     item.restPassClearedAt=operationAt;
     item.restPassClearReason='club-official-queue-yield';
     delete item.restPass;
@@ -3502,7 +3633,8 @@ async function dailyPromoteReservation(id){
     },{action:'게임신청 반영',tag:'reservation-promote'});
     return sent.ok;
   }
-  const locked=_dailyQueue.filter(q=>q.reservationId&&q.reservationId!==id);
+  if(_dailyQueue.some(q=>_dailyQueueHasReservation(q,id)))return;
+  const locked=_dailyQueue.filter(q=>q.reservationId||q.manualComposed||_dailyQueueRestPassActive(q)||q.notifiedAt);
   const lockedIds=new Set();
   locked.forEach(q=>_dailyQueueIds(q).forEach(pid=>lockedIds.add(pid)));
   const q=_dailyBuildReservationQueueItem(lockedIds,id);
@@ -3514,7 +3646,11 @@ async function dailyPromoteReservation(id){
   const lockedQueueIds=new Set(locked.map(item=>item.id));
   const flex=_dailyQueue
     .filter(item=>item.reservationId!==id&&!lockedQueueIds.has(item.id)&&!_dailyQueueIds(item).some(pid=>ids.has(pid)));
-  _dailyQueue=[...locked,q,...flex].slice(0,_dailyQueueCapacity().target);
+  if(locked.length>=_dailyQueueLockCount()){
+    alert('기존 대진 뒤에 자리가 생기면 반영할 수 있습니다.');
+    return;
+  }
+  _dailyQueue=[...locked,q,...flex].slice(0,_dailyQueueLockCount());
   _dailyRefreshNextFromQueue();
   dailySave();dailyRender();
 }
@@ -4487,7 +4623,7 @@ function _dailyMatchPartnerGapOfficialOk(m){
     :gap<DAILY_PARTNER_GAP_HARD;
   if(!absoluteOk)return false;
   if(m?.fairnessCorrection||m?.reservationId||_dailyMatchFairnessPriority(m))return true;
-  return _dailyMatchPartnerGapSymmetry(m)<=DAILY_PARTNER_GAP_SYMMETRY_LIMIT;
+  return _dailyMatchPartnerGapSymmetry(m)<=DAILY_PARTNER_GAP_SYMMETRY_LIMIT+1e-9;
 }
 function _dailyMatchLevelSpreadPenalty(players){
   const levels=(players||[]).map(effLevel).filter(v=>Number.isFinite(v));
@@ -4549,11 +4685,12 @@ function _dailyQueuePriorityScore(p){
 // 실력 균형·출전 차례). 시계(마무리·후반)는 쓰지 않습니다.
 // 이 값은 "얼마나 문제여야 혼복으로 넘어가는가"의 문턱입니다.
 const DAILY_MIXED_PENALTY=3200;
-function _dailyFlexibleMatch(four){
+function _dailyFlexibleMatch(four,avoidKey){
   const combos=[[0,1,2,3],[0,2,1,3],[0,3,1,2]];
   let best=null,bestScore=Infinity;
   combos.forEach(c=>{
     const t1=[four[c[0]],four[c[1]]],t2=[four[c[2]],four[c[3]]];
+    if(avoidKey&&_dailyExactKey(t1,t2)===avoidKey)return;
     const team1Level=_dailyTeamLevel(t1);
     const team2Level=_dailyTeamLevel(t2);
     const ld=Math.round(Math.abs(team1Level-team2Level)*10)/10;
@@ -4673,7 +4810,7 @@ function _dailyQueuedPlayerLocation(playerId){
   return null;
 }
 function _dailyQueueReplacementCandidates(q,currentId){
-  const blocked=new Set();
+  const blocked=_dailyReservationHeldIds();
   _dailyQueue.forEach(other=>{
     if(other.id===q.id)return;
     _dailyQueueIds(other).forEach(id=>blocked.add(id));
@@ -4785,17 +4922,18 @@ function _dailyFindQueueReplacement(playerId){
 function _dailyTryReplaceQueuedPlayer(playerId,reason){
   const found=_dailyFindQueueReplacement(playerId);
   if(!found)return false;
-  const attachedReservation=found.loc.q.reservationId
-    ?_dailyReservations.find(r=>r.id===found.loc.q.reservationId)
-    :null;
-  const preserveReservation=!!(attachedReservation&&!_dailyReservationIds(attachedReservation).includes(playerId));
-  if(found.loc.q.reservationId&&!preserveReservation){
-    _dailyCancelReservationById(found.loc.q.reservationId,reason||'신청 선수 상태 변경으로 대기표가 자동 조정됐습니다.','member-auto-cancel');
-    _dailyClearReservationQueueMeta(found.loc.q);
+  const q=found.loc.q;
+  for(const id of [q.reservationId,q.partnerReservationId]){
+    if(!id)continue;
+    const reservation=_dailyReservations.find(r=>r.id===id);
+    if(reservation&&!_dailyReservationIds(reservation).includes(playerId))continue;
+    _dailyCancelReservationById(id,reason||'신청 선수 상태 변경으로 대기표가 자동 조정됐습니다.','member-auto-cancel');
+    _dailyDetachReservation(q,id);
   }
+  const preserveReservation=!!q.reservationId;
   if(found.loc.q.restPass){
     const restPassOwner=typeof found.loc.q.restPass==='object'?String(found.loc.q.restPass.playerId||''):'';
-    if(!restPassOwner||restPassOwner===String(playerId)){
+    if(found.loc.q.restPass!==true&&!found.loc.q.restPass.officialHold&&(!restPassOwner||restPassOwner===String(playerId))){
       found.loc.q.restPass=null;
       found.loc.q.restPassText='';
     }
@@ -4820,10 +4958,11 @@ function _dailyRemoveQueuedPlayer(playerId,reason){
   let changed=false;
   _dailyQueue=_dailyQueue.filter(q=>{
     if(!_dailyQueueIds(q).includes(playerId))return true;
-    if(q.reservationId){
-      const reservation=_dailyReservations.find(r=>r.id===q.reservationId);
+    for(const id of [q.reservationId,q.partnerReservationId]){
+      if(!id)continue;
+      const reservation=_dailyReservations.find(r=>r.id===id);
       if(!reservation||_dailyReservationIds(reservation).includes(playerId)){
-        _dailyCancelReservationById(q.reservationId,reason||'신청 선수 상태 변경으로 대기표가 자동 취소됐습니다.','member-auto-cancel');
+        _dailyCancelReservationById(id,reason||'신청 선수 상태 변경으로 대기표가 자동 취소됐습니다.','member-auto-cancel');
       }
     }
     changed=true;
@@ -4839,21 +4978,22 @@ async function dailyEditQueuePlayer(queueId,side,pos,newId){
   if(idx<0)return;
   const q=_dailyQueue[idx];
   const urgent=idx<_dailyQueueLockCount();
-  if(q.reservationId&&!urgent){
+  if(q.reservationId&&(_dailyCheckinId||!urgent)){
     alert('회원 게임신청은 선수 직접 수정이 잠겨 있습니다. 신청 삭제 후 다시 등록해 주세요.');
     dailyRender();return;
   }
-  if(q.reservationId&&urgent){
-    _dailyCancelReservationById(q.reservationId,'다음 대진 선수교체로 신청 대진이 자동 조정됐습니다.','admin-queue-replace');
-    _dailyClearReservationQueueMeta(q);
+  const outId=q[side]?.[pos];
+  if(!outId||!_dailyQueueReplacementCandidates(q,outId).some(p=>p.id===newId)){
+    alert('교체 가능한 대기 선수를 다시 선택해 주세요.');
+    dailyRender();return;
   }
   if(_dailyCheckinId){
-    const outId=q[side]?.[pos]||'';
     const sent=await _dailySendAdminCommand({
       type:'official-queue-replace',
       queueId:q.id,
       outPlayerId:outId,
       inPlayerId:newId,
+      expectedInMatchId:String(_dailyPlayer(newId)?.currentMatchId||''),
       expectedPlayerIds:[..._dailyQueueIds(q)],
       source:'system-admin-queue-replace'
     },{action:'대진 선수 변경',tag:'queue-replace'});
@@ -4867,6 +5007,13 @@ async function dailyEditQueuePlayer(queueId,side,pos,newId){
     q.team1=before.team1;q.team2=before.team2;
     alert('같은 선수가 중복되었거나 게임신청 조건에 맞지 않습니다.');
     dailyRender();return;
+  }
+  if(q.reservationId){
+    _dailyCancelReservationsForPlayer(outId,'다음 대진 선수교체로 신청 대진이 자동 조정됐습니다.','admin-queue-replace');
+    if(q.reservationAttachedExisting){
+      q.reservationOriginalTeam1Ids=(q.reservationOriginalTeam1Ids||[]).map(id=>id===outId?newId:id);
+      q.reservationOriginalTeam2Ids=(q.reservationOriginalTeam2Ids||[]).map(id=>id===outId?newId:id);
+    }
   }
   q.manualComposed=true;
   _dailyRecalcQueueItem(q);
@@ -4903,7 +5050,7 @@ async function dailyPickQueueReplacement(queueId,side,pos){
   if(idx<0)return;
   const q=_dailyQueue[idx];
   const urgent=idx<_dailyQueueLockCount();
-  if(q.reservationId&&!urgent){
+  if(q.reservationId&&(_dailyCheckinId||!urgent)){
     alert('회원이 신청한 게임은 선수 교체가 잠겨 있습니다. 신청 삭제 후 다시 등록해 주세요.');
     return;
   }
@@ -4956,7 +5103,7 @@ async function dailyPickActiveReplacement(matchId,side,pos){
   const playing=[];
   _dailyActiveMatches().forEach(other=>{
     if(other.id===m.id)return;
-    _dailyMatchPlayers(other).forEach(p=>playing.push({player:p,name:p.name,label:`${p.name} · ${other.court}코트 경기중 (맞교환)`,swap:true,court:other.court}));
+    _dailyMatchPlayers(other).forEach(p=>playing.push({player:p,name:p.name,label:`${p.name} · ${other.court}코트 경기중 (맞교환)`,swap:true,matchId:other.id,court:other.court}));
   });
   const candidates=[...waiting,...playing];
   if(!candidates.length){alert('교체 가능한 선수가 없습니다.');return;}
@@ -4968,7 +5115,7 @@ async function dailyPickActiveReplacement(matchId,side,pos){
   if(_dailyBlockPaused({action:'진행 선수를 교체'}))return;
   m=latest;
   const stillAvailable=chosen.swap
-    ? _dailyActiveMatches().some(other=>other.id!==matchId&&other.court===chosen.court&&_dailyMatchPlayers(other).some(p=>p.id===chosen.player.id))
+    ? _dailyActiveMatches().some(other=>other.id===chosen.matchId&&other.court===chosen.court&&_dailyMatchPlayers(other).some(p=>p.id===chosen.player.id))
     : _dailyActiveReplacementCandidates(latest,currentId).some(p=>p.id===chosen.player.id);
   if(!stillAvailable)return alert('선수 상태가 변경되었습니다. 다시 선택해 주세요.');
   const candidate=chosen.player;
@@ -4983,6 +5130,7 @@ async function dailyPickActiveReplacement(matchId,side,pos){
       court:m.court,
       outPlayerId:currentId,
       inPlayerId:candidate.id,
+      expectedInMatchId:chosen.swap?String(chosen.matchId):'',
       expectedStartedAt:m.startedAt||0,
       expectedPlayerIds:[...m.team1,...m.team2],
       source:'system-admin-active-replace'
@@ -5001,6 +5149,9 @@ function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt,serverInfo){
   const at=Number(operationAt)||_dailyNow();
   const swap=list=>(list||[]).map(id=>String(id)===String(outId)?inId:(String(id)===String(inId)?outId:id));
   const other=_dailyActiveMatches().find(x=>x.id!==m.id&&[...x.team1,...x.team2].some(id=>String(id)===String(inId)));
+  if(![...m.team1,...m.team2].some(id=>String(id)===String(outId)))return false;
+  if(serverInfo?.mode==='swap'&&(!other||String(other.id)!==String(serverInfo.otherMatchId)))return false;
+  if(serverInfo?.mode&&serverInfo.mode!=='swap'&&other)return false;
   const outPlayer=_dailyPlayer(outId), inPlayer=_dailyPlayer(inId);
   const credit=globalThis.DailyWaitPriority?.exchangeCourtWait(m,other,outPlayer,inPlayer,
     _dailyOperationStartedAt || _dailyFirstMatchStartedAt(),at,serverInfo);
@@ -5009,6 +5160,12 @@ function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt,serverInfo){
     // 완료 이력·서버 재게시도 교체 후 명단을 사용해야 합니다.
     match.fourKey=_dailyFourKey([...match.team1,...match.team2].map(_dailyPlayer).filter(Boolean));
     match.exactKey=_dailyExactKey(match.team1,match.team2);
+    const t1=match.team1.map(_dailyPlayer),t2=match.team2.map(_dailyPlayer);
+    if([...t1,...t2].every(p=>p?.gender))_dailySetMatchType(match,t1,t2);
+    // 교체 전 대진을 자동 투입 취소로 되살리면 두 코트에 중복 배치됩니다.
+    ['autoHandoffAt','autoHandoffExpiresAt','autoHandoffQueue','autoHandoffPlayerStates',
+     'autoHandoffReservation','autoHandoffPartnerReservation','autoHandoffSource','autoHandoffSourceMatchId',
+     'autoHandoffSourceRequestId','autoHandoffQueueIndex'].forEach(key=>delete match[key]);
   };
   applyRoster(m);
   if(globalThis.DailyLineupHistory&&!_dailyCheckinId){
@@ -5042,6 +5199,12 @@ function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt,serverInfo){
   }
   _dailyMarkFourCacheDirty();
   return true;
+}
+function _dailySetMatchType(match,t1,t2){
+  if(t1.length!==2||t2.length!==2||match.teamMode&&match.type==='보정')return;
+  match.type=_dailyQueueType(t1,t2);
+  match.flexible=match.type==='예외';
+  match.strict=!match.flexible;
 }
 function dailyEditActiveCourt(matchId){
   if(_dailyBlockPaused({action:'코트를 변경'}))return;
@@ -5119,7 +5282,7 @@ function _dailyManualActiveCandidates(mode){
   _dailyActiveMatches().forEach(m=>_dailyMatchPlayers(m).forEach(p=>activeIds.add(p.id)));
   return _dailyPlayers
     .filter(p=>{
-      if(!p||p.currentMatchId||activeIds.has(p.id))return false;
+      if(!p||p.registrationCancelled||p.currentMatchId||activeIds.has(p.id))return false;
       const st=_dailyNormalizeStatus(p.status);
       if(mode==='transition')return st==='wait';
       return st==='wait';
@@ -5475,10 +5638,6 @@ async function dailyConfirmManualActiveMatch(){
     return sent.ok;
   }
   const idSet=new Set(ids);
-  const removedQueues=_dailyQueue.filter(q=>_dailyQueueIds(q).some(id=>idSet.has(id)));
-  removedQueues.forEach(q=>{
-    if(q.reservationId)_dailyCancelReservationById(q.reservationId,`${cancelLabel}으로 게임신청이 자동 취소됐습니다.`,'admin-manual-active');
-  });
   ids.forEach(pid=>_dailyCancelReservationsForPlayer(pid,`${cancelLabel}으로 게임신청이 자동 취소됐습니다.`,'admin-manual-active'));
   _dailyQueue=_dailyQueue.filter(q=>!_dailyQueueIds(q).some(id=>idSet.has(id)));
   const q=_dailyRecalcQueueItem({
@@ -5560,6 +5719,7 @@ async function dailyRegenerateQueueItem(queueId){
       expectedPlayerIds:[..._dailyQueueIds(_dailyQueue[idx])],
       source:'system-admin-queue-regenerate'
     },{action:'대기 경기 재생성',tag:'queue-regen'});
+    if(sent.ok&&sent.receipt?.serverResult?.queueRegenerate?.unchanged)alert('조건에 맞는 다른 대진이 없어 기존 대진을 유지합니다.');
     return sent.ok;
   }
   const used=new Set();
@@ -5567,8 +5727,12 @@ async function dailyRegenerateQueueItem(queueId){
     if(i===idx)return;
     if(_dailyQueueItemValid(q,null))_dailyQueueIds(q).forEach(id=>used.add(id));
   });
-  const next=_dailyBuildQueueItem(used,{ahead:_dailyQueue.slice(0,idx)});
-  if(!next){alert('현재 대기 인원으로 새 대기 경기를 만들 수 없습니다.');return;}
+  const next=_dailyBuildQueueItem(used,{ahead:_dailyQueue.slice(0,idx),avoidLineup:_dailyQueue[idx]});
+  if(!next){alert('조건에 맞는 다른 대진이 없어 기존 대진을 유지합니다.');return;}
+  if(_dailyQueue[idx].restPass?.officialHold){
+    next.restPass={..._dailyQueue[idx].restPass};
+    next.restPassText='일시정지';
+  }
   _dailyQueue[idx]=next;
   if(_dailyEmergencyEditQueueId===queueId)_dailyEmergencyEditQueueId=null;
   dailySave();dailyRender();
@@ -5613,9 +5777,11 @@ function dailyStartQueueItem(queueId,options){
     t1Ids:[m.team1A.id,m.team1B.id],t2Ids:[m.team2C.id,m.team2D.id],
     playerIds:[m.team1A.id,m.team1B.id,m.team2C.id,m.team2D.id],
     levelDiff:Number(q.levelDiff||m.levelDiff||0),team1Level:Number(q.team1Level||m.team1Level||0),team2Level:Number(q.team2Level||m.team2Level||0),
-    flexible:!!(q.flexible||m.isFlexible),fairnessCorrection:!!(q.fairnessCorrection||m.fairnessCorrection),correctionReason:q.correctionReason||m.correctionReason||'',reservationId:q.reservationId||null,reservationLabel:q.reservationLabel||null,reservationMode:q.reservationMode||null
+    flexible:!!(q.flexible||m.isFlexible),fairnessCorrection:!!(q.fairnessCorrection||m.fairnessCorrection),correctionReason:q.correctionReason||m.correctionReason||'',reservationId:q.reservationId||null,reservationLabel:q.reservationLabel||null,reservationMode:q.reservationMode||null,
+    ...(q.partnerReservationId?{partnerReservationId:q.partnerReservationId,partnerReservationLabel:q.partnerReservationLabel}:{})
   };
   const autoHandoffReservation=options.autoHandoffReservation||(q.reservationId?_dailyReservations.find(r=>r.id===q.reservationId)||null:null);
+  const autoHandoffPartnerReservation=options.autoHandoffPartnerReservation||(q.partnerReservationId?_dailyReservations.find(r=>r.id===q.partnerReservationId)||null:null);
   _dailyQueue.splice(idx,1);
   _dailyMarkOperationStarted(options.startedAt||options.operationAt);
   const ids=[m.team1A.id,m.team1B.id,m.team2C.id,m.team2D.id];
@@ -5650,6 +5816,9 @@ function dailyStartQueueItem(queueId,options){
     reservationId:q.reservationId||null,
     reservationLabel:q.reservationLabel||null,
     reservationMode:q.reservationMode||null,
+    ...(q.partnerReservationId?{partnerReservationId:q.partnerReservationId,partnerReservationLabel:q.partnerReservationLabel}:{}),
+    ...(autoHandoffReservation?{autoHandoffReservation:JSON.parse(JSON.stringify(autoHandoffReservation))}:{}),
+    ...(autoHandoffPartnerReservation?{autoHandoffPartnerReservation:JSON.parse(JSON.stringify(autoHandoffPartnerReservation))}:{}),
     previousStatuses,
     autoStarted:!!(options.auto||options.autoHandoffAt),
     // Local completion records its successor on the same court for reload protection.
@@ -5664,8 +5833,7 @@ function dailyStartQueueItem(queueId,options){
       autoHandoffSourceRequestId:options.autoHandoffSourceRequestId||'',
       autoHandoffQueueIndex:Number(options.autoHandoffQueueIndex||idx+1),
       autoHandoffQueue:JSON.parse(JSON.stringify(queueSnapshot)),
-      autoHandoffPlayerStates:JSON.parse(JSON.stringify(autoHandoffPlayerStates)),
-      autoHandoffReservation:autoHandoffReservation?JSON.parse(JSON.stringify(autoHandoffReservation)):null
+      autoHandoffPlayerStates:JSON.parse(JSON.stringify(autoHandoffPlayerStates))
     }:{})
   };
   _dailyMatches.push(startedMatch);
@@ -5679,7 +5847,7 @@ function dailyStartQueueItem(queueId,options){
   });
   _dailyMarkFourCacheDirty();
   if(q.reservationId){
-    _dailyReservations=_dailyReservations.filter(r=>r.id!==q.reservationId);
+    _dailyReservations=_dailyReservations.filter(r=>r.id!==q.reservationId&&r.id!==q.partnerReservationId);
   }
   if(options.syncReplay){
     // 서버가 확정한 연속 투입을 모두 재생한 뒤 queueSync를 받습니다.
@@ -5721,12 +5889,12 @@ function _dailyRenderQueueItem(q,idx,mode){
   const orderLabel=teamMode?`투입순서 ${idx+1}`:`#${idx+1}`;
   const next={match:m,score:q.score,strict:q.strict,label:`${idx+1}순위`,queueIndex:idx};
   const isRestPass=_dailyQueueRestPassActive(q);
-  const restPassBadge=isRestPass?`<span class="daily-queue-badge hold">조금 쉬고 입장</span>`:'';
-  const canStart=!_dailyPaused&&!expected&&!!_dailyAvailableCourt()&&!isRestPass;
+  const restPassBadge=isRestPass?`<span class="daily-queue-badge hold">${esc(_dailyQueueRestPassLabel(q))}</span>`:'';
+  const canStart=!_dailyPaused&&!expected&&!!_dailyAvailableCourt()&&!isRestPass&&_dailyQueueItemStartable(q);
   const badgeText=partnerReserved?'파트너 지정':expected?'예상 대진':reserved?'게임신청':'다음 대진';
   const compactTitle=`${orderLabel} · ${reserved&&!partnerReserved?'신청경기 · ':''}${esc(m.type)}${m.isFlexible?' · 예외':''} · 팀 실력차 ${esc(String(m.levelDiff))}`;
   const playerBtn=(side,pos,p)=>{
-    const locked=_dailyPaused||expected||(reserved&&!urgent);
+    const locked=_dailyPaused||expected||(reserved&&(_dailyCheckinId||!urgent));
     const disabled=locked?'disabled':'';
     const title=expected?'진행 중 경기 종료 후 예상 대진입니다.':locked?'회원 신청 경기는 신청 삭제 후 변경':'이름을 눌러 대기선수로 교체';
     return `<button class="daily-queue-player" type="button" ${disabled} title="${esc(title)}" onclick="dailyPickQueueReplacement('${q.id}','${side}',${pos})">
@@ -5735,7 +5903,7 @@ function _dailyRenderQueueItem(q,idx,mode){
     </button>`;
   };
   const nextPlayerBtn=(side,pos,p)=>{
-    const locked=_dailyPaused||(reserved&&!urgent);
+    const locked=_dailyPaused||(reserved&&(_dailyCheckinId||!urgent));
     const disabled=locked?'disabled':'';
     const title=locked?'회원 신청 경기는 신청 삭제 후 변경':'이름을 눌러 대기선수로 교체';
     return `<button class="daily-next-player" type="button" ${disabled} title="${esc(title)}" onclick="dailyPickQueueReplacement('${q.id}','${side}',${pos})">${esc(p.name)}${p.isGuest?'<span class="guest-badge">G</span>':''}</button>`;
@@ -5945,6 +6113,9 @@ function _dailyPublicEvent(){
       autoHandoffQueue:m.autoHandoffQueue||null,
       autoHandoffPlayerStates:m.autoHandoffPlayerStates||null,
       autoHandoffReservation:m.autoHandoffReservation||null,
+      autoHandoffPartnerReservation:m.autoHandoffPartnerReservation||null,
+      partnerReservationId:m.partnerReservationId||null,
+      partnerReservationLabel:m.partnerReservationLabel||null,
       reservationId:m.reservationId||null,
       reservationLabel:m.reservationLabel||null,
       reservationMode:m.reservationMode||null,
@@ -5975,6 +6146,8 @@ function _dailyPublicEvent(){
       reservationId:q.reservationId||null,
       reservationLabel:q.reservationLabel||null,
       reservationMode:q.reservationMode||null,
+      partnerReservationId:q.partnerReservationId||null,
+      partnerReservationLabel:q.partnerReservationLabel||null,
       reservationAttachedExisting:!!q.reservationAttachedExisting,
       reservationOriginalTeam1Ids:[...(q.reservationOriginalTeam1Ids||[])],
       reservationOriginalTeam2Ids:[...(q.reservationOriginalTeam2Ids||[])],
@@ -5997,11 +6170,14 @@ function _dailyPublicEvent(){
       expected:!!extra
     };
   };
-  // 자동 편성은 목표 수까지, 임원이 직접 짠 대진(manualComposed)은 그 밖에
+  // 자동 편성은 목표 수까지, 직접 짠 대진과 일시정지한 대진은 그 밖에
   // 붙어도 반드시 싣습니다. 예전에는 slice(0,target) 이 잘라내서 방금 짠
   // 대진이 임원 화면에 아예 안 떴습니다(운영자 2026-08-13 "리스트업 해줘").
   let _dailyPublishedAutoQueue=0;
   const next=_dailyQueue.map((q,idx)=>{
+    if(_dailyQueueRestPassActive(q)||(_dailyPublishedAutoQueue>=cap.target&&q?.redrawKeptAtTarget>0&&cap.target>=q.redrawKeptAtTarget)){
+      return queuePayload(q,idx,false);
+    }
     if(q?.manualComposed!==true){
       if(_dailyPublishedAutoQueue>=cap.target)return null;
       _dailyPublishedAutoQueue++;
@@ -6167,11 +6343,12 @@ function dailyCompleteMatch(id,winnerSide,options){
   if(_dailyBlockPaused({...options,action:'경기를 종료'}))return false;
   const operationAt=Number(options.operationAt)||_dailyNow();
   const m=_dailyMatches.find(x=>x.id===id);
-  if(!m||m.completedAt)return false;
+  if(!m||m.completedAt||m.cancelledAt)return false;
   if(options.undoToken)_dailyCaptureCompleteUndo(options.undoToken,options.source||'member-complete');
   if(winnerSide)m.winner=winnerSide;
   const freedCourt=m.court;
   const t1=m.team1.map(_dailyPlayer).filter(Boolean),t2=m.team2.map(_dailyPlayer).filter(Boolean);
+  if(t1.length===2&&t2.length===2&&([...t1,...t2].every(p=>['M','F','남','여'].includes(p.gender))||m.type==='official-manual-match'))_dailySetMatchType(m,t1,t2);
   [...t1,...t2].forEach(p=>{
     p.games=(p.games||0)+1;
     p.typeTrackedGames=(p.typeTrackedGames||0)+1;
@@ -6245,7 +6422,7 @@ async function dailyCancelMatch(id){
 // 취소는 완료와 반대로 games·partnerCount 를 건드리지 않고 경기 전 상태로 되돌립니다.
 // 서버 재생도 이 함수를 씁니다 — 관리자 원본에는 previousStatuses 가 있어
 // 서버보다 정확히 복원할 수 있습니다.
-function _dailyApplyMatchCancel(m,operationAt){
+function _dailyApplyMatchCancel(m,operationAt,restoredReservations){
   if(!m||m.completedAt||m.cancelledAt)return false;
   const at=Number(operationAt)||_dailyNow();
   _dailyRollbackFairOpportunity(m);
@@ -6262,6 +6439,13 @@ function _dailyApplyMatchCancel(m,operationAt){
     p.lastStatusAt=at;
     p.restPausedMs=0;
   });
+  // 새 신청이 있으면 취소한 경기의 신청으로 덮어쓰지 않습니다.
+  for(const row of restoredReservations||[m.autoHandoffReservation,m.autoHandoffPartnerReservation]){
+    if(!row?.id||_dailyReservations.some(r=>r.id===row.id))continue;
+    const ids=_dailyReservationIds(row);
+    if(ids.some(id=>!['wait','rest'].includes(_dailyPlayer(id)?.status))||_dailyReservationPlayerConflict(ids))continue;
+    _dailyReservations.push(JSON.parse(JSON.stringify(row)));
+  }
   m.cancelledAt=at;
   _dailyWaveStarts=Math.max(0,_dailyWaveStarts-1);
   _dailyMarkFourCacheDirty();
@@ -6769,6 +6953,9 @@ async function dailyOperatorStartQueueItem(queueId,options){
       expectedPlayerIds:[..._dailyQueueIds(q)],
       expectedTeam1Ids:[...(q.team1||[])],
       expectedTeam2Ids:[...(q.team2||[])],
+      queueReservationId:q.reservationId||null,queueReservationLabel:q.reservationLabel||null,queueReservationMode:q.reservationMode||null,
+      queuePartnerReservationId:q.partnerReservationId||null,queuePartnerReservationLabel:q.partnerReservationLabel||null,
+      queueManualComposed:q.manualComposed===true,
       source:'system-admin-queue-enter'
     },{action:'다음 대진 투입',tag:'queue-enter'});
     return sent.ok;
@@ -7558,6 +7745,7 @@ function _dailyAdoptServerSnapshot(remote,options){
       flexible:!!m.flexible,
       reservationId:m.reservationId||null,
       reservationLabel:m.reservationLabel||null,
+      reservationMode:m.reservationMode||null,
       autoHandoffAt:Number(m.autoHandoffAt||0),
       autoHandoffExpiresAt:Number(m.autoHandoffExpiresAt||0),
       autoHandoffSource:m.autoHandoffSource||'',
@@ -7568,6 +7756,9 @@ function _dailyAdoptServerSnapshot(remote,options){
       autoHandoffQueue:m.autoHandoffQueue||null,
       autoHandoffPlayerStates:m.autoHandoffPlayerStates||null,
       autoHandoffReservation:m.autoHandoffReservation||null,
+      autoHandoffPartnerReservation:m.autoHandoffPartnerReservation||null,
+      partnerReservationId:m.partnerReservationId||null,
+      partnerReservationLabel:m.partnerReservationLabel||null,
       // 경기 전 상태는 서버에 없습니다. 채택된 경기를 취소하면 대기로 돌아갑니다.
       previousStatuses:{},
       serverAdopted:true,
@@ -8940,6 +9131,8 @@ function _dailyServerQueueResultRequest(result,serverAppliedAt,queueIndex){
     queueType:q.type||'',queueTeamMode:!!q.teamMode,
     queueLevelDiff:Number(q.levelDiff||0),queueTeam1Level:Number(q.team1Level||0),queueTeam2Level:Number(q.team2Level||0),
     queueFlexible:!!q.flexible,queueFairnessCorrection:!!q.fairnessCorrection,queueCorrectionReason:q.correctionReason||'',queueReservationId:q.reservationId||null,queueReservationLabel:q.reservationLabel||null,queueReservationMode:q.reservationMode||null,
+    queuePartnerReservationId:q.partnerReservationId||null,queuePartnerReservationLabel:q.partnerReservationLabel||null,
+    queueManualComposed:q.manualComposed===true,
     createdAt:serverAppliedAt
   };
 }
@@ -8970,6 +9163,8 @@ function _dailyQueueFromServerSyncItem(item){
     reservationId:item?.reservationId||null,
     reservationLabel:item?.reservationLabel||null,
     reservationMode:item?.reservationMode||null,
+    partnerReservationId:item?.partnerReservationId||null,
+    partnerReservationLabel:item?.partnerReservationLabel||null,
     reservationAttachedExisting:!!item?.reservationAttachedExisting,
     reservationOriginalTeam1Ids:[...(item?.reservationOriginalTeam1Ids||[])],
     reservationOriginalTeam2Ids:[...(item?.reservationOriginalTeam2Ids||[])],
@@ -8980,7 +9175,9 @@ function _dailyQueueFromServerSyncItem(item){
     yieldedFromIndex:Number(item?.yieldedFromIndex||0),
     yieldedToIndex:Number(item?.yieldedToIndex||0),
     yieldedSteps:Number(item?.yieldedSteps||0),
-    restPass:item?.restPass&&typeof item.restPass==='object'?JSON.parse(JSON.stringify(item.restPass)):null,
+    restPass:item?.restPass&&typeof item.restPass==='object'
+      ? JSON.parse(JSON.stringify(item.restPass))
+      : (item?.restPass===true ? {officialHold:true} : null),
     restPassText:item?.restPassText||'',
     serverGenerated:!!item?.serverGenerated,
     serverGeneratedAt:Number(item?.serverGeneratedAt||0),
@@ -8996,19 +9193,20 @@ function _dailyQueueFromServerSyncItem(item){
 function _dailyApplyServerQueueSync(req){
   const sync=req?.serverResult?.queueSync;
   if(!sync||!Array.isArray(sync.next))return true;
-  const localTarget=Math.max(0,_dailyQueueCapacity().target);
   const hasRemoteTarget=Number.isFinite(Number(sync.nextTarget));
+  // 재시작 직전의 보류 선수 수로 새 대기표를 자르지 않습니다.
+  const localTarget=Math.max(0,hasRemoteTarget?_dailyQueueTarget():_dailyQueueCapacity().target);
   const remoteTarget=hasRemoteTarget?Math.max(0,Number(sync.nextTarget)):sync.next.length;
   const syncLimit=Math.min(localTarget,remoteTarget);
   const next=[],used=new Set();
-  // 수동 편성(manualComposed)은 목표 수 제한 밖입니다 — 끝에 붙은 수동 대진을
+  // 수동 편성과 일시정지 대진은 목표 수 제한 밖입니다 — 끝에 붙은 수동 대진을
   // 잘라내면 운영자가 짠 대진이 관리자 원본에서 조용히 사라집니다(2026-08-10).
   let autoTaken=0;
   for(const item of sync.next){
     const q=_dailyQueueFromServerSyncItem(item);
     if(!q)return false;
-    if(q.manualComposed!==true){
-      if(autoTaken>=syncLimit)continue;
+    if(q.manualComposed!==true&&!_dailyQueueRestPassActive(q)){
+      if(autoTaken>=syncLimit&&!(q.redrawKeptAtTarget>0&&syncLimit>=q.redrawKeptAtTarget))continue;
       autoTaken++;
     }
     if(!_dailyQueueItemValid(q,used))return false;
@@ -9057,6 +9255,9 @@ function _dailyPrepareServerQueueRequest(req){
       reservationId:req.queueReservationId||null,
       reservationLabel:req.queueReservationLabel||null,
       reservationMode:req.queueReservationMode||null,
+      partnerReservationId:req.queuePartnerReservationId||null,
+      partnerReservationLabel:req.queuePartnerReservationLabel||null,
+      manualComposed:req.queueManualComposed===true,
       strict:!req.queueFlexible,
       score:0,
       serverRestored:true
@@ -9067,6 +9268,13 @@ function _dailyPrepareServerQueueRequest(req){
     idx=desired;
   }else{
     if(queueId)_dailyQueue[idx].id=queueId;
+    if(req.queueManualComposed)_dailyQueue[idx].manualComposed=true;
+    if(req.queueReservationId){
+      Object.assign(_dailyQueue[idx],{
+        reservationId:req.queueReservationId,reservationLabel:req.queueReservationLabel||null,reservationMode:req.queueReservationMode||null,
+        partnerReservationId:req.queuePartnerReservationId||null,partnerReservationLabel:req.queuePartnerReservationLabel||null
+      });
+    }
     const desired=Math.max(0,Math.min(_dailyQueue.length-1,Number(req.expectedQueueIndex||idx+1)-1));
     if(desired!==idx){
       const item=_dailyQueue.splice(idx,1)[0];
@@ -9267,6 +9475,10 @@ function _dailyOfficialRequestError(req){
     if(_dailyOfficialFingerprint(req.expectedPlayerIds)!==_dailyOfficialFingerprint(ids))return '다음 대진 선수가 이미 바뀌었습니다.';
     if(!Array.isArray(req.expectedTeam1Ids)||req.expectedTeam1Ids.length!==2||!Array.isArray(req.expectedTeam2Ids)||req.expectedTeam2Ids.length!==2)return '다음 대진 팀 구성을 다시 확인해야 합니다.';
     if(_dailyOfficialTeamFingerprint(req.expectedTeam1Ids,req.expectedTeam2Ids)!==_dailyOfficialTeamFingerprint(q.team1,q.team2))return '다음 대진 팀 구성이 이미 바뀌었습니다.';
+    if(req.serverAppliedAt&&req.allowFreeMove===true){
+      const target=Number(req.targetQueueIndex);
+      return Number.isInteger(target)&&target>=1&&target<=_dailyQueue.length&&target!==idx+1?'':'옮길 수 있는 순번이 아닙니다.';
+    }
     const info=_dailyQueueStartInfo(idx);
     const hasExpectedCue=Object.prototype.hasOwnProperty.call(req,'expectedCueState');
     const expectedFree=req.expectedCueState==='free';
@@ -9483,7 +9695,7 @@ function _dailyApplyAdminOperation(req){
   if(req.type==='official-court-cancel'){
     const matchId=String(result.courtCancel?.matchId||req.matchId||'');
     const m=_dailyMatches.find(x=>x.id===matchId);
-    return _dailyApplyMatchCancel(m,at);
+    return _dailyApplyMatchCancel(m,at,result.courtCancel?.restoredReservations||[]);
   }
   if(req.type==='official-player-remove'){
     const id=String(result.playerRemove?.playerId||req.playerId||'');
@@ -9542,8 +9754,9 @@ function _dailyApplyAdminOperation(req){
     if(!info?.matchId||_dailyMatches.some(x=>x.id===info.matchId))return false;
     const ids=(info.playerIds||[]).map(String);
     const selected=ids.map(_dailyPlayer).filter(Boolean);
-    if(selected.length!==4)return false;
     const idSet=new Set(ids);
+    if(selected.length!==4||idSet.size!==4||selected.some(p=>p.currentMatchId||p.registrationCancelled))return false;
+    if(_dailyActiveMatches().some(m=>Number(m.court)===Number(info.court)||_dailyMatchPlayers(m).some(p=>idSet.has(p.id))))return false;
     ids.forEach(pid=>_dailyCancelReservationsForPlayer(pid,'경기 등록으로 게임신청이 정리됐습니다.','admin-manual-active'));
     _dailyQueue=_dailyQueue.filter(q=>!_dailyQueueIds(q).some(id=>idSet.has(id)));
     const previousStatuses={};
@@ -9554,13 +9767,15 @@ function _dailyApplyAdminOperation(req){
       id:info.matchId,seq,court:Number(info.court)||1,
       startedAt:at,endAt:Number(info.endAt)||at+(Number(info.expectedMinutes)||DAILY_MATCH_MINUTES)*60000,
       pointSystem:Number(info.pointSystem)===21?21:25,
-      type:'자율',levelDiff:0,
+      type:info.matchType||_dailyQueueType(selected.slice(0,2),selected.slice(2)),levelDiff:0,
       expectedMinutes:Number(info.expectedMinutes)||DAILY_MATCH_MINUTES,durationMin:Number(info.expectedMinutes)||DAILY_MATCH_MINUTES,
       team1:ids.slice(0,2),team2:ids.slice(2,4),teamMode:false,
-      fourKey:_dailyFourKey(selected),flexible:false,
+      fourKey:_dailyFourKey(selected),
       reservationId:null,reservationLabel:info.label||'자율게임',
       previousStatuses,manualStarted:true,transitionStarted:info.transition===true
     };
+    match.flexible=match.type==='예외';
+    match.strict=!match.flexible;
     _dailyMatches.push(match);
     _dailyApplyFairOpportunity(match);
     selected.forEach(p=>{p.status='playing';p.currentMatchId=info.matchId;p.afterMatchStatus=null;p.lastStatusAt=at;});
@@ -9574,17 +9789,18 @@ function _dailyApplyAdminOperation(req){
   }
   if(req.type==='official-queue-delete'){
     const queueId=String(result.queueDelete?.queueId||req.queueId||'');
-    const reservationId=String(result.queueDelete?.reservationId||'');
+    const reservationIds=[result.queueDelete?.reservationId,result.queueDelete?.partnerReservationId].filter(Boolean).map(String);
     const before=_dailyQueue.length;
     _dailyQueue=_dailyQueue.filter(q=>String(q.id)!==queueId);
-    if(reservationId){
-      _dailyReservations=_dailyReservations.filter(r=>String(r.id)!==reservationId);
+    if(reservationIds.length){
+      _dailyReservations=_dailyReservations.filter(r=>!reservationIds.includes(String(r.id)));
     }
     _dailyEmergencyEditQueueId=null;
     _dailyNext=null;
-    return _dailyQueue.length<before||!!reservationId;
+    return _dailyQueue.length<before||reservationIds.length>0;
   }
   if(req.type==='official-queue-regenerate'){
+    if(result.queueRegenerate?.unchanged)return true;
     // 서버가 새로 짠 대기표는 queueSync 로 통째로 내려옵니다. 여기서는 자리만 비웁니다.
     const queueId=String(result.queueRegenerate?.queueId||req.queueId||'');
     _dailyQueue=_dailyQueue.filter(q=>String(q.id)!==queueId);
@@ -9690,6 +9906,7 @@ function _dailyStartServerAutoEnter(req,options){
     autoHandoffQueue:auto.queue||null,
     autoHandoffPlayerStates:auto.playerStates||null,
     autoHandoffReservation:auto.reservation||null,
+    autoHandoffPartnerReservation:auto.partnerReservation||null,
     syncReplay:true
   });
 }
@@ -9736,8 +9953,10 @@ function _dailyApplyOfficialActiveYield(req){
   _dailyRollbackFairOpportunity(m);
   m.cancelledAt=operationAt;
   m.cancelReason=drainingCourtClosed?'club-official-draining-court-close':'club-official-active-yield';
-  if(result.deferredReservation&&!_dailyReservations.some(r=>String(r.id)===String(result.deferredReservation.id))){
-    _dailyReservations.push(JSON.parse(JSON.stringify(result.deferredReservation)));
+  for(const reservation of [result.deferredReservation,result.deferredPartnerReservation]){
+    if(reservation?.id&&!_dailyReservations.some(r=>String(r.id)===String(reservation.id))){
+      _dailyReservations.push(JSON.parse(JSON.stringify(reservation)));
+    }
   }
   if(!drainingCourtClosed){
     const deferredBeforeStart=_dailyServerQueueResultRequest(result.deferred,operationAt,Number(result.deferred.queueIndex||1)+1);
@@ -9939,13 +10158,24 @@ function dailyProcessCheckinRequests(){
           return;
         }
         if(req.type==='official-queue-add'){
+          if(req.serverAppliedAt){
+            const ids=new Set([...(req.team1Ids||[]),...(req.team2Ids||[])]);
+            _dailyReservations=_dailyReservations.filter(r=>!_dailyReservationIds(r).some(id=>ids.has(id)));
+          }
           // 서버가 대기표 전체(queueSync)를 실어 보내므로 finishOfficial 이 그대로
           // 반영합니다. 수동 편성 대진은 그 안에 manualComposed 로 표시되어 옵니다.
           finishOfficial(req,true,'',true);
           return;
         }
         if(req.type==='official-queue-replace'){
-          // 서버가 고른 교체 결과를 관리자 원본 대기표에도 그대로 반영합니다.
+          // 선택한 선수가 다른 대진에 있으면 그 대진도 서버에서 함께 바뀝니다.
+          if(req.serverAppliedAt&&req.inPlayerId){
+            _dailyReservations=_dailyReservations.filter(r=>!_dailyReservationIds(r).includes(req.inPlayerId));
+          }
+          if(req.serverAppliedAt&&Array.isArray(req.serverResult?.queueSync?.next)){
+            finishOfficial(req,true,'',true);
+            return;
+          }
           const q=_dailyQueue.find(item=>String(item.id)===String(req.queueId));
           const inId=String(req.serverResult?.replacedInId||req.replacedInId||'');
           const outId=String(req.outPlayerId||'');
@@ -9959,7 +10189,11 @@ function dailyProcessCheckinRequests(){
           return;
         }
         if(req.type==='official-queue-hold'||req.type==='official-queue-resume'){
-          // 임원이 누른 일시정지/재시작을 관리자 원본 대기표에도 그대로 반영합니다.
+          // 보류와 동시에 새 대진이 만들어지거나 재시작과 동시에 입장할 수 있습니다.
+          if(req.serverAppliedAt&&Array.isArray(req.serverResult?.queueSync?.next)){
+            finishOfficial(req,true,'',true);
+            return;
+          }
           const q=_dailyQueue.find(item=>String(item.id)===String(req.queueId));
           if(!q){finishOfficial(req,false,'일시정지할 다음 대진을 찾지 못했습니다.');return;}
           if(req.type==='official-queue-hold'){
@@ -9981,6 +10215,7 @@ function dailyProcessCheckinRequests(){
             strict:true,
             yieldedBy:req.actorPlayerId,
             targetQueueIndex:req.targetQueueIndex,
+            allowFreeMove:!!req.serverAppliedAt&&req.allowFreeMove===true,
             clearRestPass:true,
             expectedCueState:req.expectedCueState||'',
             expectedTargetCourt:req.expectedTargetCourt||null,
@@ -11453,7 +11688,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.819&from=daily';
+  location.href='team.html?v=1.10.820&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}
@@ -12895,7 +13130,7 @@ function _participationSlotStats(participants,settings,counts){
     femaleTargetSlots,femaleActualSlots,parityAdjustment,avoidableUnderSlots,avoidableOverSlots};
 }
 
-function formTeams(four,teamMode,type,maxLD,allowPartnerSplit){
+function formTeams(four,teamMode,type,maxLD,allowPartnerSplit,avoidKey){
   const combos=[[0,1,2,3],[0,2,1,3],[0,3,1,2]];
   let best=null,bestScore=Infinity;
 
@@ -12933,6 +13168,7 @@ function formTeams(four,teamMode,type,maxLD,allowPartnerSplit){
     const t1=[four[combo[0]],four[combo[1]]],t2=[four[combo[2]],four[combo[3]]];
     // 파트너 같은팀 강제
     if(!isValidCombo(t1,t2)) continue;
+    if(avoidKey&&_dailyExactKey(t1,t2)===avoidKey)continue;
     if(teamMode){if(t1[0].team!==t1[1].team||t2[0].team!==t2[1].team||t1[0].team===t2[0].team)continue;}
     if(!teamMode&&(type==='any'||type==='mixed')){
       const totalF=four.filter(p=>p.gender==='F').length;
@@ -12942,7 +13178,7 @@ function formTeams(four,teamMode,type,maxLD,allowPartnerSplit){
       if(totalF!==0&&totalF!==2&&totalF!==4)continue;
     }
     const ld=Math.abs((effLevel(t1[0])+effLevel(t1[1]))-(effLevel(t2[0])+effLevel(t2[1])));
-    if(ld>maxLD)continue;
+    if(ld>maxLD+1e-9)continue;
     const balance=_dailyPairBalance(t1,t2);
     if(maxLD<=DAILY_TEAM_DIFF_LIMIT&&!balance.allowed)continue;
     let score=_dailyTeamDiffPenalty(Math.max(ld,balance.adjustedDiff)); // 합산 차이와 불리한 파트너 격차를 함께 평가

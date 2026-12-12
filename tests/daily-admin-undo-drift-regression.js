@@ -7,12 +7,18 @@ function fn(name){const start=source.indexOf('function '+name+'(');assert(start>
 // Compare the actual client capacity with the actual server policy across pool sizes.
 const server=fs.readFileSync(path.join(__dirname,'../functions/daily-server-matchmaker.js'),'utf8');
 const start=server.indexOf('function desiredNextTarget('),end=server.indexOf('\nfunction ',start+1);
-const c={number:(v,d)=>Number.isFinite(Number(v))?Number(v):d,_dailyReservations:[],_dailyEligible:()=>Array(c.waiting).fill({}),_dailyQueueTarget:()=>c.courts};
+const c={number:(v,d)=>Number.isFinite(Number(v))?Number(v):d,_dailyReservations:[],_dailyEligible:()=>Array(c.waiting).fill({}),_dailyQueueTarget:()=>c.courts,
+ _dailyQueue:[],_dailyQueueIds:q=>[...q.team1,...q.team2],_dailyFreeCourts:()=>Array(c.free||0)};
 vm.createContext(c);vm.runInContext(fn('_dailyQueueCapacity')+'\n'+server.slice(start,end),c);
 for(const courts of [1,2,3,4])for(let waiting=0;waiting<=36;waiting++)for(const reservation of [false,true]){
  c.courts=courts;c.waiting=waiting;c._dailyReservations=reservation?[{id:'r'}]:[];
  const s={event:{courts,queuePolicy:{official:courts}},reservations:c._dailyReservations};
  assert.equal(c._dailyQueueCapacity().target,c.desiredNextTarget(s,waiting),`capacity drift ${courts}/${waiting}/${reservation}`);
+ for(let free=1;free<=courts;free++){
+  c.free=free;
+  assert.equal(c._dailyQueueCapacity().target,c.desiredNextTarget(s,waiting,free>=2?free:0),`capacity drift ${courts}/${waiting}/${reservation}/${free}`);
+ }
+ c.free=0;
 }
 const players=Array.from({length:9},(_,i)=>({id:'p'+i,status:i<8?'playing':'wait'}));
 const matches=[{id:'m1',team1:['p0','p1'],team2:['p2','p3']},{id:'m2',team1:['p4','p5'],team2:['p6','p7']}];
@@ -24,7 +30,7 @@ function currentKeys(m){assert.equal(c._dailyMatchFourKey(m),c._dailyFourKey([..
 currentKeys(matches[0]);assert(!matches[0].fourKey.includes('p0'));
 c._dailyApplyActiveReplaceLocal(matches[0],'p1','p4',102);matches.forEach(currentKeys);
 assert(matches[1].fourKey.includes('p1'));assert(!matches[1].fourKey.includes('p4'));
-console.log('PASS actual client/server queue capacity parity (296 cases), substitution and both swapped match history keys');
+console.log('PASS actual client/server queue capacity parity (1036 cases), substitution and both swapped match history keys');
 // Exercise the actual replay dispatcher: guard must include the final queueSync.
 const replay={_dailyCheckinApplying:false,_dailyCheckinNeedsPublish:false,_dailyAutoAssign:true,_dailyPaused:false,_dailyServerRevision:0,_dailyServerLastRequestId:'',_dailyServerReconcileError:'',_dailyOfficialInviteHash:'hash',_dailyLastCompleteUndo:null,
  _dailyNow:()=>200,_dailyServerOperationAlreadyApplied:()=>false,_dailyPrepareServerQueueRequest:()=>true,_dailyOfficialRequestError:()=>'',_dailyApplyServerAutoEntries:()=>true,_dailyStartServerAutoEnter:()=>true,_dailyCheckinRequestRef:()=>null,

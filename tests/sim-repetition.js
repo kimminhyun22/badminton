@@ -5,7 +5,7 @@
 // 개입(수동 편성·순서 변경 등)은 넣지 않는다 — 엔진의 순수 자동 성능을 본다.
 const crypto = require('crypto');
 const path = require('path');
-const REPO = '/Users/gimminhyeon/Documents/Codex/2026-06-09/new-chat-2/badminton';
+const REPO = path.resolve(__dirname,'..');
 const {canonicalJson, issueOfficialGrant, refreshEvent} = require(path.join(REPO,'functions/daily-official-engine'));
 const {replenishPrepared} = require(path.join(REPO,'functions/daily-server-matchmaker'));
 const {applyCommandTransaction} = require(path.join(REPO,'functions/daily-official-command'));
@@ -15,8 +15,9 @@ const MATCH_MIN = 15;
 const COURTS = parseInt(process.argv[2]||'4',10);
 const HEADCOUNT = parseInt(process.env.HEADCOUNT||'32',10);
 const WAVES  = parseInt(process.argv[3]||'12',10);
-const CHECKIN_ID='DSIM32', CLIENT_ID='sim32_client';
-const SECRET='sim32-secret-string-at-least-32-bytes!!';
+const CHECKIN_ID = crypto.randomBytes(4).toString('hex').toUpperCase();
+const CLIENT_ID = 'fixture_' + crypto.randomBytes(10).toString('hex');
+const SECRET = crypto.randomBytes(32).toString('hex');
 const ACTOR='운영임원';
 
 // 28명 시뮬과 같은 방식: 클럽 실분포의 성별·급수 비율을 유지한 32명.

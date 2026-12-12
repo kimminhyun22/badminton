@@ -239,6 +239,21 @@ function teamShape(players){
   return female === 0 ? '남복' : female === 2 ? '여복' : '혼복';
 }
 
+function lineupType(team1, team2){
+  if(team1.length !== 2 || team2.length !== 2)return '예외';
+  const first = teamShape(team1);
+  return first === teamShape(team2) ? first : '예외';
+}
+
+// 이미 열려 있던 구버전 화면은 이 필드를 보내지 않습니다. 빈 문자열은
+// 교체를 확인하는 시점에 그 선수가 아직 대기 중이었다는 명시적 조건입니다.
+function incomingMatchChanged(session, request, player){
+  if(!Object.prototype.hasOwnProperty.call(request, 'expectedInMatchId'))return false;
+  const active = session.event.active.find(match=>activePlayerIds(match).includes(text(player.id)));
+  const expected = text(request.expectedInMatchId);
+  return text(active?.id) !== expected || text(player.currentMatchId) !== expected;
+}
+
 function partnerGap(players){
   return players.length === 2 ? Math.abs(effectiveLevel(players[0]) - effectiveLevel(players[1])) : Infinity;
 }
@@ -316,7 +331,7 @@ function writePreparedTeams(session, item, team1Ids, team2Ids, metrics){
   if(team1.length !== 2 || team2.length !== 2)return false;
   const team1Level = metrics?.team1Level ?? Math.round(teamLevel(team1) * 10) / 10;
   const team2Level = metrics?.team2Level ?? Math.round(teamLevel(team2) * 10) / 10;
-  const type = metrics?.type || (teamShape(team1) === teamShape(team2) ? teamShape(team1) : '예외');
+  const type = metrics?.type || lineupType(team1, team2);
   item.t1Ids = [...team1Ids];
   item.t2Ids = [...team2Ids];
   item.team1 = [...team1Ids];
@@ -396,6 +411,16 @@ function attachPartnerToPrepared(session, reservation){
 function detachPartnerFromPrepared(session, reservationId){
   ['next','expected','serverStandby'].forEach(key=>{
     session.event[key] = session.event[key].filter(item=>{
+      // 두 쌍이 상대인 경기에서 한 쌍만 해제하면 다른 쌍의 자리와 신청은 유지합니다.
+      if(item?.partnerReservationId && lineupReservationIds(item).includes(reservationId)){
+        if(text(item.reservationId) === reservationId){
+          item.reservationId = item.partnerReservationId;
+          item.reservationLabel = item.partnerReservationLabel || '';
+        }
+        delete item.partnerReservationId;
+        delete item.partnerReservationLabel;
+        return true;
+      }
       if(text(item?.reservationId) !== reservationId)return true;
       if(item.reservationAttachedExisting){
         const originalTeam1 = (item.reservationOriginalTeam1Ids || []).map(text).filter(Boolean);
@@ -621,6 +646,7 @@ function operationalFingerprint(session){
     team1:queueTeam1Ids(item),
     team2:queueTeam2Ids(item),
     reservationId:text(item?.reservationId),
+    ...(item?.partnerReservationId ? {partnerReservationId:text(item.partnerReservationId)} : {}),
     restPass:item?.restPass || null
   }));
   const next = prepared(session.event?.next);
@@ -760,15 +786,23 @@ function preparedLocations(session){
   return rows;
 }
 
+function lineupReservationIds(item){
+  return [item?.reservationId, item?.partnerReservationId].map(text).filter(Boolean);
+}
+
+function unlinkLineupReservations(session, item){
+  const ids = lineupReservationIds(item);
+  if(ids.length)session.reservations = session.reservations.filter(row=>!ids.includes(text(row?.id)));
+}
+
 function clearPreparedReservation(session, item, options = {}){
-  const reservationId = text(item?.reservationId);
-  if(reservationId && !options.preserveReservation){
-    session.reservations = session.reservations.filter(row=>text(row?.id) !== reservationId);
-  }
+  if(!options.preserveReservation)unlinkLineupReservations(session, item);
   [
     'reservationId',
     'reservationLabel',
     'reservationMode',
+    'partnerReservationId',
+    'partnerReservationLabel',
     'reservationAttachedExisting',
     'reservationOriginalTeam1Ids',
     'reservationOriginalTeam2Ids'
@@ -777,10 +811,20 @@ function clearPreparedReservation(session, item, options = {}){
 
 function removePlayerReservations(session, playerId){
   const targetId = text(playerId);
-  session.reservations = session.reservations.filter(item=>{
-    const ids = [...(item?.team1 || []), ...(item?.team2 || [])].map(text);
-    return !ids.includes(targetId);
-  });
+  const removed = new Set(session.reservations.filter(row=>reservationIds(row).includes(targetId)).map(row=>text(row.id)));
+  if(!removed.size)return;
+  session.reservations = session.reservations.filter(row=>!removed.has(text(row?.id)));
+  for(const {item} of preparedLocations(session)){
+    if(!lineupReservationIds(item).some(id=>removed.has(id)))continue;
+    const ids = lineupReservationIds(item);
+    const remaining = session.reservations.find(row=>ids.includes(text(row?.id)));
+    clearPreparedReservation(session, item, {preserveReservation:true});
+    if(remaining){
+      item.reservationId = remaining.id;
+      item.reservationLabel = remaining.label || '';
+      item.reservationMode = remaining.mode || 'pair';
+    }
+  }
 }
 
 function replacementSourceRows(session, target){
@@ -801,7 +845,7 @@ function replacementSourceRows(session, target){
 }
 
 function clearUnavailableRestPass(item, playerId){
-  if(!item?.restPass)return;
+  if(!item?.restPass || item.restPass.officialHold)return;
   const ownerId = typeof item.restPass === 'object' ? text(item.restPass.playerId) : '';
   if(ownerId && ownerId !== text(playerId))return;
   item.restPass = false;
@@ -813,10 +857,10 @@ function recordLineupChange(session, at, stage, item, queueIndex, outId, inId, a
     playerById(session, outId), playerById(session, inId), automatic, id=>playerById(session, id), previousIds, outWaitMs);
 }
 
-function repairPreparedForUnavailablePlayer(session, playerId, now){
+function repairPreparedForUnavailablePlayer(session, playerId, now, protectedItem = null){
   const targetId = text(playerId);
   const locations = preparedLocations(session);
-  const target = locations.find(row=>queuePlayerIds(row.item).includes(targetId));
+  const target = locations.find(row=>row.item !== protectedItem && queuePlayerIds(row.item).includes(targetId));
   if(!target){
     removePlayerReservations(session, targetId);
     return {found:false, keptThree:false, queueRemoved:false};
@@ -845,6 +889,7 @@ function repairPreparedForUnavailablePlayer(session, playerId, now){
     candidates.push({player, source:'free', sourcePenalty:0, sourceRow:null});
   });
   replacementSourceRows(session, target).forEach(sourceRow=>{
+    if(sourceRow.item === protectedItem)return;
     const sourceIds = queuePlayerIds(sourceRow.item);
     if(sourceIds.some(id=>retainedIds.includes(id)))return;
     sourceIds.forEach(id=>{
@@ -888,16 +933,13 @@ function repairPreparedForUnavailablePlayer(session, playerId, now){
   });
 
   locations.forEach(row=>{
-    if(row.item === target.item || !queuePlayerIds(row.item).includes(targetId))return;
-    const rowReservation = session.reservations.find(item=>text(item?.id) === text(row.item?.reservationId));
-    const preserveReservation = !!(rowReservation && !reservationIds(rowReservation).includes(targetId));
-    clearPreparedReservation(session, row.item, {preserveReservation});
+    if(row.item === protectedItem || row.item === target.item || !queuePlayerIds(row.item).includes(targetId))return;
     session.event[row.key] = session.event[row.key].filter(item=>item !== row.item);
   });
-  const targetReservation = session.reservations.find(item=>text(item?.id) === text(target.item?.reservationId));
-  const preserveTargetReservation = !!(targetReservation && !reservationIds(targetReservation).includes(targetId));
-  if(!preserveTargetReservation)clearPreparedReservation(session, target.item);
   removePlayerReservations(session, targetId);
+  const targetReservation = session.reservations.find(item=>text(item?.id) === text(target.item?.reservationId));
+  const preserveTargetReservation = !!targetReservation;
+  if(!preserveTargetReservation)clearPreparedReservation(session, target.item);
 
   if(!best){
     session.event[target.key] = session.event[target.key].filter(item=>item !== target.item);
@@ -989,7 +1031,7 @@ function trimAutomaticPreparedToTarget(session){
   let automatic = 0;
   let released = 0;
   event.next = (event.next || []).filter(item=>{
-    if(item?.manualComposed === true)return true;
+    if(item?.manualComposed === true || item?.restPass || item?.reservationId)return true;
     if(automatic++ < target)return true;
     released++;
     return false;
@@ -1010,7 +1052,7 @@ function refreshEvent(session, now){
   });
   event.active.sort((a,b)=>number(a.court)-number(b.court));
 
-  const activeSorted = event.active.slice().sort((a,b)=>{
+  const activeSorted = event.active.filter(match=>courtPlan.operating.includes(number(match.court))).sort((a,b)=>{
     const transition = Number(!!a.transitionStarted) - Number(!!b.transitionStarted);
     if(transition)return transition;
     return timerInfo(a, timerNow).endAt - timerInfo(b, timerNow).endAt || number(a.court) - number(b.court);
@@ -1032,7 +1074,7 @@ function refreshEvent(session, now){
       return;
     }
     const restPass = !!item.restPass;
-    if(restPass && usable < freeCourts.length){
+    if(restPass){
       const officialHold = typeof item.restPass === 'object' && !!item.restPass.officialHold;
       item.cueState = 'hold';
       item.cue = officialHold ? '일시정지' : '조금 쉬고';
@@ -1657,6 +1699,7 @@ function autoEnterResult(match){
     source:text(match.autoHandoffSource),
     sourceMatchId:text(match.autoHandoffSourceMatchId),
     reservation:match.autoHandoffReservation || null,
+    ...(match.autoHandoffPartnerReservation ? {partnerReservation:match.autoHandoffPartnerReservation} : {}),
     playerStates:match.autoHandoffPlayerStates || []
   };
 }
@@ -1686,6 +1729,9 @@ function startPreparedItem(session, item, index, court, now, requestId, options 
   const names = list=>list.map(id=>playerById(session, id)?.name || '선수');
   const reservation = item.reservationId
     ? session.reservations.find(row=>text(row?.id) === text(item.reservationId)) || null
+    : null;
+  const partnerReservation = item.partnerReservationId
+    ? session.reservations.find(row=>text(row?.id) === text(item.partnerReservationId))
     : null;
   const queueSnapshot = preparedQueueItem(item);
   const playerStates = ids.map(id=>{
@@ -1725,6 +1771,11 @@ function startPreparedItem(session, item, index, court, now, requestId, options 
     reservationId:item.reservationId || null,
     reservationLabel:item.reservationLabel || reservation?.label || null,
     reservationMode:item.reservationMode || reservation?.mode || null,
+    ...(partnerReservation ? {
+      partnerReservationId:partnerReservation.id,
+      partnerReservationLabel:partnerReservation.label || '',
+      autoHandoffPartnerReservation:clone(partnerReservation)
+    } : {}),
     fairnessCorrection:!!item.fairnessCorrection,
     correctionReason:item.correctionReason || '',
     serverStartedBy:options.actorPlayerId || '',
@@ -1739,8 +1790,8 @@ function startPreparedItem(session, item, index, court, now, requestId, options 
     match.autoHandoffQueueIndex = number(options.queueIndex, index + 1);
     match.autoHandoffQueue = queueSnapshot;
     match.autoHandoffPlayerStates = playerStates;
-    if(reservation)match.autoHandoffReservation = clone(reservation);
   }
+  if(reservation)match.autoHandoffReservation = clone(reservation);
   event.active.push(match);
   applyFairOpportunity(session, match);
   ids.forEach(id=>{
@@ -1753,7 +1804,7 @@ function startPreparedItem(session, item, index, court, now, requestId, options 
     player.lastStatusAt = now;
     player.restPausedMs = 0;
   });
-  if(item.reservationId)session.reservations = session.reservations.filter(row=>text(row.id) !== text(item.reservationId));
+  unlinkLineupReservations(session, item);
   delete runtime.holds[text(court)];
   promotePrepared(session);
   refreshEvent(session, now);
@@ -1814,6 +1865,12 @@ function applyComplete(session, request, now, requestId, operation){
   const autoHandoffEnabled = session.capabilities?.officialAutoHandoffV1 === true;
   const team1 = queueTeam1Ids(match).map(id=>playerById(session,id)).filter(Boolean);
   const team2 = queueTeam2Ids(match).map(id=>playerById(session,id)).filter(Boolean);
+  // 구버전 등록·교체 후 종목이 갱신되지 않은 경기도 실제로 뛴 두 팀으로 집계합니다.
+  const completeRoster = team1.length === 2 && team2.length === 2
+    && [...team1,...team2].every(p=>['M','F','남','여'].includes(p.gender));
+  if(!(match.teamMode && match.type === '보정') && (completeRoster || match.type === 'official-manual-match')){
+    match.type = lineupType(team1,team2);
+  }
   event.active.splice(index, 1);
   activePlayerIds(match).forEach(id=>{
     const player = playerById(session, id);
@@ -1891,6 +1948,7 @@ function applyComplete(session, request, now, requestId, operation){
         expiresAt:autoEntered.autoHandoffExpiresAt,
         sourceMatchId:text(match.id),
         reservation:autoEntered.autoHandoffReservation || null,
+        ...(autoEntered.autoHandoffPartnerReservation ? {partnerReservation:autoEntered.autoHandoffPartnerReservation} : {}),
         playerStates:autoEntered.autoHandoffPlayerStates || []
       }}:{})
     };
@@ -1937,6 +1995,22 @@ function applyQueueEnter(session, request, now, requestId){
   }) ? '' : '입장할 다음 대진 상태가 이미 바뀌었습니다.';
 }
 
+function restoreMatchReservations(session, match){
+  const restored = [];
+  for(const row of [match.autoHandoffReservation, match.autoHandoffPartnerReservation]){
+    if(!row?.id)continue;
+    const ids = reservationIds(row);
+    if(ids.some(id=>{
+      const player = playerById(session,id);
+      return !player || !['wait','rest'].includes(normalizeStatus(player.status));
+    }))continue;
+    if(session.reservations.some(other=>text(other.id) === text(row.id) || reservationIds(other).some(id=>ids.includes(id))))continue;
+    session.reservations.push(clone(row));
+    restored.push(row);
+  }
+  return restored;
+}
+
 function applyActiveYield(session, request, now, requestId, operation){
   refreshEvent(session, now);
   const event = session.event;
@@ -1966,6 +2040,16 @@ function applyActiveYield(session, request, now, requestId, operation){
   if(queuePlayerIds(deferred).length !== 4 || idsFingerprint(queuePlayerIds(deferred)) !== idsFingerprint(ids)){
     return '방금 자동 투입된 대진 정보를 복원하지 못했습니다.';
   }
+  // 방금 경기 중이던 선수를 다음 경기에 미리 예약할 수 있습니다. 그 대진을
+  // 지우거나 두 줄에 중복 복원하지 않고, 임원이 먼저 예약을 정리하도록 합니다.
+  if(event.next.some(item=>queuePlayerIds(item).some(id=>ids.includes(id)))){
+    return '이미 다음 대진에 예약된 선수가 있습니다. 겹치는 대진을 먼저 정리해 주세요.';
+  }
+  const snapshots = [match.autoHandoffReservation, match.autoHandoffPartnerReservation].filter(Boolean);
+  if(snapshots.some(row=>session.reservations.some(other=>text(row.id)!==text(other.id)
+    && reservationIds(row).some(id=>reservationIds(other).includes(id))))){
+    return '새 파트너 신청과 겹칩니다. 신청을 먼저 정리해 주세요.';
+  }
   const court = number(match.court || request.court);
   const closingCourt = !normalizeCourtPlan(event).operating.includes(court);
   const savedStateRows = Array.isArray(match.autoHandoffPlayerStates) ? match.autoHandoffPlayerStates : [];
@@ -1983,8 +2067,9 @@ function applyActiveYield(session, request, now, requestId, operation){
     if(Object.prototype.hasOwnProperty.call(saved,'waitFrom'))player.waitFrom=saved.waitFrom;
     if(Object.prototype.hasOwnProperty.call(saved,'lastStatusAt'))player.lastStatusAt=saved.lastStatusAt;
   });
-  if(match.autoHandoffReservation && !session.reservations.some(row=>text(row.id) === text(match.autoHandoffReservation.id))){
-    session.reservations.push(clone(match.autoHandoffReservation));
+  restoreMatchReservations(session, match);
+  for(const key of ['expected','serverStandby']){
+    event[key] = event[key].filter(item=>!queuePlayerIds(item).some(id=>ids.includes(id)));
   }
   deferred.yieldedAt=now;
   deferred.yieldedBy=request.actorPlayerId;
@@ -2014,6 +2099,7 @@ function applyActiveYield(session, request, now, requestId, operation){
         court,
         deferred:queueResult(deferred,deferredIndex+1),
         deferredReservation:match.autoHandoffReservation || null,
+        ...(match.autoHandoffPartnerReservation ? {deferredPartnerReservation:match.autoHandoffPartnerReservation} : {}),
         autoEntered:false,
         drainingCourtClosed:{court,targetCourts}
       };
@@ -2044,6 +2130,7 @@ function applyActiveYield(session, request, now, requestId, operation){
       court,
       deferred:queueResult(deferred,deferredIndex+1),
       deferredReservation:match.autoHandoffReservation || null,
+      ...(match.autoHandoffPartnerReservation ? {deferredPartnerReservation:match.autoHandoffPartnerReservation} : {}),
       autoEntered:true,
       autoEnter:{
         ...queueResult(autoEntered.autoHandoffQueue,autoEntered.autoHandoffQueueIndex),
@@ -2056,6 +2143,7 @@ function applyActiveYield(session, request, now, requestId, operation){
         expiresAt:autoEntered.autoHandoffExpiresAt,
         sourceMatchId:text(match.id),
         reservation:autoEntered.autoHandoffReservation || null,
+        ...(autoEntered.autoHandoffPartnerReservation ? {partnerReservation:autoEntered.autoHandoffPartnerReservation} : {}),
         playerStates:autoEntered.autoHandoffPlayerStates || []
       }
     };
@@ -2079,7 +2167,7 @@ function applyQueueYield(session, request, now){
   const target = freeMove && Object.prototype.hasOwnProperty.call(request, 'targetQueueIndex')
     ? number(request.targetQueueIndex)
     : index + 2;
-  if(target < 1 || target > list.length)return '옮길 수 있는 순번이 아닙니다.';
+  if(!Number.isInteger(target) || target < 1 || target > list.length)return '옮길 수 있는 순번이 아닙니다.';
   if(!freeMove){
     if(target > list.length)return '뒤에 보낼 다음 대진이 없습니다.';
     if(Object.prototype.hasOwnProperty.call(request, 'targetQueueIndex') && number(request.targetQueueIndex) !== target){
@@ -2102,9 +2190,12 @@ function applyQueueYield(session, request, now){
   item.yieldedFromIndex = index + 1;
   item.yieldedToIndex = target;
   item.yieldedSteps = Math.abs(target - (index + 1));
-  item.restPass = false;
-  item.restPassText = '';
+  if(!freeMove && !item.restPass?.officialHold){
+    item.restPass = false;
+    item.restPassText = '';
+  }
   list.splice(target - 1, 0, item);
+  lineupHistory.markRetainedOverflow(list, number(session.event.nextTarget));
   refreshEvent(session, now);
   return '';
 }
@@ -2134,6 +2225,7 @@ function applyQueueResume(session, request, now){
   if(idsFingerprint(request.expectedPlayerIds) !== idsFingerprint(queuePlayerIds(item)))return '다음 대진 선수가 이미 바뀌었습니다.';
   item.restPass = false;
   item.restPassText = '';
+  lineupHistory.markRetainedOverflow(list, number(session.event.nextTarget));
   refreshEvent(session, now);
   return '';
 }
@@ -2186,15 +2278,6 @@ function extractPlayersFromPrepared(session, takenIds, now){
       const consumed = [];
       const changes = [];
       const previousIds = [...teams.t1, ...teams.t2];
-      const apply = ()=>{
-        item.t1Ids = [...teams.t1];
-        item.t2Ids = [...teams.t2];
-        item.team1 = [...teams.t1];
-        item.team2 = [...teams.t2];
-        item.playerIds = [...teams.t1, ...teams.t2];
-        item.t1 = teams.t1.map(id=>playerById(session, id)?.name || '선수');
-        item.t2 = teams.t2.map(id=>playerById(session, id)?.name || '선수');
-      };
       for(const side of ['t1', 't2']){
         for(let index = 0; index < teams[side].length; index++){
           const outId = text(teams[side][index]);
@@ -2222,7 +2305,7 @@ function extractPlayersFromPrepared(session, takenIds, now){
           teams[side][index] = inId;
           pool.splice(pool.indexOf(best.player), 1);
           consumed.push(best.player);
-          apply();
+          writePreparedTeams(session, item, teams.t1, teams.t2);
           item.replacedAt = now;
           item.replacedOutId = outId;
           item.replacedInId = inId;
@@ -2257,14 +2340,12 @@ function applyQueueReplace(session, request, now, operation){
   if(requestedInId){
     const requested = playerById(session, requestedInId);
     if(!requested)return '넣으려는 선수를 찾지 못했습니다.';
+    if(incomingMatchChanged(session, request, requested))return '교체할 선수의 진행 경기가 바뀌었습니다. 다시 선택해 주세요.';
     if(queuePlayerIds(item).includes(requestedInId))return '이미 이 대진에 있는 선수입니다.';
     const st = normalizeStatus(requested.status);
     if(!(st === 'wait' || st === 'playing' || text(requested.currentMatchId))){
       return `${text(requested.name)} 선수는 지금 넣을 수 없습니다(휴식·종료·도착 전). 복귀 후 선택해 주세요.`;
     }
-    // 다른 대기표·게임신청에 있으면 거기서 빼 옵니다 — 운영자의 지정이 우선입니다.
-    repairPreparedForUnavailablePlayer(session, requestedInId, now);
-    removePlayerReservations(session, requestedInId);
     best = {player:requested, score:0};
   }else{
     const candidates = unassignedWaitingPlayers(session);
@@ -2280,15 +2361,18 @@ function applyQueueReplace(session, request, now, operation){
   }
   const inId = text(best.player.id);
   const swap = ids=>ids.map(id=>text(id) === outId ? inId : text(id));
-  item.t1Ids = swap(queueTeam1Ids(item));
-  item.t2Ids = swap(queueTeam2Ids(item));
-  item.playerIds = [...item.t1Ids, ...item.t2Ids];
-  item.t1 = item.t1Ids.map(id=>playerById(session, id)?.name || '선수');
-  item.t2 = item.t2Ids.map(id=>playerById(session, id)?.name || '선수');
+  if(!writePreparedTeams(session, item, swap(queueTeam1Ids(item)), swap(queueTeam2Ids(item)))){
+    return '대진 팀 구성이 바뀌었습니다. 다시 선택해 주세요.';
+  }
+  if(requestedInId){
+    // 지정 대진부터 확정하면 나간 선수는 다른 대진의 보충 후보가 됩니다.
+    // 지정 대진 자체를 보충 재료로 사용하거나 중복 정리로 지워서는 안 됩니다.
+    repairPreparedForUnavailablePlayer(session, requestedInId, now, item);
+  }
   item.replacedAt = now;
   item.replacedOutId = outId;
   item.replacedInId = inId;
-  recordLineupChange(session, now, 'next', item, index + 1, outId, inId, !requestedInId);
+  recordLineupChange(session, now, 'next', item, session.event.next.indexOf(item) + 1, outId, inId, !requestedInId);
   // 운영자가 지정해 만든 구성은 품질 기준(실력 차)으로 지우지 않습니다 —
   // 현장에서 보고 정한 것입니다. 정리 필터와 입장 검사가 이 표시를 봅니다.
   if(requestedInId)item.manualComposed = true;
@@ -2328,8 +2412,7 @@ function applyQueueAdd(session, request, now, requestId, operation){
   // 남은 세 명의 순번을 지키고 빈 자리만 자동 보충합니다(운영자 2026-08-11).
   ids.forEach(id=>removePlayerReservations(session, id));
   extractPlayersFromPrepared(session, ids, now);
-  const genders = players.map(player=>text(player.gender) === 'F' ? 'F' : 'M');
-  const type = genders.every(g=>g === 'M') ? '남복' : genders.every(g=>g === 'F') ? '여복' : '혼복';
+  const type = lineupType(players.slice(0,2), players.slice(2));
   const item = {
     id:queueId,
     queueId,
@@ -2740,10 +2823,9 @@ function applyQueueDelete(session, request, now, operation){
   const reservationId = text(item.reservationId);
   list.splice(index, 1);
   // 신청으로 잡힌 대기표를 지우면 그 신청도 함께 정리합니다.
-  if(reservationId){
-    session.reservations = (session.reservations || []).filter(row=>text(row?.id) !== reservationId);
-  }
-  if(operation)operation.result = {queueDelete:{queueId:text(request.queueId), reservationId}};
+  unlinkLineupReservations(session, item);
+  if(operation)operation.result = {queueDelete:{queueId:text(request.queueId), reservationId,
+    ...(item.partnerReservationId ? {partnerReservationId:item.partnerReservationId} : {})}};
   return '';
 }
 
@@ -2757,14 +2839,26 @@ function applyQueueRegenerate(session, request, now, operation){
   if(idsFingerprint(request.expectedPlayerIds) !== idsFingerprint(queuePlayerIds(item))){
     return '대기 경기 선수가 이미 바뀌었습니다.';
   }
-  // 자리를 비우고 서버 편성기가 같은 자리를 다시 채우게 합니다.
-  list.splice(index, 1);
-  const before = list.length;
-  replenishPrepared(session, {preserveFirst:true, now, requestId:text(request.operationId || request.key)});
-  if(session.event.next.length <= before){
-    return '현재 대기 인원으로 새 대기 경기를 만들 수 없습니다.';
+  // 대안 탐색이 다른 대기표나 교체 이력에 영향을 주지 않도록 사본에서 먼저 비교합니다.
+  const draft = clone(session);
+  const rows = draft.event.next;
+  rows.splice(index, 1);
+  const avoidLineup = {t1Ids:queueTeam1Ids(item), t2Ids:queueTeam2Ids(item)};
+  const {generated} = replenishPrepared(draft, {preserveFirst:true, now,
+    requestId:text(request.operationId || request.key), avoidLineup});
+  const replacement = generated[0];
+  const unchanged = !replacement || teamsFingerprint(queueTeam1Ids(replacement),queueTeam2Ids(replacement))
+    === teamsFingerprint(avoidLineup.t1Ids,avoidLineup.t2Ids);
+  if(!unchanged){
+    rows.splice(rows.indexOf(replacement),1);
+    if(item.restPass?.officialHold){
+      replacement.restPass = clone(item.restPass);
+      replacement.restPassText = item.restPassText || '일시정지';
+    }
+    rows.splice(index,0,replacement);
+    session.event = draft.event;
   }
-  if(operation)operation.result = {queueRegenerate:{queueId:text(request.queueId)}};
+  if(operation)operation.result = {queueRegenerate:{queueId:text(request.queueId), unchanged}};
   return '';
 }
 
@@ -2773,7 +2867,7 @@ function applyReservationPromote(session, request, now, operation){
   const reservation = (session.reservations || []).find(row=>text(row?.id) === reservationId);
   if(!reservation)return '반영할 게임신청을 찾지 못했습니다.';
   refreshEvent(session, now);
-  if((session.event.next || []).some(item=>text(item.reservationId) === reservationId)){
+  if((session.event.next || []).some(item=>lineupReservationIds(item).includes(reservationId))){
     return '이미 대기표에 반영된 게임신청입니다.';
   }
   const ids = reservationIds(reservation);
@@ -2789,7 +2883,7 @@ function applyReservationPromote(session, request, now, operation){
   });
   replenishPrepared(session, {preserveFirst:true, now, requestId:text(request.operationId || request.key)});
   refreshEvent(session, now);
-  const placed = (session.event.next || []).some(item=>text(item.reservationId) === reservationId);
+  const placed = (session.event.next || []).some(item=>lineupReservationIds(item).includes(reservationId));
   if(!placed)return '아직 게임신청을 반영할 수 없습니다. 상대 후보가 준비되면 자동으로 반영됩니다.';
   if(operation)operation.result = {reservationPromote:{reservationId}};
   return '';
@@ -2993,7 +3087,9 @@ function applyCourtCancel(session, request, now, operation){
     restored.push({id:text(player.id), status:nextStatus});
   });
   match.cancelledAt = now;
-  if(operation)operation.result = {courtCancel:{matchId:text(match.id), court:number(match.court), restored}};
+  const restoredReservations = restoreMatchReservations(session, match);
+  if(operation)operation.result = {courtCancel:{matchId:text(match.id), court:number(match.court), restored,
+    ...(restoredReservations.length ? {restoredReservations} : {})}};
   return '';
 }
 
@@ -3018,6 +3114,9 @@ function applyManualMatch(session, request, now, requestId, operation){
   const players = ids.map(id=>playerById(session, id));
   if(players.some(player=>!player))return '등록할 선수를 현재 명단에서 찾지 못했습니다.';
   const transition = request.transition === true;
+  // 게시 전의 '계속 경기'도 이미 등록된 다른 코트와 선수를 공유할 수 없습니다.
+  const occupied = event.active.find(match=>activePlayerIds(match).some(id=>ids.includes(id)));
+  if(occupied)return `${occupied.court}코트에서 이미 경기 중인 선수가 있습니다. 선수를 다시 확인해 주세요.`;
   // '계속 경기'는 이미 코트에서 뛰던 선수를 그대로 옮기는 것이라 playing 을 허용합니다.
   const bad = players.filter(player=>{
     const status = normalizeStatus(player.status);
@@ -3042,7 +3141,7 @@ function applyManualMatch(session, request, now, requestId, operation){
     id:matchId,
     court,
     seq:runtime.nextSeq++,
-    type:text(request.type) || '자율',
+    type:lineupType(players.slice(0,2), players.slice(2)),
     teamMode:false,
     labelA:'A팀', labelB:'B팀',
     t1:names(team1Ids), t2:names(team2Ids),
@@ -3078,7 +3177,7 @@ function applyManualMatch(session, request, now, requestId, operation){
   });
   delete runtime.holds[text(court)];
   promotePrepared(session);
-  if(operation)operation.result = {manualMatch:{matchId, court, seq:match.seq, playerIds:ids, transition, label, pointSystem:match.pointSystem, expectedMinutes:match.expectedMinutes, endAt:match.endAt}};
+  if(operation)operation.result = {manualMatch:{matchId, court, seq:match.seq, playerIds:ids, transition, label, matchType:match.type, pointSystem:match.pointSystem, expectedMinutes:match.expectedMinutes, endAt:match.endAt}};
   return '';
 }
 
@@ -3106,6 +3205,7 @@ function applyActiveReplace(session, request, now, operation){
   const outPlayer = playerById(session, outId);
   const inPlayer = playerById(session, inId);
   if(!outPlayer || !inPlayer)return '선수를 현재 명단에서 찾지 못했습니다.';
+  if(incomingMatchChanged(session, request, inPlayer))return '교체할 선수의 진행 경기가 바뀌었습니다. 다시 선택해 주세요.';
 
   const swapIds = list=>list.map(id=>text(id) === outId ? inId : (text(id) === inId ? outId : text(id)));
   const applyRoster = m=>{
@@ -3114,9 +3214,14 @@ function applyActiveReplace(session, request, now, operation){
     m.playerIds = [...m.t1Ids, ...m.t2Ids];
     m.t1 = m.t1Ids.map(id=>text(playerById(session, id)?.name) || '선수');
     m.t2 = m.t2Ids.map(id=>text(playerById(session, id)?.name) || '선수');
+    if(!(m.teamMode && m.type === '보정')){
+      m.type = lineupType(m.t1Ids.map(id=>playerById(session,id)),m.t2Ids.map(id=>playerById(session,id)));
+      m.flexible = m.type === '예외';
+      m.strict = !m.flexible;
+    }
     // 명단이 바뀌면 자동 투입 취소 스냅샷은 더 이상 맞지 않습니다
     ['autoHandoffAt','autoHandoffExpiresAt','autoHandoffQueue','autoHandoffPlayerStates',
-     'autoHandoffReservation','autoHandoffSource','autoHandoffSourceMatchId',
+     'autoHandoffReservation','autoHandoffPartnerReservation','autoHandoffSource','autoHandoffSourceMatchId',
      'autoHandoffSourceRequestId','autoHandoffQueueIndex'].forEach(key=>delete m[key]);
   };
 
@@ -3268,7 +3373,7 @@ function applyOfficialRequest(rawSession, rawRequest, options = {}){
   if(repairedRotationPolicy){
     operation.result = {...(operation.result || {}), rotationPolicy:repairedRotationPolicy};
   }
-  if(!profileOnly && !['official-temporary-grant','official-temporary-revoke'].includes(request.type)){
+  if(!profileOnly && !operation.result?.queueRegenerate?.unchanged && !['official-temporary-grant','official-temporary-revoke'].includes(request.type)){
     replenishPrepared(session, {preserveFirst:true, now, requestId});
     if(request.type === 'official-settings-update'){
       const releasedAutoQueue = trimAutomaticPreparedToTarget(session);
