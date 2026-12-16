@@ -15,7 +15,65 @@
     if(binding.pending)return 'retry';
     return same(local,binding.base)?'clean':'save';
   }
-  if(typeof module==='object'&&module.exports){module.exports={plan,same};return;}
+  // File transfers generate fresh identifiers. Keep references on each device stable.
+  function uniqueMembers(club){
+    const names=new Map(),ids=new Set();
+    for(const m of club.members){
+      const name=m.name.trim();
+      if(!name||names.has(name)||m.memberId&&ids.has(m.memberId))throw Error('동명이인 또는 중복 회원을 먼저 확인하세요.');
+      names.set(name,m);if(m.memberId)ids.add(m.memberId);
+    }
+    return names;
+  }
+  function reconcile(source,target,receive){
+    if(!source?.members?.length||!source.id||!source.name.trim())throw Error('빈 명부는 연결할 수 없습니다.');
+    const from=uniqueMembers(source);
+    if(!target)return clone(source);
+    const to=uniqueMembers(target);
+    if(source.name.trim()!==target.name.trim()||to.size&&![...from.keys()].some(n=>to.has(n)))throw Error('같은 클럽인지 확인하세요.');
+    const club={...clone(target),...clone(source)};
+    club.id=target.id;
+    for(const m of club.members){
+      const old=to.get(m.name.trim());
+      if(m.membershipStatus==='withdrawn')m.isClubOfficial=false;
+      if(!old)continue;
+      if(old.memberId)m.memberId=old.memberId;
+      if(old.id)m.id=old.id;
+      if(receive){
+        // A transferred roster may have locally assigned officers.
+        m.isClubOfficial=m.membershipStatus!=='withdrawn'&&old.membershipStatus!=='withdrawn'&&!!old.isClubOfficial;
+      }else if(!Number.isFinite(m.skillRating)&&Number.isFinite(old.skillRating)){
+        for(const k of Object.keys(old))if(k.startsWith('skill'))m[k]=clone(old[k]);
+        m.level=rosterSkillLevel(m);
+      }
+    }
+    for(const [name,m] of to){
+      if(!from.has(name))club.members.push({...clone(m),membershipStatus:'withdrawn',isClubOfficial:false});
+    }
+    uniqueMembers(club);
+    if(club.members.length>500)throw Error('클럽 명부 인원 한도를 확인하세요.');
+    return club;
+  }
+  const counts=club=>{
+    const n=club.members.filter(m=>m.membershipStatus==='withdrawn').length;
+    return '활동 '+(club.members.length-n)+'명 · 탈퇴 '+n+'명';
+  };
+  function sameRoster(a,b){
+    const right=uniqueMembers(b);
+    return a.members.length===b.members.length&&a.members.every(m=>{
+      const n=right.get(m.name.trim());
+      return n&&n.grade===m.grade&&n.gender===m.gender&&n.ageGroup===m.ageGroup&&
+        n.level===m.level&&(n.skillRating??null)===(m.skillRating??null)&&
+        (n.membershipStatus==='withdrawn')===(m.membershipStatus==='withdrawn');
+    });
+  }
+  function incoming(doc,local,b){
+    if(!doc||doc.id!==b.id||doc.club?.id!==b.remoteId||!Number.isSafeInteger(doc.revision)||doc.revision<b.revision)throw Error('서버 명부와 연결 정보를 확인하세요.');
+    if(plan(local,b)!=='clean')throw Error('기기에서 바뀐 명부를 먼저 확인하세요.');
+    if(doc.revision===b.revision)return null;
+    return reconcile(doc.club,local,true);
+  }
+  if(typeof module==='object'&&module.exports){module.exports={plan,same,reconcile,incoming};return;}
   let auth,authApi,call,user,busy=false,ready=false,dialog,message='서버 연결 준비 중',lastAttempt=0;
   const read=()=>JSON.parse(localStorage.getItem(KEY)||'{"clubs":[]}');
   const state=()=>JSON.parse(localStorage.getItem(PREFIX+user.uid)||'{}');
@@ -34,8 +92,11 @@
   const errorText=e=>e.code==='auth/popup-blocked'?'로그인 창이 차단됐습니다. Safari에서 열고 다시 눌러 주세요.':e.code==='auth/popup-closed-by-user'?'로그인을 취소했습니다.':e.message||'연결하지 못했습니다. 명부는 이 기기에 유지됩니다.';
   function locked(fn){return navigator.locks?navigator.locks.request('minton-roster-cloud',fn):fn();}
   function refreshLocal(){
-    if(typeof window.loadRosters==='function')window.loadRosters();
-    if(typeof window.renderClubList==='function')window.renderClubList();
+    if(typeof window.refreshRosterAfterCapture==='function')window.refreshRosterAfterCapture(read());
+    else{
+      if(typeof window.loadRosters==='function')window.loadRosters();
+      if(typeof window.renderClubList==='function')window.renderClubList();
+    }
     window.dispatchEvent(new CustomEvent('roster-cloud-restored'));
   }
   function importDoc(doc,expected){
@@ -51,43 +112,204 @@
     s[club.id]={id:doc.id,revision:doc.revision,base:club,updatedAt:doc.updatedAt};persist(s);
     refreshLocal();status('서버 저장됨');
   }
+  // The source publishes local changes. A receiver never queues a server write.
+  const nextRead=new Map();
+  const readErrors=new Map();
+  let setup=typeof location!=='undefined'&&location.hash==='#roster-sync';
+  let refreshPending=false;
+  const editing=()=>!!document.querySelector?.('.modal-overlay:not(dialog):not(.hidden),dialog[open]:not(.roster-cloud-dialog),.club-name-input:focus');
+  function ensure(uid){
+    if(!uid||uid!==user?.uid||'currentUser' in auth&&auth.currentUser?.uid!==uid)throw Error('계정이 변경됐습니다. 다시 연결하세요.');
+  }
+  function storeClub(doc,club,before,mode,uid){
+    ensure(uid);
+    const data=read(),s=state();
+    if(!same(data,before)||editing())throw Error('기기 명부가 변경됐거나 편집 중입니다. 다시 확인하세요.');
+    const pos=data.clubs.findIndex(c=>c.id===club.id);
+    if(pos>=0&&data.clubs[pos].name.trim()!==doc.club.name.trim())throw Error('같은 번호의 다른 클럽이 있습니다.');
+    if(pos<0&&data.clubs.length>=10)throw Error('기기 명부가 가득 찼습니다.');
+    if(s[club.id]&&s[club.id].id!==doc.id)throw Error('다른 서버 명부에 연결돼 있습니다.');
+    if(Object.entries(s).some(([k,b])=>k!==club.id&&b.id===doc.id&&data.clubs.some(c=>c.id===k)))throw Error('이미 다른 기기 명부에 연결돼 있습니다.');
+    localStorage.setItem(BACKUP,JSON.stringify(data));
+    if(pos<0)data.clubs.push(club);else data.clubs[pos]=club;
+    data._lvVersion=2;
+    const binding={id:doc.id,revision:doc.revision,remoteId:doc.club.id,base:club,updatedAt:doc.updatedAt,mode};
+    if(mode==='source')binding.remoteBase=doc.club;
+    localStorage.setItem(KEY,JSON.stringify(data));
+    try{
+      if(!same(read(),data))throw Error('기기 저장 확인 실패');
+      s[club.id]=binding;persist(s);
+    }catch(e){if(same(read(),data))localStorage.setItem(KEY,JSON.stringify(before));throw e;}
+    nextRead.set(doc.id,Date.now()+60000);readErrors.delete(doc.id);
+    refreshLocal();status(mode==='receive'?'자동 수신 중':'기준 명부 저장됨');
+  }
+  async function connect(doc,local,mode,uid){
+    ensure(uid);
+    const receive=mode==='receive';
+    if(!receive&&doc.owner!==uid)throw Error('명부 소유자만 기준 기기를 지정할 수 있습니다.');
+    const before=read(),initial=state();
+    if(local&&!same(before.clubs.find(c=>c.id===local.id),local))throw Error('기기 명부를 다시 확인하세요.');
+    const matches=before.clubs.filter(c=>c.name.trim()===doc.club.name.trim()||c.id===doc.club.id);
+    if(matches.length!==(local?1:0)||matches.length&&local.id!==matches[0].id)throw Error('연결할 클럽을 다시 확인하세요.');
+    const b=local&&initial[local.id];
+    if(b&&b.id!==doc.id)throw Error('다른 명부와 이미 연결돼 있습니다.');
+    const combined=receive?reconcile(doc.club,local,true):reconcile(local,doc.club,false);
+    const note=receive?'서버 명부를 이 기기에 자동으로 받을까요?\n이 기기의 기존 명부는 백업합니다. 기기에서 바꾼 내용은 서버로 보내지 않습니다.':'이 기기를 기준으로 서버 명부를 갱신할까요?\n기존 서버 명부는 이력에 보관합니다.';
+    if(!confirm(doc.club.name+' · '+counts(combined)+'\n'+note))return;
+    await locked(async()=>{
+      ensure(uid);
+      const current=await call({action:'read',id:doc.id});ensure(uid);
+      if(!same(doc,current)||!same(before,read())||!same(initial,state())||editing())throw Error('명부가 바뀌었습니다. 창을 다시 열어 확인하세요.');
+      if(receive){storeClub(current,combined,before,mode,uid);return;}
+      const saved=same(combined,current.club)?current:await call({action:'save',id:doc.id,revision:current.revision,club:combined,operationId:id()});
+      ensure(uid);
+      const normalized=reconcile(saved.club,local,true);
+      storeClub(saved,normalized,before,mode,uid);
+    });
+    finishSetup();
+    await render();
+  }
+  async function receiveOne(uid,key,b){
+    const before=read(),local=before.clubs.find(c=>c.id===key);
+    if(plan(local,b)!=='clean')return '기기 변경 확인 필요';
+    if(editing()||document.hidden)return '자동 수신 대기';
+    if((nextRead.get(b.id)||0)>Date.now())return readErrors.get(b.id)||'';
+    try{
+      const doc=await call({action:'read',id:b.id});ensure(uid);
+      if(!same(b,state()[key])||!same(before,read())||editing()||document.hidden)return '자동 수신 대기';
+      const club=incoming(doc,local,b);
+      readErrors.delete(b.id);
+      if(club){
+        storeClub(doc,club,before,'receive',uid);
+        if(dialog?.open)render().catch(e=>status(errorText(e)));
+      }
+      nextRead.set(b.id,Date.now()+60000);
+      return '';
+    }catch(e){
+      nextRead.set(b.id,Date.now()+15000);
+      readErrors.set(b.id,e.code?'자동 수신 재시도 중':errorText(e));
+      return readErrors.get(b.id);
+    }
+  }
   async function sync(){
-    if(!user||busy||Date.now()-lastAttempt<4000)return;
+    if(!user||busy||setup||Date.now()-lastAttempt<4000)return;
+    if(refreshPending&&!editing()){refreshPending=false;refreshLocal();}
     if(!navigator.onLine){status('기기 저장됨 · 서버 연결 대기');return;}
+    const uid=user.uid;
     busy=true;lastAttempt=Date.now();
     try{await locked(async()=>{
-      const uid=user.uid,s=state(),data=read();let problem=false;
-      for(const [localId,b] of Object.entries(s)){
-        const club=data.clubs.find(c=>c.id===localId),p=plan(club,b);
-        if(['missing','empty','conflict'].includes(p)){problem=true;continue;}
+      ensure(uid);
+      let problem='',receiving=false,source=false;
+      for(const key of Object.keys(state())){
+        ensure(uid);
+        const s=state(),b=s[key];if(!b)continue;
+        const club=read().clubs.find(c=>c.id===key),p=plan(club,b);
+        if(b.mode==='receive'){
+          receiving=true;
+          const result=await receiveOne(uid,key,b);ensure(uid);
+          if(result)problem=result;
+          continue;
+        }
+        if(b.mode==='source')source=true;
+        if(['missing','empty','conflict'].includes(p)){problem='명부 변경 확인 필요';continue;}
         if(p==='clean')continue;
         status('서버 저장 중');
-        if(!b.pending){b.pending={action:'save',id:b.id,revision:b.revision,club:clone(club),operationId:id()};persist(s);}
+        if(!b.pending){
+          const outgoing=b.mode==='source'?reconcile(club,b.remoteBase,false):clone(club);
+          if(b.mode==='source')b.localPending=clone(club);
+          b.pending={action:'save',id:b.id,revision:b.revision,club:outgoing,operationId:id()};persist(s);
+        }
         try{
-          const sent=clone(b.pending),result=await call(sent);
-          if(user?.uid!==uid)return;
-          b.base=sent.club;b.revision=result.revision;b.updatedAt=result.updatedAt;delete b.pending;persist(s);
+          const sent=clone(b.pending),result=await call(sent);ensure(uid);
+          if(!same(b,state()[key])){problem='명부 변경 확인 필요';continue;}
+          b.base=sent.club;
+          if(b.mode==='source'){
+            b.remoteBase=result.club;
+            b.base=b.localPending;
+            delete b.localPending;
+          }
+          b.revision=result.revision;b.updatedAt=result.updatedAt;delete b.pending;persist(s);
+          if(plan(read().clubs.find(c=>c.id===key),b)!=='clean')problem='기기 변경사항 저장 대기';
         }catch(e){
+          if(user?.uid!==uid)return;
           if(e.code==='functions/aborted'){b.conflict=true;persist(s);status('명부 변경 확인 필요');}
           else status('서버 저장 대기 · 다시 연결');
           return;
         }
       }
-      const unlinked=data.clubs.some(c=>c.members.length&&!s[c.id]);
-      status(problem?'명부 변경 확인 필요':unlinked?'서버 연결 안 된 명부 있음':Object.keys(s).length?'서버 저장됨':'서버 저장 연결');
-    });}catch(e){status(errorText(e));}finally{busy=false;}
+      const s=state(),unlinked=read().clubs.some(c=>c.members.length&&!s[c.id]);
+      status(problem||(receiving?'자동 수신 중':source?'기준 명부 저장됨':unlinked?'서버 연결 안 된 명부 있음':Object.keys(s).length?'서버 저장됨':'서버 저장 연결'));
+    });}catch(e){if(user?.uid===uid)status(errorText(e));}finally{busy=false;}
+  }
+
+  function finishSetup(){
+    if(!setup)return;
+    setup=false;
+    if(typeof history!=='undefined'&&location.hash==='#roster-sync')history.replaceState(history.state,'',location.pathname+location.search);
+  }
+  function note(parent,text){
+    const p=document.createElement('p');p.textContent=text;parent.append(p);
+  }
+  function deviceRow(doc,local,s,uid,remote){
+    const row=document.createElement('section');dialog.append(row);
+    const title=document.createElement('h3');
+    title.textContent='서버 · '+doc.club.name+' · '+doc.club.members.length+'명';row.append(title);
+    note(row,counts(doc.club)+' · 버전 '+doc.revision+' · '+new Date(doc.updatedAt).toLocaleString('ko-KR'));
+    const matches=local.clubs.filter(c=>c.name.trim()===doc.club.name.trim()||c.id===doc.club.id||s[c.id]?.id===doc.id);
+    const c=matches[0],b=c&&s[c.id];
+    if(matches.length>1||remote.filter(d=>d.club.name.trim()===doc.club.name.trim()).length>1||
+      c&&c.name.trim()!==doc.club.name.trim()||b&&b.id!==doc.id){
+      note(row,'같은 이름 또는 식별자가 겹칩니다. 연결할 명부를 먼저 확인하세요.');return;
+    }
+    if(c){
+      try{
+        const here=uniqueMembers(c),there=uniqueMembers(doc.club);
+        const extra=[...there.keys()].filter(n=>!here.has(n));
+        const changed=[...there.keys()].filter(n=>here.has(n)&&there.get(n).grade!==here.get(n).grade);
+        note(row,'이 기기 · '+counts(c)+' · 이름 일치 '+(there.size-extra.length)+'명 · 급수 차이 '+changed.length+'명');
+        if(extra.length)note(row,'서버에만 있음 · '+extra.join(', '));
+        const deviceOnly=[...here.keys()].filter(n=>!there.has(n));
+        if(deviceOnly.length)note(row,'기기에만 있음 · '+deviceOnly.join(', '));
+        if(here.size&&there.size===extra.length){note(row,'일치하는 회원이 없어 연결을 보류합니다.');return;}
+      }catch(e){note(row,errorText(e));return;}
+    }
+    const clean=b&&plan(c,b)==='clean';
+    const current=clean&&b.revision===doc.revision;
+    if(b?.mode==='source'){
+      const verified=current&&same(b.remoteBase,doc.club)&&sameRoster(c,doc.club);
+      note(row,verified?'기준 기기 · 서버와 일치':'기준 기기 · 서버와 변경사항 확인 필요');
+      if(verified||b.pending&&!b.conflict){button('지금 확인',checkNow,row);return;}
+    }
+    if(b?.mode==='receive'){
+      note(row,current?'자동 수신 중 · 최신 버전 반영':clean?'새 버전 수신 대기':'기기에서 바뀐 내용이 있어 수신을 멈췄습니다.');
+      button('지금 확인',checkNow,row);
+      if(!clean)button('백업 후 다시 받기',()=>connect(doc,c,'receive',uid),row);
+      return;
+    }
+    if(b?.mode!=='source')button('자동 수신 시작',()=>connect(doc,c,'receive',uid),row);
+    if(setup)return;
+    if(c?.members.length&&doc.owner===uid){
+      note(row,'기준 기기로 연결하면 이 기기의 변경을 서버로 보냅니다. 서버에만 있는 회원은 탈퇴로 보관합니다.');
+      button('이 기기를 기준으로 연결',()=>connect(doc,c,'source',uid),row);
+    }
+    if(!c)button('불러오기',()=>pull(doc.id),row);
+  }
+  async function checkNow(){
+    finishSetup();nextRead.clear();lastAttempt=0;
+    await sync();await render();
   }
   async function render(){
     if(!dialog?.open)return;
     dialog.replaceChildren();
     const header=document.createElement('div');header.className='roster-cloud-heading';dialog.append(header);
-    const head=document.createElement('h2');head.id='rosterCloudTitle';head.textContent='명부 서버 저장';header.append(head);
+    const head=document.createElement('h2');head.id='rosterCloudTitle';head.textContent=setup?'명부 자동 수신':'명부 서버 저장';header.append(head);
     dialog.setAttribute('aria-labelledby',head.id);
     button('닫기',()=>dialog.close(),header);
     const info=document.createElement('p');info.textContent=user?user.email:'Google 계정으로 명부를 보관합니다. 재설치 후 같은 계정으로 불러올 수 있습니다.';dialog.append(info);
     const msg=document.createElement('p');msg.setAttribute('role','status');dialog.append(msg);
     if(!user){button('Google로 연결',()=>authApi.signInWithPopup(auth,new authApi.GoogleAuthProvider()),dialog);return;}
     msg.textContent='저장된 명부를 불러오는 중…';
+    const uid=user.uid;
     let remote;
     try{
       remote=(await call({action:'list'})).clubs;
@@ -100,15 +322,22 @@
     }
     // A closed or reopened dialog, including after an account switch, owns its own result.
     if(!dialog.open||!header.isConnected)return;
+    ensure(uid);
     msg.dataset.rosterCloudStatus='';msg.textContent=message;
     const local=read(),s=state();
-    const unlinked=local.clubs.filter(c=>!s[c.id]&&c.members.length);
-    if(unlinked.length>1)button('이 기기 명부 모두 서버에 저장',async()=>{
+    const hasRemote=c=>remote.some(d=>d.club.name.trim()===c.name.trim()||d.club.id===c.id);
+    if(remote.length)note(dialog,'운영용 기기는 자동 수신을 선택하세요. 앱을 열거나 돌아올 때, 사용 중에는 1분마다 확인합니다.');
+    if(!remote.length&&setup)note(dialog,'이 계정에 저장된 명부가 없습니다. 기준 기기의 계정을 확인하세요.');
+    for(const doc of remote)deviceRow(doc,local,s,uid,remote);
+    if(setup){button('로그아웃',()=>authApi.signOut(auth),dialog);return;}
+    const unlinked=local.clubs.filter(c=>!s[c.id]&&c.members.length&&!hasRemote(c));
+    if(unlinked.length>1&&!local.clubs.some(c=>!s[c.id]&&hasRemote(c)))button('이 기기 명부 모두 서버에 저장',async()=>{
       await locked(async()=>{
         const latest=state();let conflicts=0;
         for(const club of read().clubs){
-          if(latest[club.id]||!club.members.length)continue;
-          const doc=await call({action:'create',club});
+          if(latest[club.id]||!club.members.length||!unlinked.some(c=>same(c,club)))continue;
+          ensure(uid);
+          const doc=await call({action:'create',club});ensure(uid);
           if(!same(doc.club,club)){conflicts++;continue;}
           latest[club.id]={id:doc.id,revision:doc.revision,base:clone(club),updatedAt:doc.updatedAt};persist(latest);
         }
@@ -116,13 +345,16 @@
       });await render();
     },dialog);
     for(const club of local.clubs){
+      if(!s[club.id]&&hasRemote(club)||s[club.id]?.mode&&remote.some(d=>d.id===s[club.id].id))continue;
       const row=document.createElement('section');const title=document.createElement('h3');title.textContent=club.name+' · '+club.members.length+'명';row.append(title);dialog.append(row);
       const b=s[club.id];
+      if(b?.mode){row.append(Object.assign(document.createElement('p'),{textContent:'연결된 서버 명부를 찾지 못했습니다. 계정과 연결 상태를 확인하세요.'}));continue;}
       if(!b&&!club.members.length){
         const note=document.createElement('p');note.textContent='회원을 추가하면 서버에 저장할 수 있습니다.';row.append(note);continue;
       }
       if(!b){button('서버에 저장',async()=>{
-        const doc=await call({action:'create',club});
+        ensure(uid);
+        const doc=await call({action:'create',club});ensure(uid);
         if(!same(doc.club,club)){alert('이 클럽의 서버 명부가 이미 있습니다. 아래 서버 명부에서 불러와 주세요.');await render();return;}
         const latest=state();latest[club.id]={id:doc.id,revision:doc.revision,base:clone(club),updatedAt:doc.updatedAt};persist(latest);status('서버 저장됨');await render();
       },row);continue;}
@@ -145,13 +377,7 @@
         },box);
       },row);historyButton.setAttribute('aria-expanded','false');
     }
-    for(const doc of remote){
-      if(Object.values(s).some(b=>b.id===doc.id)&&local.clubs.some(c=>s[c.id]?.id===doc.id))continue;
-      const row=document.createElement('section');dialog.append(row);
-      const label=document.createElement('p');label.textContent='서버 · '+doc.club.name+' · '+doc.club.members.length+'명';row.append(label);
-      button('불러오기',()=>pull(doc.id),row);
-    }
-    if(local.clubs.some(c=>s[c.id]&&['save','retry'].includes(plan(c,s[c.id])))){
+    if(local.clubs.some(c=>s[c.id]&&s[c.id].mode!=='receive'&&['save','retry'].includes(plan(c,s[c.id])))){
       button('다시 저장',async()=>{lastAttempt=0;await sync();await render();},dialog);
     }
     button('로그아웃',async()=>{await authApi.signOut(auth);await render();},dialog);
@@ -162,7 +388,7 @@
   }
   window.openRosterCloud=async()=>{
     if(!ready){alert('서버 연결을 준비하고 있습니다. 잠시 후 다시 눌러 주세요.');return;}
-    if(!dialog){dialog=document.createElement('dialog');dialog.className='roster-cloud-dialog';document.body.append(dialog);}
+    if(!dialog){dialog=document.createElement('dialog');dialog.className='roster-cloud-dialog';document.body.append(dialog);dialog.onclose=finishSetup;}
     if(!dialog.open)dialog.showModal();
     try{await render();}catch(e){status(errorText(e));}
   };
@@ -175,12 +401,29 @@
       if(!config)throw Error('명부 설정을 읽지 못했습니다.');
       const app=appApi.getApps().find(a=>a.name==='roster-cloud')||appApi.initializeApp(config,'roster-cloud');
       auth=authApi.getAuth(app);const callable=f.httpsCallable(f.getFunctions(app,'us-central1'),'clubRosterCloud');call=async data=>(await callable(data)).data;
-      authApi.onAuthStateChanged(auth,u=>{user=u;ready=true;status(u?'서버 명부 연결됨':'서버 저장 연결');if(dialog?.open)render().catch(e=>status(errorText(e)));sync();});
+      authApi.onAuthStateChanged(auth,u=>{
+        user=u;ready=true;nextRead.clear();readErrors.clear();lastAttempt=0;
+        status(u?'서버 명부 연결됨':'서버 저장 연결');
+        if(setup){
+          window.switchNav?.('roster');window.syncBottomNav?.('roster');
+          window.openRosterCloud();
+          if(u&&Object.values(state()).some(b=>b.mode==='receive'))finishSetup();
+        }else if(dialog?.open)render().catch(e=>status(errorText(e)));
+        sync();
+      });
       setInterval(()=>{if(!document.hidden)sync();},5000);
       window.addEventListener('pagehide',()=>{lastAttempt=0;sync();});
-      window.addEventListener('online',()=>{lastAttempt=0;sync();});
-      window.addEventListener('storage',()=>sync());
-      document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastAttempt=0;sync();}});
+      const resume=()=>{if(!document.hidden){nextRead.clear();lastAttempt=0;sync();}};
+      window.addEventListener('online',resume);
+      window.addEventListener('pageshow',resume);
+      window.addEventListener('storage',e=>{
+        if(e.key===KEY)refreshPending=true;
+        if(e.key===KEY||user&&e.key===PREFIX+user.uid)sync();
+      });
+      document.addEventListener('visibilitychange',resume);
+      window.addEventListener('hashchange',()=>{
+        if(location.hash==='#roster-sync'){setup=true;window.openRosterCloud();}
+      });
     }catch(e){status('서버 연결 실패 · 새로고침');}
   })();
 })();
