@@ -1,0 +1,142 @@
+(function(){
+'use strict';
+function parse(text){
+  const line=text.normalize('NFC').trim().replace(/[.!。]$/,'').replace(/(?:해줘|해주세요|해 주세요)$/,'').trim();
+  const name='([가-힣A-Za-z0-9]{2,20})';
+  const match=pattern=>line.match(new RegExp('^'+pattern+'$'));
+  let m;
+  if((m=match(name+' (도착|지각 등록|참가 등록|휴식|복귀)')))return {kind:m[2],names:[m[1]]};
+  if((m=match(name+'(?:와|과)? '+name+' (?:같은 편 |파트너 )?예약')))return {kind:'예약',names:m.slice(1)};
+  if((m=match(name+' '+name+' (?:대|vs) '+name+' '+name+' 예약')))return {kind:'편성',names:m.slice(1)};
+  if((m=match('([1-9][0-9]?) *(코트|순위) '+name+'(?: 대신| →)? '+name+'(?:으로|로)? 교체'))){
+    return {kind:m[2],num:Number(m[1]),names:m.slice(3)};
+  }
+  throw Error('예시처럼 한 줄에 한 가지를 입력해 주세요. 교체는 나갈 사람을 먼저 적습니다.');
+}
+function one(list,name){
+  const matches=list.filter(p=>p.name===name);
+  if(matches.length!==1)throw Error(name+(matches.length?' 동명이인이 있습니다. 기존 메뉴에서 선택하세요.':' 선수를 대상 명단에서 찾지 못했습니다.'));
+  return matches[0];
+}
+function plan(text,state,players,arrivals){
+  if(!state||state.blocked)throw Error(state?.blocked||'운영진 권한과 운동 상태를 확인하세요.');
+  const cmd=parse(text),{kind,names,num}=cmd;
+  const arrival=['도착','지각 등록','참가 등록'].includes(kind);
+  if(new Set(names).size!==names.length)throw Error('서로 다른 선수를 지정하세요.');
+  const people=names.map(n=>one(arrival?arrivals:players,n));
+  if(arrival&&players.filter(p=>p.name===names[0]).length>1)throw Error('동명이인을 확인하세요.');
+  const ids=people.map(p=>p.id);
+  const args={kind,ids,actor:state.actor.id,key:people[0].candidateKey};
+  if(kind==='코트'||kind==='순위'){
+    const m=kind==='코트'?state.active.find(m=>Number(m.court)===num):state.next[num-1];
+    if(!m||![...(m.t1Ids||[]),...(m.t2Ids||[])].includes(ids[0]))throw Error('해당 대진의 교체 대상과 순서를 확인하세요.');
+    args.match=m;
+  }
+  return args;
+}
+function ready(q,available){return !q.restPass&&available(q);}
+if(typeof module!=='undefined'){module.exports={plan,parse,ready};return;}
+const el=id=>document.getElementById(id);
+const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
+let connected=false,owner='',busy=false,lock,opening;
+const lineup=()=>JSON.stringify([session.event.active,eventNextList()].map(a=>(a||[]).map(m=>[m.id,m.queueId,m.court,m.t1Ids,m.t2Ids])));
+let draft=new URLSearchParams(location.hash.slice(1)).get('desk');
+if(draft)history.replaceState(null,'',location.pathname+location.search);
+el('fieldPrompt').onclick=async()=>{
+  const url=new URL(location.pathname,location.origin);
+  if(isSampleMode())url.search='?sample=1&player=s1';
+  else url.searchParams.set('id',checkinId);
+  const prompt='민턴LIVE 경기 진행을 도와줘. 한 번에 한 지시만 정리하고 이름이나 대상이 불명확하면 질문해. 형식은 김하늘 도착 / 김하늘 휴식 / 김하늘 복귀 / 김하늘 이봄 예약 / 김하늘 이봄 대 강산 정별 예약 / 2코트 김하늘 대신 이봄 교체 / 1순위 김하늘 대신 이봄 교체 중 하나야. 이 예시는 실행하지 마. 지시를 받으면 한 줄과 [대상 확인]('+url.href+'#desk=지시문) 링크를 줘. 지시문만 UTF-8 URL 인코딩해. 실행은 임원이 링크에서 확인해야 하므로 완료했다고 말하지 마.';
+  try{await navigator.clipboard.writeText(prompt);el('fieldError').textContent='복사했습니다. 사용할 AI에 붙여넣으세요.';}
+  catch{window.prompt('복사할 문구',prompt);}
+};
+function offer(){
+  if(!draft||!officialTaskState()||board.open||dialog.open)return;
+  el('fieldCommand').click();input.value=draft;draft=null;
+}
+window.addEventListener('hashchange',()=>{
+  draft=new URLSearchParams(location.hash.slice(1)).get('desk');
+  if(draft){history.replaceState(null,'',location.pathname+location.search);offer();}
+});
+const online=()=>isSampleMode()||(connected&&navigator.onLine!==false);
+function refresh(){
+  if(!board.open&&!dialog.open)return;
+  const state=officialTaskState();
+  if(!state||state.actor.id!==owner||sessionExpired()){board.close();dialog.close();return;}
+  if(!board.open)return;
+  const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
+  el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
+  el('fieldCall').disabled=!!blocked;
+  const line=(label,m)=>{
+    const row=document.createElement('div');
+    for(const t of [label,m?m.t1.join(' · '):'비어 있음',m?'대':'',m?m.t2.join(' · '):'']){
+      const span=document.createElement('span');span.textContent=t;row.append(span);
+    }
+    return row;
+  };
+  el('fieldNow').replaceChildren(...eventCourtRows(session.event).map(x=>line(x.court+'코트',x.match)));
+  const list=state.next.map((q,i)=>line((i+1)+'번 '+(q.restPass?'보류':ready(q,officialQueueReadyForHandoff)?'준비':'대기'),q));
+  el('fieldNext').replaceChildren(...(list.length?list:['다음 대진을 기다리고 있습니다.']));
+}
+function speak(){
+  const state=officialTaskState();
+  if(!online()||!state||state.actor.id!==owner||state.blocked||sessionExpired())return refresh();
+  const i=state.next.findIndex(q=>ready(q,officialQueueReadyForHandoff));
+  const q=state.next[i];
+  if(!q||!window.speechSynthesis){el('fieldStatus').textContent=q?'음성 미지원 · 직접 호명해 주세요':'지금 준비 가능한 대진이 없습니다';return;}
+  const phrase=(i+1)+'번 대진, '+[...q.t1,...q.t2].join(', ')+', 준비해 주세요.';
+  const voice=new SpeechSynthesisUtterance(phrase);voice.lang='ko-KR';voice.rate=.88;
+  speechSynthesis.cancel();speechSynthesis.speak(voice);
+}
+async function wake(){
+  if(board.open&&!document.hidden&&!lock)try{lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>lock=null);}catch{}
+}
+el('fieldOpen').onclick=()=>{const s=officialTaskState();if(!s)return;owner=s.actor.id;board.showModal();refresh();wake();};
+board.onclose=()=>{lock?.release();window.speechSynthesis?.cancel();};
+document.addEventListener('visibilitychange',()=>{refresh();wake();});
+el('fieldCall').onclick=speak;
+el('fieldCommand').onclick=()=>{
+  const state=officialTaskState();if(!state)return;
+  owner=state.actor.id;opening=lineup();input.value='';el('fieldError').textContent='';dialog.showModal();input.focus();
+};
+el('fieldForm').onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  try{
+    if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
+    const cmd=plan(input.value,officialTaskState(),session.players,officialArrivalPlayers());
+    const {kind,actor,ids,key,match}=cmd;
+    if(actor!==owner||!officialActor(actor))throw Error('임원 권한이 변경됐습니다.');
+    let run;
+    if(kind==='예약'){
+      if(!confirm(cmdNames()+' 파트너 예약을 요청할까요?'))return;
+      run=()=>sendOfficialPartnerReservation(actor,...ids);
+    }else if(kind==='편성'){
+      const pool=officialQueueCandidatePool([]);
+      if(ids.some(id=>!pool.some(p=>p.id===id)))throw Error('예약 가능한 선수를 확인하세요.');
+      run=()=>{openOfficialQueueCompose(actor,ids[0]);if(_officialReplaceCtx?.kind==='compose'&&_officialReplaceCtx.actorId===actor&&_officialReplaceCtx.picked[0]===ids[0]){
+        _officialReplaceCtx.picked=ids.slice(0,3);return _officialComposeToggle(ids[3]);
+      }};
+    }else if(match){
+      if(opening!==lineup())throw Error('대진이 바뀌었습니다. 닫고 새 대진에서 다시 확인하세요.');
+      const active=kind==='코트';
+      const pool=active?officialActiveReplaceCandidates(match):null;
+      const candidates=active?[...pool.waiting,...pool.others]:officialQueueCandidatePool(match.playerIds||[...match.t1Ids,...match.t2Ids]);
+      const candidate=candidates.find(p=>p.id===ids[1]);
+      if(!candidate||(!active&&match.reservationId))throw Error('교체할 수 없는 조합입니다. 선수 교체 메뉴를 확인하세요.');
+      run=()=>active?sendOfficialActiveReplace(actor,match.id,ids[0],candidate):sendOfficialQueueReplace(actor,queueIdentity(match),ids[0],candidate);
+    }else if(kind==='휴식'||kind==='복귀'){
+      const target=session.players.find(p=>p.id===ids[0]);
+      if(!['wait','playing','rest'].includes(target.status))throw Error('현재 참가 중인 선수의 상태만 변경할 수 있습니다.');
+      if(!target.locked&&target.status!=='playing'&&!confirm(cmdNames()+' 님을 '+kind+' 처리할까요?'))return;
+      run=()=>sendOfficialPlayerStatus(actor,kind==='휴식'?'rest':'wait',ids[0]);
+    }
+    else run=()=>sendOfficialArrival(actor,key);
+    function cmdNames(){return parse(input.value).names.join(' · ');}
+    busy=true;dialog.close();await run();
+  }catch(err){if(dialog.open)el('fieldError').textContent=err.message;else toast('현황에서 처리 결과를 확인하세요.');}
+  finally{busy=false;}
+};
+window.fieldDeskConnection=v=>{connected=v;refresh();};
+window.fieldDeskRefresh=()=>{refresh();queueMicrotask(offer);};
+setInterval(refresh,3000);
+})();

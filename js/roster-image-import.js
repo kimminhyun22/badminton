@@ -15,6 +15,26 @@
     const age=year-birth;if(age<20||age>110)return '';
     return age>=60?'60대+':Math.floor(age/10)*10+'대';
   }
+  function bandRows(value){
+    const lines=value.trim().split(/\r?\n/).filter(x=>x.trim());
+    if(!lines.length||lines.length>500)throw Error('한 줄에 한 사람씩 1~500명을 입력하세요.');
+    const members=lines.map((line,i)=>{
+      const m=line.trim().match(/^([가-힣]{2,8})(?:\s*[/,|\s]\s*|(?=[SABCDE(0-9]))?(.*)$/);
+      const bad=()=>{throw Error((i+1)+'번째 줄을 확인하세요. 예) 김하늘/79/B 또는 김하늘');};
+      if(!m||/01\d[- .]?\d{3,4}[- .]?\d{4}/.test(line))bad();
+      const tokens=m[2].split(/[\s/|,()]+/).filter(Boolean);
+      let grade='',gender='',birthYear='';
+      for(const t of tokens){
+        if(/^[SABCDE]급?$/i.test(t)&&!grade)grade=t[0].toUpperCase();
+        else if(/^(남|여)$/.test(t)&&!gender)gender=t;
+        else if(/^(?:19|20)?\d{2}$/.test(t)&&!birthYear)birthYear=t;
+        else if(!/^(?:[가-힣]+클럽|초심|미상|-)$/.test(t)&&!((grade||birthYear)&&/^[가-힣]{2,8}$/.test(t))&&!(/^[가-힣]{2,5}$/.test(t)&&tokens.some(v=>/^[SABCDE]$/.test(v))))bad();
+      }
+      return {name:m[1],grade,gender,birthYear,sourceText:line.trim()};
+    });
+    if(new Set(members.map(m=>m.name)).size!==members.length)throw Error('같은 이름이 있습니다. 동명이인을 확인하고 구분해 주세요.');
+    return {members};
+  }
   function merge(previous,raw,year=new Date().getFullYear()){
     if(!Array.isArray(raw?.members)||raw.members.length>500)throw Error('명부 분석 결과를 확인해 주세요.');
     const list=previous.map(r=>({...r,sources:[...r.sources],conflicts:[...r.conflicts]}));
@@ -86,7 +106,7 @@
     if(club.members.length>500)throw Error('한 명부는 500명 이내로 나누어 등록해 주세요.');
     return {data:{...current,_lvVersion:2,clubs},added,skipped};
   }
-  if(typeof module==='object'&&module.exports){module.exports={ageFromYear,merge,build};return;}
+  if(typeof module==='object'&&module.exports){module.exports={ageFromYear,merge,build,bandRows};return;}
   const el=(tag,value,parent)=>{const n=document.createElement(tag);if(value)n.textContent=value;if(parent)parent.append(n);return n;};
   const button=(value,fn,parent)=>{const n=el('button',value,parent);n.type='button';n.onclick=fn;return n;};
   const profileFields=[['gender','성별',['남','여']],['grade','급수',grades],['ageGroup','연령',ages]];
@@ -134,6 +154,18 @@
     const uploadLabel=el('label','밴드 멤버 캡처',body);uploadLabel.className='roster-image-upload';
     const upload=el('input','',uploadLabel);upload.type='file';upload.multiple=true;upload.accept='image/*';upload.setAttribute('aria-label','캡처 이미지 여러 장');
     el('p','최대 8장씩 AI로 읽습니다. 화면에 적힌 회원 정보만 사용합니다.',body);
+    const pasteBox=el('details','',body);
+    el('summary','밴드 명부 글로 비교 · GPT / 피클',pasteBox);
+    el('p','한 줄에 한 명씩 이름/출생연도/급수/성별 순으로 입력하세요. 모르는 항목은 생략하세요. 연락처는 넣지 마세요.',pasteBox);
+    const paste=el('textarea','',pasteBox);paste.rows=5;paste.placeholder='김하늘/79/B/여';paste.style.cssText='width:100%;box-sizing:border-box;font-size:16px';paste.setAttribute('aria-label','밴드 회원 목록');
+    button('입력 명단 비교',()=>{
+      if(busy)return;
+      try{
+        rows=merge(rows,bandRows(paste.value));
+        paste.value='';pasteBox.open=false;resetDepartures();clubConfirmed=false;render();
+        notice.textContent='입력 명단을 합쳤습니다. 급수와 신규 회원을 확인하세요.';
+      }catch(e){notice.textContent=e.message;}
+    },pasteBox);
     const fileList=el('div','',body),notice=el('p','',body);fileList.className='roster-image-files';notice.setAttribute('role','status');
     const issue=el('p','',body);issue.className='roster-image-issue';issue.id='rosterImageIssue';issue.hidden=true;
     function clearIssue(){

@@ -3067,15 +3067,25 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 .official-task-actions button{flex:1 1 68px;overflow-wrap:anywhere}
 @media(min-width:600px){.official-quick-menu{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.820">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.820">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.820">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.820">
-</head>
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.821">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.821">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.821">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.821">
+<style>
+#fieldBoard{box-sizing:border-box;margin:0;border:0;max-width:none;max-height:none;width:100vw;height:100dvh;background:#092622;color:white;padding:clamp(10px,2vw,30px);font:600 clamp(16px,2.45vw,44px)/1.25 system-ui}
+#fieldBoard header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#fieldBoard button{background:#aff5c9;border:0;border-radius:10px;color:#07271c;padding:12px;font:bold clamp(16px,1.65vw,28px) system-ui}
+#fieldBoard h2{font-size:.8em;margin:1em 0 .5em;color:#a6f2c6}
+#fieldStatus{margin-right:auto;font-size:17px}
+#fieldBoard>div>div{display:grid;grid-template-columns:20% 1fr 6% 1fr;text-align:center;align-items:center;border-bottom:1px solid #34615a;padding:.35em 0;word-break:keep-all;overflow-wrap:anywhere}
+#fieldBoard span:first-child{color:#94eeca;font-size:.85em;text-align:left}
+#fieldBoard span:nth-child(3){opacity:.6;font-size:.65em}
+#fieldNext{background:#123e36}
+</style></head>
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.820" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.821" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
     <span class="km-member-state" id="memberPageState">확인 중</span>
   </div>
 </header>
@@ -3084,7 +3094,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <div class="eyebrow">오늘 운동</div>
     <h1 id="pageTitle">내 경기 확인</h1>
     <p class="sub" id="sessionSub">명단을 불러오는 중입니다.</p>
-    <span class="version-chip" id="appVersion">v1.10.820</span>
+    <span class="version-chip" id="appVersion">v1.10.821</span>
     <div class="vote-summary hidden" id="voteSummary"></div>
     <div class="last-sent hidden" id="lastSent"></div>
   </section>
@@ -3106,9 +3116,27 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <button type="button" data-official-tool="reserve" aria-haspopup="dialog" onclick="openOfficialTask('reserve')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 2v5m8-5v5M4 10h16m-8 3v5m-2.5-2.5h5"/></svg></span><span class="official-quick-copy"><b>대진 예약</b><small>2명 예약 · 4명 편성</small></span></button>
     <button type="button" data-official-tool="order" aria-haspopup="dialog" onclick="openOfficialTask('order')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16m-3-3 3 3 3-3M12 6h8m-8 6h6m-6 6h4"/></svg></span><span class="official-quick-copy"><b>대진 순서 변경</b><small>대기 순위 앞뒤로</small></span></button>
     <button type="button" data-official-tool="status" aria-haspopup="dialog" onclick="openOfficialTask('status')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 10l2 2 3-4"/></svg></span><span class="official-quick-copy"><b>선수 상태</b><small>휴식·복귀·종료</small></span></button>
+    <button id="fieldOpen" style="grid-column:span 2">대진판 · 다음 대진 호명</button>
+    <button id="fieldCommand" style="grid-column:span 2">간편 지시 · 받아쓰기</button>
   </nav>
   <section class="panel event-panel hidden" id="eventPanel"></section>
 </main>
+<dialog id="fieldBoard" aria-label="현장 대진판">
+<header><strong>민턴 LIVE</strong><span id="fieldStatus"></span><button id="fieldCall">다음 호명</button><button onclick="this.closest('dialog').close()">닫기</button></header>
+<h2>지금 경기 중</h2><div id="fieldNow"></div>
+<h2>다음 대진</h2><div id="fieldNext"></div>
+</dialog>
+<dialog id="fieldDialog" class="official-task-dialog" aria-label="간편 지시">
+<form id="fieldForm" style="padding:18px">
+<div class="official-task-head"><h2>간편 지시</h2><button type="button" onclick="this.closest('dialog').close()">닫기</button></div>
+<p>키보드 마이크로 말하거나 GPT·피클이 정리한 지시 한 줄을 붙여넣으세요.</p>
+<input id="fieldInput" required maxlength="100" autocomplete="off" aria-label="운영 지시" placeholder="예) 김하늘 도착" style="width:100%;box-sizing:border-box;font-size:18px;padding:12px">
+<p id="fieldError" role="alert" style="color:#aa3122"></p>
+<button type="submit">대상 확인</button>
+<button type="button" id="fieldPrompt">GPT · 피클 연결 문구 복사</button>
+<small style="display:block;margin-top:10px">처음 한 번 AI 대화에 붙여넣으세요. 이후에는 받은 링크를 이 브라우저에서 열고 대상을 확인하세요.</small>
+<p style="line-height:1.9">김하늘 도착 · 김하늘 휴식 · 김하늘 복귀<br>김하늘 이봄 예약<br>김하늘 이봄 대 강산 정별 예약<br>2코트 김하늘 대신 이봄 교체<br>1순위 김하늘 대신 이봄 교체</p>
+</form></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <dialog id="officialTaskDialog" class="official-task-dialog" aria-labelledby="officialTaskTitle">
   <div class="official-task-head"><h2 id="officialTaskTitle"></h2><button type="button" onclick="this.closest('dialog').close()">닫기</button></div>
@@ -3176,11 +3204,12 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="functions/daily-wait-priority.js?v=1.10.820"></script>
-<script src="functions/daily-lineup-history.js?v=1.10.820"></script>
-<script src="functions/daily-court-finish-guard.js?v=1.10.820"></script>
-<script src="js/member-link-state.js?v=1.10.820"></script>
-<script src="js/court-recommendation.js?v=1.10.820"></script>
+<script src="functions/daily-wait-priority.js?v=1.10.821"></script>
+<script src="functions/daily-lineup-history.js?v=1.10.821"></script>
+<script src="functions/daily-court-finish-guard.js?v=1.10.821"></script>
+<script src="js/member-link-state.js?v=1.10.821"></script>
+<script src="js/field-desk.js?v=1.10.821"></script>
+<script src="js/court-recommendation.js?v=1.10.821"></script>
 <script>
 const FB_CONFIG={
   apiKey:"AIzaSyAo2AfN_ekzelCe17x1s6CVqCet0Hsq4II",
@@ -3192,7 +3221,7 @@ const FB_CONFIG={
   appId:"1:57349245242:web:6c0ac6f4cc131b44192803"
 };
 let db=null,checkinId='',session=null,query='',sendingKey='',statusRequests=[],reservationRequests=[],officialRequests=[],partyResponses={},operatorState=null,eventTimer=null,completePickerQueueId='',identityLookupOpen=false,officialOverviewFilter='',officialGrantToken='',officialGrantPlayerId='',pendingOfficialInvite='',claimingOfficial=false,officialClaimPromise=null,officialClaimPlayerId='',officialGrantError='';
-const APP_VERSION='1.10.820';
+const APP_VERSION='1.10.821';
 const LAST_COMPLETE_KEY='kokmatch_last_court_complete';
 const COMPLETE_UNDO_MS=45000;
 const OFFICIAL_OPERATION_TTL_MS=30*60*1000;
@@ -4644,6 +4673,7 @@ function renderOfficialQuickMenu(){
   if(!menu)return;
   const state=officialTaskState();
   menu.hidden=!state;
+  globalThis.fieldDeskRefresh?.();
   if(state){
     for(const button of menu.querySelectorAll('[data-official-tool]')){
       const reason=state.blocked||state.reasons[button.dataset.officialTool];
@@ -8131,6 +8161,7 @@ function boot(){
     KokMemberLink.show('connection','운동');
     return;
   }
+  db.ref('.info/connected').on('value',snap=>window.fieldDeskConnection?.(snap.val()===true));
   db.ref(checkinPath()+'/session').on('value',snap=>{
     session=snap.val();
     if(!session)return showEndedLink('missing');
