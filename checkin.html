@@ -3400,7 +3400,7 @@ function showEndedLink(state='expired'){
 }
 function sampleSession(){
   const now=Date.now();
-  const names=['김병주','김민선','금민경','김종길','김미정','최경민','박대현','박지은','최애랑','조태환','이현','현지영','정인기','조병훈','백철민','김재관','이성원','송은정','장세훈','윤성호','안세원','김민정','이준원','이은하'];
+  const names=Array.from({length:24},(_,i)=>'연습'+String(i+1).padStart(2,'0'));
   const genders=['남','여','여','남','여','여','남','여','여','남','남','여','남','남','남','남','남','여','남','남','남','여','남','여'];
   const grades=['B','A','A','B','B','C','A','C','A','C','C','B','A','C','B','C','A','B','A','B','B','A','B','A'];
   const players=names.map((name,i)=>({
@@ -6371,6 +6371,32 @@ function sampleRefreshQueue(){
   ev.updatedAt=Date.now();
 }
 let sampleUndo=null;
+function sampleReplaceActive(req){
+  const ev=session.event;
+  const out=session.players.find(p=>p.id===req.outPlayerId);
+  const into=session.players.find(p=>p.id===req.inPlayerId);
+  const match=ev.active.find(m=>m.id===req.matchId);
+  const other=ev.active.find(m=>m.playerIds.includes(req.inPlayerId));
+  if(!match||!out||!into||other===match||!match.playerIds.includes(out.id)||
+    (other?.id||'')!==req.expectedInMatchId||(!other&&into.status!=='wait')||
+    match.startedAt!==req.expectedStartedAt||JSON.stringify(match.playerIds)!==JSON.stringify(req.expectedPlayerIds)){
+    toast('현재 코트와 선수를 다시 확인하세요.');return false;
+  }
+  function replace(m,a,b){
+    for(const side of ['t1','t2']){
+      const i=m[side+'Ids'].indexOf(a.id);
+      if(i>=0){m[side+'Ids'][i]=b.id;m[side][i]=b.name;}
+    }
+    m.playerIds=[...m.t1Ids,...m.t2Ids];
+    Object.assign(b,{status:'playing',statusLabel:'경기중',locked:true,currentMatchId:m.id});
+  }
+  replace(match,out,into);
+  if(other)replace(other,into,out);
+  else Object.assign(out,{status:'wait',statusLabel:'참가 중',locked:false,currentMatchId:''});
+  sampleRefreshQueue();
+  render();
+  return true;
+}
 function sampleApplyQueueCommand(req){
   if(req.type==='official-court-complete-undo'||req.type==='official-operation-undo'){
     if(!sampleUndo||sampleUndo.token!==req.token){
@@ -6382,6 +6408,7 @@ function sampleApplyQueueCommand(req){
     return true;
   }
   sampleUndo=req.token?{token:req.token,snapshot:JSON.parse(JSON.stringify(session))}:null;
+  if(req.type==='official-active-replace')return sampleReplaceActive(req);
   const list=session.event.next;
   const pos=list.findIndex(q=>queueIdentity(q)===req.queueId);
   const q=list[pos];

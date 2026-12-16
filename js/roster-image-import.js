@@ -22,6 +22,8 @@
       const m=line.trim().match(/^([가-힣]{2,8})(?:\s*[/,|\s]\s*|(?=[SABCDE(0-9]))?(.*)$/);
       const bad=()=>{throw Error((i+1)+'번째 줄을 확인하세요. 예) 김하늘/79/B 또는 김하늘');};
       if(!m||/01\d[- .]?\d{3,4}[- .]?\d{4}/.test(line))bad();
+      if(m[2].trim()==='탈퇴')return {name:m[1],membershipStatus:'withdrawn',sourceText:line.trim()};
+      if(m[2].includes('탈퇴'))bad();
       const tokens=m[2].split(/[\s/|,()]+/).filter(Boolean);
       let grade='',gender='',birthYear='';
       for(const t of tokens){
@@ -156,7 +158,7 @@
     el('p','최대 8장씩 AI로 읽습니다. 화면에 적힌 회원 정보만 사용합니다.',body);
     const pasteBox=el('details','',body);
     el('summary','밴드 명부 글로 비교 · GPT / 피클',pasteBox);
-    el('p','한 줄에 한 명씩 이름/출생연도/급수/성별 순으로 입력하세요. 모르는 항목은 생략하세요. 연락처는 넣지 마세요.',pasteBox);
+    el('p','한 줄에 한 명씩 이름/출생연도/급수/성별 순으로 입력하세요. 모르는 항목은 생략하세요. 연락처는 넣지 마세요. 탈퇴가 확인된 경우에만 이름/탈퇴로 입력하세요.',pasteBox);
     const paste=el('textarea','',pasteBox);paste.rows=5;paste.placeholder='김하늘/79/B/여';paste.style.cssText='width:100%;box-sizing:border-box;font-size:16px';paste.setAttribute('aria-label','밴드 회원 목록');
     button('입력 명단 비교',()=>{
       if(busy)return;
