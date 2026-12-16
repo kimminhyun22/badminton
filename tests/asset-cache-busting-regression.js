@@ -52,3 +52,29 @@ assert.deepStrictEqual(gone, [],
 console.log(`  서비스워커 캐시 목록 ${files.length}개 파일 존재 확인`);
 
 console.log('\nasset cache busting regression ok');
+
+// Reproduce a 10-minute fresh HTTP cache on a device returning to an invitation.
+function checkOfficerCache(code){
+  const vm=require('node:vm'),origin='https://example.test',handlers={};
+  let seen;
+  vm.runInNewContext(code,{URL,Request,
+    self:{location:{origin},addEventListener:(event,handler)=>{handlers[event]=handler;}},
+    fetch:(request)=>{seen=request;return Promise.resolve({status:304});}
+  });
+  for(const [url,mode] of [
+    [origin+'/badminton/js/club-games.js?v=1.2.3','no-cache'],
+    [origin+'/badminton/js/roster-cloud.js?v=1.2.3','no-cache'],
+    [origin+'/badminton/js/daily.js?v=1.2.3','default'],
+    ['https://other.example.test/badminton/js/club-games.js','default']
+  ]){
+    seen=null;
+    handlers.fetch({request:new Request(url),respondWith(){}});
+    assert.strictEqual(seen.url,url);
+    assert.strictEqual(seen.cache,mode,'officer cache policy '+url);
+  }
+}
+checkOfficerCache(sw);
+const bypass=sw.replace('fetch(networkRequest)','fetch(e.request)');
+assert.notStrictEqual(bypass,sw);
+assert.throws(()=>checkOfficerCache(bypass),/officer cache policy/);
+console.log('  officer entry and invitation revalidation ok');
