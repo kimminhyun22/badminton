@@ -35,23 +35,47 @@ function plan(text,state,players,arrivals){
   return args;
 }
 function ready(q,available){return !q.restPass&&available(q);}
-if(typeof module!=='undefined'){module.exports={plan,parse,ready};return;}
+function scopedArrivals(rows,club){
+  return rows.filter(p=>p.kind!=='roster'||!club||String(p.club||'')===club);
+}
+function deskLink(base,id,sample,game){
+  const u=new URL(base.pathname,base.origin);
+  if(sample)u.search='?sample=1&player=s1';
+  else u.searchParams.set('id',id);
+  if(/^C[0-9a-f]{32}$/.test(id)){
+    if(!game?.actor||game.gameId!==id||!game.gameDate||!game.scope)throw Error('현재 게임의 임원으로 다시 연결하세요.');
+    // This tag is only a check against an old chat, never an account credential.
+    u.searchParams.set('round',game.gameDate);
+  }
+  return u.href;
+}
+function validDesk(base,id,game){
+  const params=new URLSearchParams(base.search);
+  if(!/^C[0-9a-f]{32}$/.test(id))return !params.has('round');
+  return game?.gameId===id&&!!game.actor&&!!game.scope&&params.get('id')===id&&
+    (!params.has('round')||params.get('round')===game.gameDate);
+}
+if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validDesk,scopedArrivals};return;}
 const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
-let connected=false,owner='',busy=false,lock,opening;
+let connected=false,owner='',busy=false,lock,opening,openedScope;
 const lineup=()=>JSON.stringify([session.event.active,eventNextList()].map(a=>(a||[]).map(m=>[m.id,m.queueId,m.court,m.t1Ids,m.t2Ids])));
 let draft=new URLSearchParams(location.hash.slice(1)).get('desk');
 if(draft)history.replaceState(null,'',location.pathname+location.search);
 el('fieldPrompt').onclick=async()=>{
-  const url=new URL(location.pathname,location.origin);
-  if(isSampleMode())url.search='?sample=1&player=s1';
-  else url.searchParams.set('id',checkinId);
-  const prompt='민턴LIVE 경기 진행을 도와줘. 한 번에 한 지시만 정리하고 이름이나 대상이 불명확하면 질문해. 형식은 김하늘 도착 / 김하늘 휴식 / 김하늘 복귀 / 김하늘 이봄 예약 / 김하늘 이봄 대 강산 정별 예약 / 2코트 김하늘 대신 이봄 교체 / 1순위 김하늘 대신 이봄 교체 중 하나야. 이 예시는 실행하지 마. 지시를 받으면 한 줄과 [대상 확인]('+url.href+'#desk=지시문) 링크를 줘. 지시문만 UTF-8 URL 인코딩해. 실행은 임원이 링크에서 확인해야 하므로 완료했다고 말하지 마.';
+  let url;
+  try{url=deskLink(location,checkinId,isSampleMode(),window.clubCheckin);}
+  catch(e){el('fieldError').textContent=e.message;return;}
+  const label=window.clubCheckin?.gameDate||'현재';
+  const prompt='민턴LIVE '+label+' 경기 진행을 도와줘. 다른 게임 대화에서 받은 주소는 쓰지 말고 아래 주소만 사용해. 한 번에 한 지시만 정리하고 이름이나 대상이 불명확하면 질문해. 형식은 김하늘 도착 / 김하늘 휴식 / 김하늘 복귀 / 김하늘 이봄 예약 / 김하늘 이봄 대 강산 정별 예약 / 2코트 김하늘 대신 이봄 교체 / 1순위 김하늘 대신 이봄 교체 중 하나야. 이 예시는 실행하지 마. 지시를 받으면 먼저 정리한 한 줄을 줘. 그다음 아래 주소 끝에 #desk= 와 한 줄을 UTF-8 URL 인코딩한 값을 붙여 대상 확인 링크를 만들어. 주소는 그대로 써. 실행은 임원이 링크에서 확인해야 하므로 완료했다고 말하지 마.\n'+url;
   try{await navigator.clipboard.writeText(prompt);el('fieldError').textContent='복사했습니다. 사용할 AI에 붙여넣으세요.';}
   catch{window.prompt('복사할 문구',prompt);}
 };
 function offer(){
   if(!draft||!officialTaskState()||board.open||dialog.open)return;
+  if(!validDesk(location,checkinId,window.clubCheckin)){
+    draft=null;toast('이전 게임 지시입니다. 오늘 게임에서 연결 문구를 새로 복사하세요.');return;
+  }
   el('fieldCommand').click();input.value=draft;draft=null;
 }
 window.addEventListener('hashchange',()=>{
@@ -62,7 +86,9 @@ const online=()=>isSampleMode()||(connected&&navigator.onLine!==false);
 function refresh(){
   if(!board.open&&!dialog.open)return;
   const state=officialTaskState();
-  if(!state||state.actor.id!==owner||sessionExpired()){board.close();dialog.close();return;}
+  if(!state||state.actor.id!==owner||sessionExpired()||(dialog.open&&openedScope!==window.clubCheckin?.scope)){
+    input.value='';board.close();dialog.close();return;
+  }
   if(!board.open)return;
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
@@ -97,13 +123,16 @@ document.addEventListener('visibilitychange',()=>{refresh();wake();});
 el('fieldCall').onclick=speak;
 el('fieldCommand').onclick=()=>{
   const state=officialTaskState();if(!state)return;
-  owner=state.actor.id;opening=lineup();input.value='';el('fieldError').textContent='';dialog.showModal();input.focus();
+  owner=state.actor.id;opening=lineup();openedScope=window.clubCheckin?.scope;input.value='';
+  el('fieldError').textContent=window.clubCheckin?.gameDate?window.clubCheckin.gameDate+' · '+session.arrivalClub+' · 이 게임에 적용합니다.':'';dialog.showModal();input.focus();
 };
 el('fieldForm').onsubmit=async e=>{
   e.preventDefault();if(busy)return;
   try{
     if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
-    const cmd=plan(input.value,officialTaskState(),session.players,officialArrivalPlayers());
+    if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
+    const rows=scopedArrivals(officialArrivalPlayers(),officialPrimaryClub());
+    const cmd=plan(input.value,officialTaskState(),session.players,rows);
     const {kind,actor,ids,key,match}=cmd;
     if(actor!==owner||!officialActor(actor))throw Error('임원 권한이 변경됐습니다.');
     let run;

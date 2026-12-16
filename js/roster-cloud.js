@@ -74,7 +74,27 @@
     return reconcile(doc.club,local,true);
   }
   if(typeof module==='object'&&module.exports){module.exports={plan,same,reconcile,incoming};return;}
+  // Keep the account dialog on the free-play page. Other pages also use this module.
+  const clubHost=typeof location!=='undefined'&&/\/(?:index\.html)?$/.test(location.pathname||'');
+  let loadingClubGames;
+  function startClubGames(){
+    if(!clubHost||window.openClubGames)return;
+    if(!loadingClubGames){
+      const script=document.createElement('script');
+      const url=new URL('js/club-games.js',location.href);
+      url.searchParams.set('v',document.querySelector('meta[name="app-version"]')?.content||'1');
+      script.src=url.href;
+      loadingClubGames=script;
+      script.onerror=()=>{
+        loadingClubGames=null;
+        if(location.hash==='#club-games')alert('임원 화면을 열지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.');
+      };
+      script.onload=()=>{if(dialog?.open)render().catch(e=>status(errorText(e)));};
+      document.head.append(script);
+    }
+  }
   let auth,authApi,call,user,busy=false,ready=false,dialog,message='서버 연결 준비 중',lastAttempt=0;
+  startClubGames();
   const read=()=>JSON.parse(localStorage.getItem(KEY)||'{"clubs":[]}');
   const state=()=>JSON.parse(localStorage.getItem(PREFIX+user.uid)||'{}');
   const persist=s=>localStorage.setItem(PREFIX+user.uid,JSON.stringify(s));
@@ -305,6 +325,7 @@
     const head=document.createElement('h2');head.id='rosterCloudTitle';head.textContent=setup?'명부 자동 수신':'명부 서버 저장';header.append(head);
     dialog.setAttribute('aria-labelledby',head.id);
     button('닫기',()=>dialog.close(),header);
+    if(!setup&&typeof window.openClubGames==='function')button('임원 · 게임 생성',()=>{dialog.close();window.openClubGames();},dialog);
     const info=document.createElement('p');info.textContent=user?user.email:'Google 계정으로 명부를 보관합니다. 재설치 후 같은 계정으로 불러올 수 있습니다.';dialog.append(info);
     const msg=document.createElement('p');msg.setAttribute('role','status');dialog.append(msg);
     if(!user){button('Google로 연결',()=>authApi.signInWithPopup(auth,new authApi.GoogleAuthProvider()),dialog);return;}

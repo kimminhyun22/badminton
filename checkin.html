@@ -3301,7 +3301,7 @@ function escapeInAppBrowser(){
 }
 escapeInAppBrowser();
 function qs(k){return new URLSearchParams(location.search).get(k)||'';}
-function isSampleMode(){return new URLSearchParams(location.search).has('sample');}
+function isSampleMode(){return !globalThis.clubCheckin&&new URLSearchParams(location.search).has('sample');}
 function toast(msg){
   const task=document.getElementById('officialTaskDialog');
   if(task?.open&&task.dataset.tool==='status'){
@@ -3622,11 +3622,13 @@ function observeOfficialLineupHistory(){
   });
 }
 function selectedOfficialPlayer(){
+  if(globalThis.clubCheckin)return globalThis.clubCheckin.actor;
   const last=getLastSent();
   const player=last?.playerId?(session?.players||[]).find(item=>String(item.id||'')===String(last.playerId)):null;
   return isLiveOperatorPlayer(player)?player:null;
 }
 function officialServerReady(){
+  if(globalThis.clubCheckin)return globalThis.clubCheckin.canOperate();
   if(!officialGrantToken||!officialServerCapable())return false;
   const actor=selectedOfficialPlayer();
   return !officialGrantPlayerId||officialGrantPlayerId===String(actor?.id||'');
@@ -3719,6 +3721,10 @@ function lastCompleteKey(){
   return LAST_COMPLETE_KEY+'_'+(checkinId||'default');
 }
 function getLastSent(){
+  if(globalThis.clubCheckin){
+    const actor=globalThis.clubCheckin.actor;
+    return actor?{playerId:actor.id,playerName:actor.name,status:actor.status}:null;
+  }
   try{return JSON.parse(localStorage.getItem(lastKey())||'null');}catch(e){return null;}
 }
 function getLastComplete(){
@@ -3794,7 +3800,7 @@ function visibleUnscheduledCount(){
 }
 function voteSummary(){
   const players=(session?.players||[]).filter(player=>!player?.registrationCancelled);
-  if(!players.length)return null;
+  if(!players.length&&!globalThis.clubCheckin)return null;
   const count=status=>players.filter(p=>p.status===status).length;
   const wait=count('wait');
   const playing=count('playing');
@@ -3983,6 +3989,7 @@ function officialOperationsSummaryHtml(player){
     {key:'preArrival',label:'도착 전',value:summary.preArrival,cls:summary.preArrival?'alert':''},
     {key:'party',label:'뒷풀이',value:afterPartyNames().length,cls:'party'}
   ];
+  if(globalThis.clubCheckin)cards.splice(cards.findIndex(card=>card.key==='party'),1);
   const selected=cards.find(card=>card.key===officialOverviewFilter);
   const detailPlayers=selected?officialOverviewPlayers(selected.key):[];
   const copyBtn=selected&&selected.key==='party'&&player.isClubOfficial
@@ -4940,12 +4947,12 @@ function renderEvent(){
   el.className='panel event-panel';
   const updated=ev.updatedAt?new Date(ev.updatedAt).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'방금';
   const selectedId=viewer.playerId||'';
-  const selectedPlayer=selectedId
+  const selectedPlayer=globalThis.clubCheckin?.actor||(selectedId
     ?(session?.players||[]).find(p=>String(p.id||'')===String(selectedId))
-    :null;
+    :null);
   const canOfficialOperate=!!(isLiveOperatorPlayer(selectedPlayer)&&session?.capabilities?.officialOpsV1===true);
   const flowPaused=!!ev.paused;
-  const summary=`<span class="event-chip">${ev.activeCount||0}경기 진행중</span><span class="event-chip">${ev.completed||0}경기 완료</span><span class="event-chip gold">뒷풀이 ${afterPartyNames().length}명</span>`;
+  const summary=`<span class="event-chip">${ev.activeCount||0}경기 진행중</span><span class="event-chip">${ev.completed||0}경기 완료</span>${globalThis.clubCheckin?'':`<span class="event-chip gold">뒷풀이 ${afterPartyNames().length}명</span>`}`;
   placeEventPanelForViewer(canOfficialOperate);
   // 경기 종료 뒤 잠깐 비어도 운영 코트 자체가 사라지지는 않습니다.
   officialFinishGuard?.observe(checkinId,ev.active||[]);
@@ -5075,6 +5082,7 @@ function renderMemberPageState(){
   el.className=`km-member-state ${done?'done':live?'live':session?'ready':''}`.trim();
 }
 function render(){
+  if(globalThis.clubCheckin)return globalThis.clubCheckin.render?.();
   renderOfficialQuickMenu();
   if(globalThis.DailyLineupHistory)observeOfficialLineupHistory();
   renderMemberPageState();
@@ -5794,6 +5802,9 @@ function renderMyCard(last,players){
     afterPartyPanel.classList.toggle('hidden',!afterPartyHtml);
     afterPartyPanel.innerHTML=afterPartyHtml;
   }
+  renderOperatorPanel(officialPanel,selected);
+}
+function renderOperatorPanel(officialPanel,selected){
   if(officialPanel){
     const officialHtml=officialSupportHtml(selected);
     officialPanel.classList.toggle('hidden',!officialHtml);
@@ -5967,6 +5978,10 @@ async function toggleAfterParty(playerId){
   }
 }
 function officialActor(actorId){
+  if(globalThis.clubCheckin){
+    const actor=globalThis.clubCheckin.actor;
+    return actor?.id===actorId&&officialServerReady()?actor:null;
+  }
   const last=getLastSent();
   const actor=(session?.players||[]).find(p=>p.id===actorId);
   if(!isLiveOperatorPlayer(actor)||last?.playerId!==actorId)return null;
@@ -6020,6 +6035,10 @@ async function pushOfficialRequest(req,successText){
   if(eventFlowPaused()&&officialFlowOperationType(req?.type)){
     toast('현재 진행이 일시 정지되어 있습니다. 재개 후 다시 처리해 주세요.');
     return false;
+  }
+  if(globalThis.clubCheckin){
+    if(!officialActor(req.actorPlayerId)||sendingKey)return false;
+    return globalThis.clubCheckin.command({...req,operationId:req.operationId||createOfficialOperationId(req.type)},successText);
   }
   if(isSampleMode()){
     if(!sampleApplyQueueCommand(req))return false;
@@ -8130,6 +8149,18 @@ async function sendReservationCancel(reqKey,playerId){
 function boot(){
   const vEl=document.getElementById('appVersion');
   if(vEl)vEl.textContent='v'+APP_VERSION;
+  // Account-operated club games never attach to the legacy member database.
+  const clubId=qs('id');
+  if(/^C[0-9a-f]{32}$/.test(clubId)){
+    checkinId=clubId;
+    globalThis.clubCheckin={gameId:clubId,scope:'',gameDate:'',actor:null};
+    KokMemberLink.waitForData('운동');
+    const script=document.createElement('script');
+    script.src='js/club-checkin.js?v=1.10.821';
+    script.onerror=()=>KokMemberLink.show('connection','운동');
+    document.head.append(script);
+    return;
+  }
   const sampleMode=new URLSearchParams(location.search).has('sample');
   const officialLink=officialInviteFromSearch(location.search);
   checkinId=officialLink.checkinId||qs('id')||(sampleMode?'SAMPLE':'');

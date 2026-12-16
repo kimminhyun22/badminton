@@ -52,6 +52,19 @@ exports.clubSkillCalibration = onCall({...MEMBER_FUNCTION_OPTIONS,maxInstances:2
   catch(error){throw new HttpsError('failed-precondition',error.message||'미세조정을 처리하지 못했습니다.');}
 });
 
+// New club games live outside the legacy public check-in namespace.
+// The Firebase callable verifies the Google ID token before building request.auth.
+exports.dailyClubGame = onCall({...FUNCTION_OPTIONS,maxInstances:3},async request=>{
+  try{
+    return await require('./daily-club-game').handle(admin.database(),request.auth,request.data,OFFICIAL_GRANT_SECRET.value());
+  }catch(e){
+    if(['invalid-argument','failed-precondition','not-found','permission-denied','unauthenticated','aborted','already-exists'].includes(e.code)){
+      throw new HttpsError(e.code,e.message);
+    }
+    throw new HttpsError('unavailable','서버 연결이 지연됩니다. 현재 게임을 확인한 뒤 다시 시도하세요.');
+  }
+});
+
 exports.clubRosterCloud = onCall({...MEMBER_FUNCTION_OPTIONS,maxInstances:2},async request=>{
   try{return await handleRosterCloud(admin.database(),request.auth,request.data);}
   catch(error){throw new HttpsError(['unauthenticated','permission-denied','aborted','failed-precondition'].includes(error.code)?error.code:'internal',error.message||'명부 서버 연결을 확인해 주세요.');}
