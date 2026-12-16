@@ -24,6 +24,7 @@
     epoch++;
     selected='';
     body.setAttribute('aria-busy','false');
+    body.setAttribute('data-review','false');
     body.replaceChildren();
     note('');
     if(location.hash===hash)history.replaceState(history.state,'',location.pathname+location.search);
@@ -92,6 +93,7 @@
   function start(){
     const id=++epoch;
     body.setAttribute('aria-busy','false');
+    body.setAttribute('data-review','false');
     body.replaceChildren();
     note('');
     return id;
@@ -179,7 +181,7 @@
       choose(result.clubs,message);
     }catch(error){retry(id,describe(error));}
   }
-  function choose(clubs,message){
+  function choose(clubs,message,draft){
     const id=start();
     accountBar(id);
     const club=clubs.find(c=>c.clubId===selected)||clubs[0];
@@ -222,7 +224,7 @@
       },'cg-primary');
       node(panel,'p','최신 서버 명부를 사용합니다. 이미 열린 오늘 게임이나 진행 중인 게임이 있으면 이어서 엽니다.','cg-detail');
     }
-    if(club.owner)manage(id,clubs,club);
+    if(club.owner)manage(id,clubs,club,draft);
     else node(body,'p','직접 출전하지 않아도 게임을 운영할 수 있습니다.','cg-detail');
     button(body,'목록 새로고침',()=>{if(localUser(id))return show();},'cg-light');
     note(message||'');
@@ -246,7 +248,28 @@
       catch(e){if(e.name!=='AbortError'&&localUser(id))note('공유 창을 열지 못했습니다. 링크 복사를 이용하세요.',true);}
     });
   }
-  function manage(id,clubs,club){
+  function review(id,clubs,club,person,change){
+    if(!localUser(id)||!club.owner||selected!==club.clubId)return;
+    const reviewId=start();
+    body.setAttribute('data-review','true');
+    const granting=change.action==='grant';
+    const panel=node(body,'section',null,'cg-card cg-stack');
+    node(panel,'h3',granting?'임원 승인 확인':'임원 권한 회수 확인');
+    node(panel,'strong',club.name);
+    node(panel,'p',person.name);
+    node(panel,'p',person.email);
+    node(panel,'p',granting?'이 계정에 게임 생성과 운영을 허용할까요?':'이 계정의 게임 생성과 운영 권한을 회수할까요?');
+    const actions=node(panel,'div',null,'cg-share');
+    const cancel=button(actions,'취소',()=>{
+      if(localUser(reviewId))choose(clubs,'',granting?person:null);
+    });
+    button(actions,granting?'승인 확정':'회수 확정',()=>{
+      if(localUser(reviewId))return submit(reviewId,clubs,club,change);
+    },granting?'cg-primary':'cg-danger');
+    dialog.scrollTop=0;
+    cancel.focus?.();
+  }
+  function manage(id,clubs,club,draft){
     const panel=node(body,'section',null,'cg-stack');
     const officers=club.officers||[];
     node(panel,'h3','승인 임원 '+officers.length+'명');
@@ -258,8 +281,7 @@
       node(who,'p',o.email,'cg-detail');
       const revoke=button(row,'권한 회수',()=>{
         if(!localUser(id))return;
-        if(!confirm(club.name+' · '+o.name+' ('+o.email+') 님의 게임 생성과 운영 권한을 회수할까요?'))return;
-        return submit(id,clubs,club,{action:'revoke',officerId:o.officerId});
+        review(id,clubs,club,o,{action:'revoke',officerId:o.officerId});
       },'cg-danger');
       revoke.setAttribute('aria-label',o.name+' 권한 회수');
     }
@@ -268,14 +290,15 @@
     name.type='text';name.required=true;name.maxLength=20;name.autocomplete='off';
     const email=node(node(form,'label','임원 Google 이메일'),'input');
     email.type='email';email.required=true;email.autocomplete='off';email.autocapitalize='none';email.spellcheck=false;
+    if(draft){name.value=draft.name;email.value=draft.email;}
     node(form,'button','임원 승인').type='submit';
     form.onsubmit=event=>{
       event.preventDefault();
       if(!localUser(id))return;
       const person=name.value.trim(),address=email.value.trim().toLowerCase();
       if(!person||!address||!form.reportValidity())return note('이름과 Google 이메일을 확인해 주세요.',true);
-      if(!confirm(club.name+' · '+person+' ('+address+') 님에게 게임 생성과 운영을 허용할까요?'))return;
-      return submit(id,clubs,club,{action:'grant',email:address,name:person});
+      const officer={email:address,name:person};
+      review(id,clubs,club,officer,{action:'grant',...officer});
     };
     if(officers.length){
       node(panel,'p','승인한 임원에게 이 링크를 보내세요. 본인 계정으로 로그인하면 됩니다.','cg-detail');
@@ -309,6 +332,10 @@
   }
   window.openClubGames=open;
   function fromLink(){if(location.hash===hash)open();}
-  window.addEventListener('hashchange',fromLink);
+  function cancelReview(){
+    if(dialog?.open&&body.getAttribute('data-review')==='true')dialog.close();
+  }
+  window.addEventListener('pagehide',cancelReview);
+  window.addEventListener('hashchange',()=>{if(location.hash===hash)fromLink();else cancelReview();});
   fromLink();
 })();

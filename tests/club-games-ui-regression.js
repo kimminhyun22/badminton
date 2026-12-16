@@ -64,6 +64,7 @@ async function page({user=first,signInAs=first,clubs=[owned],link=true,handler,s
   load(script);
   await tick();
   return {body,window,all,button,click,calls,copies,shares,confirms,change,location,text,errors,firebase,
+    emit:name=>(events[name]||[]).forEach(fn=>fn()),
     async roster(){
       ctx.localStorage={getItem:()=>null};
       load(read('roster-cloud'));await tick();await window.openRosterCloud();
@@ -113,18 +114,28 @@ async function officerOnly(script){
   const mutant=source.replace('if(club.owner)manage(', 'if(true)manage(');
   assert.notEqual(mutant,source);
   await assert.rejects(officerOnly(mutant),/officer must not see owner controls/);
+  const unguarded=source.replace("review(id,clubs,club,o,{action:'revoke'","submit(id,clubs,club,{action:'revoke'");
+  assert.notEqual(unguarded,source);
+  const broken=await page({script:unguarded,clubs:[{...owned,officers:[{officerId:'x',name:'T05',email:'t05@example.test'}]}]});
+  await broken.click('권한 회수');
+  assert(broken.calls.some(c=>c.request.action==='revoke'),'mutation bypasses review');
   const owner=copy(owned);
   const m=await page({handler:req=>{
     if(req.action==='grant'){owner.officers=[{officerId:'x1',email:req.email,name:req.name}];return {ok:true};}
     if(req.action==='revoke'){owner.officers=[];return {ok:true};}
     return {clubs:[owner,granted]};
   }});
-  const form=m.all('form')[0],inputs=m.all('input');
+  const inputs=m.all('input');
   inputs[0].value='  T03 ';inputs[1].value=' T03@EXAMPLE.test ';
-  const submit=()=>form.onsubmit({preventDefault(){}});
-  m.window.reject=true;submit();
+  const submit=()=>m.all('form')[0].onsubmit({preventDefault(){}});
+  submit();
+  assert.match(m.text(),/임원 승인 확인.*E2E-A.*T03.*t03@example.test/);
+  const stale=m.button('승인 확정');
+  assert.equal(m.calls.length,1);
+  await m.click('취소');await stale.onclick();
   assert.equal(m.calls.length,1,'cancelled grant must not be sent');
-  m.window.reject=false;await submit();
+  assert.deepEqual(m.all('input').map(n=>n.value),['T03','t03@example.test']);
+  submit();await m.click('승인 확정');
   assert.deepEqual(m.calls[1].request,{action:'grant',clubId:'a',email:'t03@example.test',name:'T03'});
   assert.equal(m.calls[2].request.action,'list');assert.match(m.text(),/t03@example.test/);
   assert.equal(m.copies.length,0);assert.equal(m.shares.length,0);
@@ -152,6 +163,14 @@ async function officerOnly(script){
   assert.deepEqual(guest.calls.map(x=>x.request.action),['list','create','list']);
   assert(guest.calls.every(x=>x.name==='dailyClubGame'));
   await m.click('권한 회수');
+  assert.match(m.text(),/임원 권한 회수 확인.*E2E-A.*T03.*t03@example.test/);
+  await m.click('취소');
+  assert.equal(m.calls.length,3,'cancelled revocation must not be sent');
+  assert.equal(owner.officers.length,1);
+  await m.click('권한 회수');
+  const revoke=m.button('회수 확정');
+  await Promise.all([revoke.onclick(),revoke.onclick()]);
+  assert.equal(m.confirms.length,0,'officer actions use no native prompts');
   await guest.click('목록 새로고침');
   assert.match(guest.text(),/연결된 클럽이 없습니다/);
   assert.equal(guest.all('a').length,0);assert(!guest.button('오늘 게임 생성'));
@@ -162,6 +181,18 @@ async function officerOnly(script){
   assert.match(m.text(),/E2E-B · 임원/);
   assert(!m.button('임원 승인'));
 
+  for(const event of ['hashchange','pagehide','account']){
+    const review=await page({clubs:[{...owned,officers:[{name:'T04',email:'t04@example.test',officerId:'x4'}]}]});
+    await review.click('권한 회수');
+    const oldConfirm=review.button('회수 확정');
+    if(event==='account')review.change(second);
+    else {review.location.hash='';review.emit(event);}
+    await tick();
+    assert(!review.button('회수 확정'));
+    await oldConfirm.onclick();
+    assert(!review.calls.some(c=>c.request.action==='revoke'),event+' must cancel review');
+  }
+
   let release;
   const p=await page({handler:req=>req.action==='create'?new Promise(resolve=>{release=resolve;}):{clubs:[granted]}});
   const selector=p.all('select')[0];
@@ -169,6 +200,7 @@ async function officerOnly(script){
   selector.value='5';
   const create=p.button('오늘 게임 생성');
   const running=create.onclick();
+  assert.equal(p.confirms.length,1,'game creation keeps original prompt');
   await create.onclick();
   await p.window.openClubGames();
   assert.equal(p.calls.length,2,'no duplicate request from a double tap');
@@ -202,5 +234,5 @@ async function officerOnly(script){
   assert.doesNotMatch(switched.text(),/a@example/);
   const bad=await page({clubs:[{...granted,gameId:'invalid',gameDate:today}]});
   assert.equal(bad.all('a').length,0);
-  console.log('PASS club games UI: entry, account isolation, approval, revocation, creation, sharing, retry and owner mutation');
+  console.log('PASS club games UI: entry, account isolation, inline approval, cancellation, navigation, revocation, creation, sharing, retry and owner mutation');
 })().catch(e=>{console.error(e);process.exitCode=1;});
