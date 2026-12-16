@@ -12,6 +12,9 @@ const clubKey=s=>typeof s==='string'&&/^[0-9a-f]{40}$/.test(s);
 const enabled=id=>clubKey(id)&&String(process.env.DAILY_CLUB_GAME_ALLOWED||'')
   .split(',').some(digest=>digest.trim()===hash(id));
 const gameKey=s=>typeof s==='string'&&/^C[0-9a-f]{32}$/.test(s);
+const validId=s=>typeof s==='string'&&/^[0-9a-f]{32}$/.test(s);
+const week=7*86400000;
+const validName=s=>typeof s==='string'&&s.trim().length>0&&s.trim().length<=20&&!/[<>\x00-\x1f\x7f]/.test(s);
 const list=a=>Array.isArray(a)?a.filter(Boolean):[];
 const read=async ref=>(await ref.once('value')).val();
 function fail(message,code='failed-precondition'){throw Object.assign(new Error(message),{code});}
@@ -98,6 +101,25 @@ function bind(room,user){
   if(!role(room,user))deny();
   if(room.owner!==user.uid)room.officers[user.key].uid=user.uid;
 }
+function prunePending(room,now){
+  for(const [key,item] of Object.entries(room.pending||{})){
+    if(!(item?.expiresAt>now)||room.officers?.[key])delete room.pending[key];
+  }
+}
+// Ending a link stops new applications. Existing applicants can still check
+// their own status until their separate seven-day review period ends.
+function joinState(room,who,inviteId,now){
+  const invite=room?.invite;
+  const matches=invite?.inviteId===inviteId;
+  if(role(room,who))return {state:'approved',expiresAt:matches?invite.expiresAt:0};
+  const open=matches&&invite.expiresAt>now;
+  const own=room?.pending?.[who.key];
+  if(own?.uid===who.uid&&own.email===who.email&&own.expiresAt>now&&(open||own.inviteId===inviteId)){
+    return {state:'pending',expiresAt:own.expiresAt};
+  }
+  if(!open)fail('초대 링크가 종료되었거나 만료됐습니다. 관리자에게 새 링크를 요청하세요.','not-found');
+  return {state:'ready',expiresAt:invite.expiresAt};
+}
 async function handle(db,auth,input,secret,now=Date.now()){
   if(!input||!secret||Buffer.byteLength(JSON.stringify(input))>26000)fail('요청을 확인하세요.','invalid-argument');
   const who=identity(auth),{action,gameId}=input;
@@ -133,7 +155,15 @@ async function handle(db,auth,input,secret,now=Date.now()){
         room=(await change(roomRef(clubId),old=>{bind(old,who);return {value:old};})).data;
       }
       const summary={clubId,name:doc.club.name,owner,revision:doc.revision,count:list(doc.club.members).filter(p=>p.membershipStatus!=='withdrawn').length};
-      if(owner)summary.officers=Object.values(room?.officers||{}).map(o=>({officerId:o.id,name:o.name,email:o.email}));
+      if(owner){
+        summary.officers=Object.values(room?.officers||{}).map(o=>({officerId:o.id,name:o.name,email:o.email}));
+        if(room?.invite?.expiresAt>now){
+          const {inviteId,expiresAt}=room.invite;
+          summary.invite={inviteId,expiresAt};
+        }
+        summary.pending=Object.values(room?.pending||{}).filter(p=>p.expiresAt>now)
+          .map(({requestId,name,email})=>({requestId,name,email}));
+      }
       if(current(room?.game,now)){
         if(room.pendingHistory||await read(route(room.game.id))!==clubId)await publish(clubId,room);
         summary.gameId=room.game.id;summary.gameDate=room.game.date;
@@ -171,20 +201,84 @@ async function handle(db,auth,input,secret,now=Date.now()){
   const doc=await read(roster(id));
   if(!doc?.owner||!doc.club)deny();
   const ref=roomRef(id);
-  if(action==='grant'||action==='revoke'){
+  if(action==='joinInfo'||action==='join'){
+    const {inviteId,name}=input;
+    if(!validId(inviteId))fail('초대 링크를 다시 확인하세요.','invalid-argument');
+    if(action==='joinInfo'){
+      const room=await read(ref);
+      if(room?.owner!==doc.owner)deny();
+      return {name:doc.club.name,...joinState(room,who,inviteId,now)};
+    }
+    if(!validName(name))fail('임원으로 신청할 이름을 확인하세요.','invalid-argument');
+    const requestId=random();
+    const {reply}=await change(ref,room=>{
+      if(room?.owner!==doc.owner)deny();
+      prunePending(room,now);
+      const {state}=joinState(room,who,inviteId,now);
+      if(state!=='ready')return {value:room,reply:{ok:true,state}};
+      room.pending=room.pending||{};
+      // An existing email bound to a different UID must never be reassigned.
+      if(room.officers?.[who.key]||room.pending[who.key]||
+        [...Object.values(room.officers||{}),...Object.values(room.pending)].some(p=>p.uid===who.uid))deny();
+      if(Object.keys(room.pending).length>=30)fail('승인 대기 신청이 많습니다. 관리자에게 문의하세요.');
+      room.pending[who.key]={requestId,inviteId,uid:who.uid,email:who.email,name:name.trim(),expiresAt:now+week};
+      return {value:room,reply:{ok:true,state:'pending'}};
+    });
+    return reply;
+  }
+  if(action==='invite'||action==='closeInvite'){
     if(doc.owner!==who.uid)deny();
-    const address=email(input.email),name=String(input.name||'').trim();
+    if(action==='closeInvite'&&!validId(input.inviteId))fail('초대 링크를 확인하세요.','invalid-argument');
+    const fresh={inviteId:random(),expiresAt:now+week};
+    const {reply}=await change(ref,old=>{
+      const room=old||{owner:doc.owner};
+      if(room.owner!==who.uid)deny();
+      prunePending(room,now);
+      if(action==='closeInvite'){
+        if(room.invite?.inviteId!==input.inviteId)fail('초대 링크가 이미 변경됐습니다.','aborted');
+        delete room.invite;
+        return {value:room,reply:{ok:true}};
+      }
+      if(!(room.invite?.expiresAt>now))room.invite=fresh;
+      return {value:room,reply:room.invite};
+    });
+    return reply;
+  }
+  if(['grant','revoke','approve','reject'].includes(action)){
+    if(doc.owner!==who.uid)deny();
+    const address=email(input.email),name=typeof input.name==='string'?input.name.trim():'';
     const key=hash(address),fresh=random();
-    if(action==='grant'&&(!isMail(address)||address===who.email||!name||name.length>20||/[<>\x00-\x1f]/.test(name)))
+    if(action==='grant'&&(typeof input.email!=='string'||!isMail(address)||address===who.email||!validName(input.name)))
       fail('임원 이름과 본인 외의 Google 이메일을 확인하세요.','invalid-argument');
+    if((action==='approve'||action==='reject')&&!validId(input.requestId))fail('신청 번호를 확인하세요.','invalid-argument');
     const {reply}=await change(ref,old=>{
       const room=old||{owner:doc.owner};
       if(room.owner!==who.uid)deny();
       room.officers=room.officers||{};
+      prunePending(room,now);
+      if(action==='approve'||action==='reject'){
+        const target=Object.keys(room.pending||{}).find(k=>room.pending[k].requestId===input.requestId);
+        if(!target){
+          // Retry a successful approval if its directory write failed. Revoked
+          // roles are gone, and a new role never reuses a prior request ID.
+          const prior=Object.keys(room.officers).find(k=>room.officers[k].requestId===input.requestId);
+          if(action==='approve'&&prior)return {value:room,reply:{key:prior,id:room.officers[prior].id}};
+          fail('이미 처리됐거나 만료된 신청입니다. 목록을 새로고침하세요.','aborted');
+        }
+        const item=room.pending[target];
+        delete room.pending[target];
+        if(action==='reject')return {value:room,reply:null};
+        if(Object.keys(room.officers).length>=30)fail('승인 임원 한도는 30명입니다.');
+        const {name,email,uid,requestId}=item;
+        room.officers[target]={name,email,uid,requestId,id:fresh};
+        return {value:room,reply:{key:target,id:fresh}};
+      }
       if(action==='grant'){
         const existing=room.officers[key];
         if(!existing&&Object.keys(room.officers).length>=30)fail('승인 임원 한도는 30명입니다.');
-        room.officers[key]={...(existing||{id:fresh}),email:address,name};
+        const pending=room.pending?.[key];
+        if(pending)delete room.pending[key];
+        room.officers[key]={...(existing||{id:fresh}),...(pending?{uid:pending.uid}:{}),email:address,name};
         return {value:room,reply:{key,id:room.officers[key].id}};
       }
       const target=Object.keys(room.officers).find(k=>room.officers[k].id===input.officerId);
@@ -192,8 +286,9 @@ async function handle(db,auth,input,secret,now=Date.now()){
       delete room.officers[target];
       return {value:room,reply:{key:target,id:input.officerId}};
     });
+    if(action==='reject')return {ok:true};
     const pointer=index(reply.key).child(id);
-    if(action==='grant')await pointer.set(reply.id);
+    if(action==='grant'||action==='approve')await pointer.set(reply.id);
     else await pointer.transaction(v=>v==null||v===reply.id?null:undefined);
     return {ok:true};
   }

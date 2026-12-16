@@ -27,7 +27,7 @@ class Element{
   all(){return [this,...this.children.flatMap(c=>c.all())];}
   reportValidity(){return true;}
 }
-async function page({user=first,signInAs=first,clubs=[owned],link=true,handler,script=source}={}){
+async function page({user=first,signInAs=first,clubs=[owned],link=true,handler,script=source,href=entryUrl}={}){
   const calls=[],events={},copies=[],shares=[],confirms=[],firebase=[],errors=[];
   const body=new Element('body'),head=new Element('head');
   body.root=head.root=true;
@@ -46,11 +46,12 @@ async function page({user=first,signInAs=first,clubs=[owned],link=true,handler,s
       return {data:copy(result)};
     }
   };
-  const location={hash:link?'#club-games':'',href:entryUrl,pathname:'/app/index.html',search:''};
+  const location=new URL(href);
+  if(!link)location.hash='';
   const window={KokMatchFirebaseConfig:{},addEventListener:(k,fn)=>{(events[k]||=[]).push(fn);}};
   const ctx=vm.createContext({
-    sdk,location,window,URL,Date:class extends Date{static now(){return now;}},
-    history:{replaceState(){location.hash='';}},
+    sdk,location,window,URL,Date:class extends Date{constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}},
+    history:{replaceState(_state,_title,url){location.href=new URL(url,location.href).href;}},
     confirm:q=>{confirms.push(q);return !window.reject;},
     document:{body,head,createElement:tag=>new Element(tag),querySelectorAll:()=>[],addEventListener(){}},
     navigator:{onLine:true,clipboard:{writeText:async url=>copies.push(url)},share:async msg=>shares.push(copy(msg))},
@@ -59,7 +60,7 @@ async function page({user=first,signInAs=first,clubs=[owned],link=true,handler,s
   const load=code=>vm.runInContext(code.replaceAll(/await import\(root\+'firebase-(?:app|auth|functions)\.js'\)/g,'await sdk'),ctx);
   const all=tag=>body.all().filter(n=>n.tag===tag);
   const button=label=>all('button').find(n=>n.textContent===label&&n.parent.isConnected);
-  const click=async label=>{const b=button(label);assert(b,label);await b.onclick();await tick();};
+  const click=async label=>{const b=button(label);assert(b,label);if(b.onclick)await b.onclick();else {assert.equal(b.type,'submit');await b.parent.onsubmit({preventDefault(){}});}await tick();};
   const text=()=>body.all().map(n=>n.textContent).filter(Boolean).join('|');
   load(script);
   await tick();
@@ -78,6 +79,126 @@ async function officerOnly(script){
   assert(!p.button('임원 승인')&&!p.button('권한 회수'),'officer must not see owner controls');
   assert.doesNotMatch(p.text(),/E2E-X|x@example|서버 명부 5명/);
   assert.equal(p.all('input').length,0);
+}
+const clubId='a'.repeat(40),inviteId='e'.repeat(32),requestId='d'.repeat(32);
+const joinUrl='https://example.test/app/index.html#club-join='+clubId+'.'+inviteId;
+const invite={inviteId,expiresAt:now+86400000};
+const applicant={requestId,name:'T23',email:second.email};
+const pendingClub={...owned,clubId,invite,pending:[applicant]};
+const actions=p=>p.calls.map(c=>c.request.action);
+async function hiddenInvitation(script){
+  const p=await page({script,clubs:[{...pendingClub,owner:false}]});
+  for(const label of ['임원 초대 링크 만들기','초대 링크 복사','초대 링크 공유','초대 종료','승인','거절']){
+    assert(!p.button(label),'only the owner may manage invitations');
+  }
+  assert.doesNotMatch(p.text(),/T23|b@example/);
+}
+async function invitations(){
+  await hiddenInvitation(source);
+  const exposed=source.replace('if(club.owner)manage(', 'if(true)manage(');
+  assert.notEqual(exposed,source);
+  await assert.rejects(hiddenInvitation(exposed),/only the owner may manage invitations/);
+
+  // Owner and applicant use separate sessions. Only the server sees both.
+  const club={...owned,clubId,pending:[]};
+  let state='ready';
+  const owner=await page({handler:req=>{
+    if(req.action==='list')return {clubs:[club]};
+    if(req.action==='invite'){club.invite=invite;return invite;}
+    if(req.action==='closeInvite')delete club.invite;
+    if(req.action==='approve'||req.action==='reject'){
+      state=req.action==='approve'?'approved':'ready';
+      club.pending=[];
+    }
+    return {ok:true};
+  }});
+  const manual=owner.all('details').find(n=>n.all().some(x=>x.tag==='input'));
+  assert(manual&&!manual.open,'manual grant remains collapsed');
+  await owner.click('임원 초대 링크 만들기');
+  assert.deepEqual(owner.calls[1].request,{action:'invite',clubId});
+  assert.equal(owner.copies.length+owner.shares.length,0,'do not share automatically');
+  await owner.click('초대 링크 복사');
+  await owner.click('초대 링크 공유');
+  assert.deepEqual(owner.copies,[joinUrl]);
+  assert.equal(owner.shares[0].url,joinUrl);
+  assert.doesNotMatch(JSON.stringify(owner.shares),/a@example|b@example|T23/);
+  const guest=await page({user:null,signInAs:second,href:owner.copies[0],handler:req=>{
+    if(req.action==='joinInfo')return {name:club.name,state,expiresAt:invite.expiresAt};
+    if(req.action==='join'){
+      state='pending';club.pending=[applicant];
+      return {ok:true,state};
+    }
+    if(req.action==='list')return {clubs:[granted,{...granted,name:club.name,clubId}]};
+  }});
+  assert.deepEqual(actions(guest),[]);
+  await guest.click('Google로 로그인');
+  assert.deepEqual(guest.calls.map(c=>c.request),[{action:'joinInfo',clubId,inviteId}]);
+  assert.match(guest.text(),/E2E-A/);
+  const fields=guest.all('input');
+  assert.equal(fields.length,1,'applicant supplies name only');
+  assert.equal(fields[0].value,second.displayName);
+  fields[0].value='T23';
+  await guest.click('임원 신청');
+  assert.deepEqual(guest.calls[1].request,{action:'join',clubId,inviteId,name:'T23'});
+  assert(!guest.button('오늘 게임 생성'));
+  assert(!guest.button('임원 신청'));
+  await guest.click('승인 상태 확인');
+  assert.equal(actions(guest).at(-1),'joinInfo');
+  assert.equal(actions(guest).filter(a=>a==='join').length,1);
+  assert(!guest.button('오늘 게임 생성'));
+  await owner.click('목록 새로고침');
+  assert.match(owner.text(),/T23/);assert.match(owner.text(),/b@example/);
+
+  async function review(label,confirmLabel,payload){
+    const before=owner.calls.length;
+    await owner.click(label);
+    const stale=owner.button(confirmLabel);
+    assert(stale,confirmLabel);
+    if(payload.requestId){
+      assert.match(owner.text(),/T23/);assert.match(owner.text(),/b@example/);
+    }
+    await owner.click('취소');
+    await stale.onclick();
+    assert.equal(owner.calls.length,before,'cancel invalidates the confirmation');
+    await owner.click(label);
+    await owner.click(confirmLabel);
+    assert.deepEqual(owner.calls[before].request,payload);
+  }
+  await review('승인','승인 확정',{action:'approve',requestId,clubId});
+  await guest.click('승인 상태 확인');
+  assert.equal(guest.location.href,entryUrl,'remove invitation from address when approved');
+  assert.deepEqual(actions(guest).slice(-2),['joinInfo','list']);
+  assert.equal(guest.all('select')[0].value,clubId,'open the approved club');
+  assert(guest.button('오늘 게임 생성'));
+  assert(!guest.button('임원 초대 링크 만들기'));
+
+  club.pending=[{...applicant,requestId:'f'.repeat(32)}];
+  await owner.click('목록 새로고침');
+  await review('거절','거절 확정',{action:'reject',requestId:club.pending[0].requestId,clubId});
+  await review('초대 종료','종료 확정',{action:'closeInvite',clubId,inviteId});
+  assert(!owner.button('초대 링크 복사'));
+  assert.equal(owner.confirms.length,0);
+  const switched=await page({clubs:[pendingClub]});
+  await switched.click('승인');
+  const stale=switched.button('승인 확정');
+  switched.change(second);await tick();
+  await stale.onclick();
+  assert(!actions(switched).includes('approve'),'account switch invalidates pending approval');
+  const changedUser=await page({href:joinUrl,handler:()=>({name:'E2E-A',state:'ready',expiresAt:invite.expiresAt})});
+  const old=changedUser.button('임원 신청');
+  assert(old,'invitation offers a join action to the current account');
+  changedUser.change(second);await tick();
+  if(old.onclick)await old.onclick();else await old.parent.onsubmit({preventDefault(){}});
+  assert(!actions(changedUser).includes('join'),'stale invitation must not be submitted by another user');
+  let finish;
+  const delayed=await page({href:joinUrl,handler:req=>req.action==='joinInfo'
+    ?new Promise(resolve=>{finish=resolve;}):{clubs:[]}});
+  delayed.change(null);await tick();
+  finish({name:'E2E-STALE',state:'approved',expiresAt:invite.expiresAt});await tick();
+  assert.deepEqual(actions(delayed),['joinInfo'],'signed-out response may not open game list');
+  assert.doesNotMatch(delayed.text(),/E2E-STALE/);
+  assert(delayed.button('Google로 로그인'));
+
 }
 (async()=>{
   const host=read('roster-cloud').split('  let auth,authApi,call,user,busy=false')[0]+'  let dialog;startClubGames();startClubGames();})();';
@@ -234,5 +355,6 @@ async function officerOnly(script){
   assert.doesNotMatch(switched.text(),/a@example/);
   const bad=await page({clubs:[{...granted,gameId:'invalid',gameDate:today}]});
   assert.equal(bad.all('a').length,0);
-  console.log('PASS club games UI: entry, account isolation, inline approval, cancellation, navigation, revocation, creation, sharing, retry and owner mutation');
+  await invitations();
+  console.log('PASS club games UI: owner-only invitation, join, approval, rejection, closure, entry, account isolation, inline approval, cancellation, navigation, revocation, creation, sharing, retry and owner mutation');
 })().catch(e=>{console.error(e);process.exitCode=1;});

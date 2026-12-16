@@ -1,7 +1,7 @@
 (function(){
   'use strict';
   const hash='#club-games';
-  let dialog,body,status,auth,authApi,call,connecting,account,epoch=0,selected='';
+  let title,dialog,body,status,auth,authApi,call,connecting,account,epoch=0,selected='';
   function node(parent,tag,text,cls){
     const el=document.createElement(tag);
     if(text!=null)el.textContent=text;
@@ -21,13 +21,14 @@
     status.hidden=!text;
   }
   function close(){
+    stopRefresh();
     epoch++;
     selected='';
     body.setAttribute('aria-busy','false');
     body.setAttribute('data-review','false');
     body.replaceChildren();
     note('');
-    if(location.hash===hash)history.replaceState(history.state,'',location.pathname+location.search);
+    if(location.hash===hash||joining())history.replaceState(history.state,'',location.pathname+location.search);
   }
   function build(){
     const css=node(document.head,'style');
@@ -49,6 +50,9 @@
       .cg-dialog .cg-line button{flex:none}
       .cg-dialog .cg-share{display:flex;flex-wrap:wrap;gap:8px}
       .cg-dialog .cg-share>*{flex:1 1 auto}
+      .cg-dialog .cg-request{display:grid;gap:8px;padding-top:10px;border-top:1px solid #cdded7}
+      .cg-dialog .cg-accept{background:#195c4d;color:white;border-color:#195c4d}
+      .cg-dialog summary{padding:12px 0;cursor:pointer;font-weight:700}
       .cg-dialog .cg-card{background:#f1f8f5;border:1px solid #d9ebe1;border-radius:12px;padding:14px}
       .cg-dialog .cg-account{padding:8px 0 10px;border-bottom:1px solid #dfebe6}
       .cg-dialog .cg-account p,.cg-dialog .cg-detail{font-size:14px}
@@ -70,7 +74,7 @@
     dialog=node(document.body,'dialog',null,'cg-dialog');
     dialog.setAttribute('aria-labelledby','clubGamesTitle');
     const header=node(dialog,'div',null,'cg-line');
-    node(header,'h2','임원 · 게임 생성').id='clubGamesTitle';
+    title=node(header,'h2','임원 · 게임 생성');title.id='clubGamesTitle';
     button(header,'닫기',()=>dialog.close(),'cg-light');
     status=node(dialog,'p');
     status.setAttribute('role','status');
@@ -91,6 +95,8 @@
   function active(id){return dialog.open&&id===epoch;}
   function localUser(id){return active(id)&&account&&auth.currentUser?.uid===account.uid;}
   function start(){
+    stopRefresh();
+    title.textContent=joining()?'임원 초대':'임원 · 게임 생성';
     const id=++epoch;
     body.setAttribute('aria-busy','false');
     body.setAttribute('data-review','false');
@@ -100,7 +106,8 @@
   }
   function login(){
     const id=start();
-    node(body,'p','클럽에서 승인한 Google 계정으로 로그인하세요.');
+    node(body,'p',joining()?'본인 Google 계정을 선택하고 모임에서 쓰는 이름을 확인하세요. 관리자가 승인하면 게임을 운영할 수 있습니다.':'클럽에서 승인한 Google 계정으로 로그인하세요.');
+    if(joining())node(body,'p','카톡에서 로그인이 되지 않으면 메뉴에서 Safari 또는 Chrome으로 열어 주세요.','cg-detail');
     const enter=button(body,'Google로 로그인',async()=>{
       if(!active(id)||enter.disabled)return;
       enter.disabled=true;
@@ -157,6 +164,128 @@
       catch{if(active(id)){logout.disabled=false;note('로그아웃하지 못했습니다. 다시 시도해 주세요.',true);}}
     },'cg-light');
   }
+  const joinPrefix='#club-join=';
+  function inviteParts(){
+    const parsed=/^#club-join=([a-f0-9]{40})\.([a-f0-9]{32})$/.exec(location.hash);
+    return parsed?{clubId:parsed[1],inviteId:parsed[2]}:null;
+  }
+  const joining=()=>location.hash.startsWith(joinPrefix);
+  // Refresh only the open invitation or review panel. A return from the
+  // share sheet must not break the first check, or overwrite a manual edit.
+  let refreshTimer,resumeRefresh;
+  function stopRefresh(){
+    if(refreshTimer)clearTimeout(refreshTimer);
+    refreshTimer=null;resumeRefresh=null;
+  }
+  function waiting(id,fn,until){
+    stopRefresh();
+    if(!localUser(id)||typeof setTimeout!=='function'||Date.now()>=until)return;
+    resumeRefresh=()=>{
+      if(!localUser(id)||document.hidden||navigator.onLine===false)return;
+      stopRefresh();
+      return fn();
+    };
+    refreshTimer=setTimeout(resumeRefresh,12000);
+  }
+  document.addEventListener('visibilitychange',()=>resumeRefresh?.());
+  window.addEventListener('online',()=>resumeRefresh?.());
+  function gotoClubs(id,clubId){
+    if(!active(id))return;
+    history.replaceState(history.state,'',location.pathname+location.search+hash);
+    selected=clubId||'';
+    return show();
+  }
+  function joinTrouble(id,text){
+    if(!active(id))return;
+    node(body,'p',text);
+    button(body,'임원 시작 화면',()=>gotoClubs(id),'cg-light');
+  }
+  function askToJoin(id,target,info){
+    if(!localUser(id))return;
+    const section=node(body,'section',null,'cg-card cg-stack');
+    node(section,'h3',info.name+' · 임원 신청');
+    node(section,'p','이름과 로그인한 Google 이메일을 이 모임의 관리자에게 보냅니다. 승인 후 게임을 만들고 운영할 수 있습니다.','cg-detail');
+    const name=node(node(section,'label','임원 표시 이름'),'input');
+    name.type='text';name.autocomplete='name';name.required=true;name.maxLength=20;
+    name.placeholder='모임에서 쓰는 이름';
+    name.value=String(account.displayName||'').trim();
+    const submitJoin=button(section,'임원 신청',async()=>{
+      const here=inviteParts();
+      if(!localUser(id)||submitJoin.disabled||here?.inviteId!==target.inviteId||here?.clubId!==target.clubId)return;
+      const display=name.value.trim();
+      if(!display||display.length>20||/[<>\x00-\x1f]/.test(display))return note('모임에서 쓰는 이름을 20자 안으로 입력하세요.',true);
+      submitJoin.disabled=true;name.disabled=true;
+      note('신청을 보내고 있습니다.');
+      try{
+        const result=await call({action:'join',...target,name:display});
+        if(!localUser(id))return;
+        if(!result?.ok||!['pending','approved'].includes(result.state))throw Error();
+        if(result.state==='approved')return gotoClubs(id,target.clubId);
+        return await approvalPending(id,target,info.name);
+      }catch(e){
+        if(!localUser(id))return;
+        note(describe(e)+' 신청 상태를 먼저 확인하세요.',true);
+        button(section,'신청 상태 확인',()=>{if(localUser(id))return show();});
+      }
+    },'cg-primary');
+    node(section,'p','다른 계정이면 위에서 로그아웃하고 다시 로그인하세요.','cg-detail');
+    note('');
+  }
+  function approvalPending(id,target,clubName){
+    if(!localUser(id))return;
+    const watchId=start();
+    accountBar(watchId);
+    const panel=node(body,'section',null,'cg-card cg-stack');
+    node(panel,'h3',clubName+' · 승인 대기 중');
+    node(panel,'p','신청을 보냈습니다. 3분 동안 승인을 자동으로 확인합니다. 나중에 같은 링크를 다시 열어도 됩니다.');
+    const until=Date.now()+180000;
+    const check=async manual=>{
+      if(!localUser(watchId)||retryButton.disabled)return;
+      stopRefresh();retryButton.disabled=true;
+      try{
+        const info=await call({action:'joinInfo',...target});
+        if(!localUser(watchId))return;
+        if(info.state==='approved')return gotoClubs(watchId,target.clubId);
+        if(info.state!=='pending'){
+          const fresh=start();accountBar(fresh);
+          askToJoin(fresh,target,info);
+          note('진행 중인 신청이 없습니다. 다시 신청하기 전에 관리자에게 확인하세요.',true);
+          return;
+        }
+        if(manual)note('아직 승인 대기 중입니다.');
+      }catch(e){
+        if(localUser(watchId)&&e?.code==='functions/not-found')return show();
+        if(localUser(watchId))note(describe(e),true);
+      }finally{
+        if(localUser(watchId)){
+          retryButton.disabled=false;
+          stopRefresh();waiting(watchId,()=>check(false),until);
+        }
+      }
+    };
+    const retryButton=button(panel,'승인 상태 확인',()=>check(true),'cg-primary');
+    waiting(watchId,()=>check(false),until);
+  }
+  async function showInvite(id){
+    const target=inviteParts();
+    if(!target){note('');return joinTrouble(id,'초대 링크가 올바르지 않습니다. 관리자에게 새 링크를 요청하세요.');}
+    note('초대를 확인하고 있습니다.');
+    try{
+      const info=await call({action:'joinInfo',...target});
+      if(!localUser(id))return;
+      if(info?.state==='approved')return gotoClubs(id,target.clubId);
+      if(info?.state==='pending')return approvalPending(id,target,info.name);
+      if(info?.state==='ready'&&info.name)return askToJoin(id,target,info);
+      throw Error();
+    }catch(e){
+      if(!localUser(id))return;
+      note('');
+      if(['functions/not-found','functions/permission-denied','functions/failed-precondition','functions/invalid-argument'].includes(e?.code)){
+        return joinTrouble(id,'초대가 끝났거나 유효하지 않습니다. 관리자에게 새 링크를 요청하세요.');
+      }
+      retry(id,describe(e));
+    }
+  }
   function retry(id,message){
     if(!localUser(id))return;
     note(message,true);
@@ -166,6 +295,7 @@
     if(!account)return login();
     const id=start();
     accountBar(id);
+    if(joining())return showInvite(id);
     note('클럽을 확인하고 있습니다.');
     try{
       const result=await call({action:'list'});
@@ -199,6 +329,7 @@
         choose(clubs);
       };
     }
+    if(club.owner)pendingList(id,clubs,club);
     const panel=node(body,'section',null,'cg-card cg-stack');
     node(panel,'h3',club.name+' · '+(club.owner?'관리자':'임원'));
     if(club.owner)node(panel,'p','서버 명부 '+club.count+'명 · 버전 '+club.revision,'cg-detail');
@@ -269,9 +400,70 @@
     dialog.scrollTop=0;
     cancel.focus?.();
   }
+  function reviewRequest(id,clubs,club,person,action){
+    if(!localUser(id)||!club.owner||selected!==club.clubId)return;
+    const reviewId=start();
+    body.setAttribute('data-review','true');
+    const end=action==='closeInvite',approve=action==='approve';
+    const panel=node(body,'section',null,'cg-card cg-stack');
+    node(panel,'h3',end?'초대 링크 종료':approve?'임원 승인 확인':'임원 신청 거절');
+    node(panel,'strong',club.name);
+    if(end)node(panel,'p','이 링크로 새로 신청할 수 없게 됩니다. 접수된 신청과 기존 임원의 권한은 유지됩니다.');
+    else{
+      node(panel,'p',person.name);
+      node(panel,'p',person.email);
+      node(panel,'p',approve?'아는 임원의 계정인지 확인하세요. 승인하면 이 클럽의 명부로 게임을 만들고 운영할 수 있습니다.':'이 신청을 거절할까요?');
+    }
+    const group=node(panel,'div',null,'cg-share');
+    const back=button(group,'취소',()=>{if(localUser(reviewId))choose(clubs);});
+    const payload=end?{action,inviteId:club.invite.inviteId}:{action,requestId:person.requestId};
+    button(group,end?'종료 확정':approve?'승인 확정':'거절 확정',()=>{
+      if(localUser(reviewId))return submit(reviewId,clubs,club,payload);
+    },approve?'cg-primary':'cg-danger');
+    dialog.scrollTop=0;
+    back.focus?.();
+  }
+  function pendingList(id,clubs,club){
+    const requests=club.pending||[];
+    if(!requests.length)return;
+    const section=node(body,'section',null,'cg-card cg-stack');
+    node(section,'h3','승인 대기 '+requests.length+'명');
+    node(section,'p','이름은 신청자가 입력했습니다. 아는 임원의 Google 이메일인지 확인하세요.','cg-detail');
+    for(const item of requests){
+      const row=node(section,'div',null,'cg-request');
+      const detail=node(row,'div');
+      node(detail,'strong',item.name);
+      node(detail,'p',item.email,'cg-detail');
+      const buttons=node(row,'div',null,'cg-share');
+      button(buttons,'거절',()=>reviewRequest(id,clubs,club,item,'reject'),'cg-danger');
+      button(buttons,'승인',()=>reviewRequest(id,clubs,club,item,'approve'),'cg-accept');
+    }
+  }
+  function inviteControls(panel,id,clubs,club){
+    const token=club.invite;
+    const box=node(panel,'section',null,'cg-card cg-stack');
+    node(box,'h3','임원 초대');
+    if(!token||!(/^[a-f0-9]{32}$/.test(token.inviteId))||token.expiresAt<=Date.now()){
+      node(box,'p','임원들에게 링크 하나를 보내세요. 각자 Google로 로그인해 신청하면 여기서 승인할 수 있습니다.','cg-detail');
+      button(box,'임원 초대 링크 만들기',()=>{
+        if(localUser(id))return submit(id,clubs,club,{action:'invite'});
+      });
+      node(box,'p','7일간 신청 가능 · 관리자 승인 전에는 운영할 수 없습니다.','cg-detail');
+    }else{
+      const url=new URL('index.html'+joinPrefix+club.clubId+'.'+token.inviteId,location.href).href;
+      const kst=new Date(token.expiresAt+9*3600000).toISOString().slice(5,16).replace('T',' ');
+      node(box,'p','임원에게 카톡으로 보내세요. 로그인 후 이름만 확인하면 됩니다. 신청은 이 화면 상단에 표시됩니다.','cg-detail');
+      shareTools(box,id,url,'초대','민턴LIVE · 임원 신청');
+      const line=node(box,'div',null,'cg-line');
+      node(line,'p',kst+'까지 · 한국 시간','cg-detail');
+      button(line,'초대 종료',()=>reviewRequest(id,clubs,club,null,'closeInvite'),'cg-light');
+      button(box,'신청 확인',()=>{if(localUser(id))return show();});
+    }
+  }
   function manage(id,clubs,club,draft){
     const panel=node(body,'section',null,'cg-stack');
     const officers=club.officers||[];
+    inviteControls(panel,id,clubs,club);
     node(panel,'h3','승인 임원 '+officers.length+'명');
     node(panel,'p','승인한 임원은 이 클럽의 활동 회원을 불러와 게임을 만들고 운영할 수 있습니다. 원본 명부는 수정할 수 없습니다.','cg-detail');
     for(const o of officers){
@@ -285,7 +477,10 @@
       },'cg-danger');
       revoke.setAttribute('aria-label',o.name+' 권한 회수');
     }
-    const form=node(panel,'form',null,'cg-stack');
+    const manual=node(panel,'details');
+    node(manual,'summary','이름과 이메일로 직접 등록');
+    if(draft)manual.open=true;
+    const form=node(manual,'form',null,'cg-stack');
     const name=node(node(form,'label','임원 표시 이름'),'input');
     name.type='text';name.required=true;name.maxLength=20;name.autocomplete='off';
     const email=node(node(form,'label','임원 Google 이메일'),'input');
@@ -300,8 +495,35 @@
       const officer={email:address,name:person};
       review(id,clubs,club,officer,{action:'grant',...officer});
     };
+    if(club.invite?.expiresAt>Date.now()){
+      const until=Date.now()+180000;
+      const panelForGame=()=>body.querySelector?.('.cg-card select');
+      const checkInbox=async()=>{
+        if(!localUser(id)||manual.open)return;
+        const courts=panelForGame()?.value;
+        try{
+          const result=await call({action:'list'});
+          if(!localUser(id)||manual.open)return;
+          const fresh=result.clubs?.find(x=>x.clubId===club.clubId&&x.owner);
+          if(!fresh||JSON.stringify(fresh.pending||[])!==JSON.stringify(club.pending||[])||
+            fresh.invite?.inviteId!==club.invite?.inviteId){
+            if(fresh){
+              const selectedCourts=panelForGame()?.value||courts;
+              choose(result.clubs,'신청 목록을 갱신했습니다.');
+              const selector=panelForGame();
+              if(selector&&selectedCourts)selector.value=selectedCourts;
+              dialog.scrollTop=0;
+            }
+            else return show();
+            return;
+          }
+        }catch{}
+        if(localUser(id))waiting(id,checkInbox,until);
+      };
+      waiting(id,checkInbox,until);
+    }
     if(officers.length){
-      node(panel,'p','승인한 임원에게 이 링크를 보내세요. 본인 계정으로 로그인하면 됩니다.','cg-detail');
+      node(panel,'p','이미 승인된 임원이 사용하는 시작 링크입니다.','cg-detail');
       shareTools(panel,id,new URL('index.html'+hash,location.href).href,'임원','민턴LIVE · 임원 게임 생성');
     }
   }
@@ -321,8 +543,16 @@
         dialog.scrollTop=0;
         return;
       }
+      if(change.action==='invite'){
+        if(!/^[a-f0-9]{32}$/.test(result?.inviteId)||!(result.expiresAt>Date.now()))throw Error();
+        club.invite=result;
+        choose(clubs,'초대 링크를 만들었습니다. 임원에게 공유하세요.');
+        return;
+      }
       if(result?.ok!==true)throw Error();
-      await show(change.action==='grant'?'임원을 승인했습니다.':'임원 권한을 회수했습니다.');
+      const messages={approve:'임원을 승인했습니다.',grant:'임원을 승인했습니다.',reject:'신청을 거절했습니다.',closeInvite:'초대 링크를 종료했습니다.',revoke:'임원 권한을 회수했습니다.'};
+      await show(messages[change.action]);
+      if(dialog.open)dialog.scrollTop=0;
     }catch(e){
       if(!localUser(requestId))return;
       body.setAttribute('aria-busy','false');
@@ -331,11 +561,14 @@
     }
   }
   window.openClubGames=open;
-  function fromLink(){if(location.hash===hash)open();}
+  function fromLink(){if(location.hash===hash||joining())open();}
   function cancelReview(){
     if(dialog?.open&&body.getAttribute('data-review')==='true')dialog.close();
   }
   window.addEventListener('pagehide',cancelReview);
-  window.addEventListener('hashchange',()=>{if(location.hash===hash)fromLink();else cancelReview();});
+  window.addEventListener('hashchange',()=>{
+    if(location.hash===hash||joining())fromLink();
+    else if(dialog?.open)dialog.close();
+  });
   fromLink();
 })();
