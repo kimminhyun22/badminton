@@ -71,3 +71,17 @@ a.throws(()=>run('4번 가람 대신 마루 교체',{...affected,late:unavailabl
 a.throws(()=>run('5번 가람 대신 마루 교체',{...affected,late:unavailable}));
 a.throws(()=>run('가람 모든 경기 삭제'));
 console.log('same-day absence, return, remaining seats and historical results passed');
+// A badly transcribed player can only be selected from a known match.
+const {askLineup}=require('../js/team-desk');
+const garbled='1번 경기 기만을 대신 마루 넣어줘.';
+const choices=askLineup(garbled,ctx);
+a.deepEqual(choices.map(x=>x.sentence),[...m.t1,...m.t2].map(n=>'1번 '+n+' 대신 마루 교체'));
+a(choices.every(x=>x.target&&x.question.includes('빠질 선수')));
+for(const text of ['1코트 기만을 대신 마루 넣어줘','1번 경기 기만을 대신 없는이 넣어줘',
+  '1번 경기 가람 대신 마루 넣어줘','1번 경기 새로 대신 마루 넣어줘','1번 경기 기만을 대신 마루 넣어주지 마',
+  '1번 경기 기만을 대신 마루 넣어줘 내일','1번 경기 기만을 대신 마루 넣어줘?','1번 경기 지각 대신 마루 넣어줘'])
+  a.deepEqual(askLineup(text,ctx),[],text);
+a.deepEqual(askLineup(garbled,{...ctx,...played}),[]);
+a.deepEqual(askLineup(garbled,{...ctx,people:[...ctx.people,{n:'마루'}]}),[]);
+a.throws(()=>askLineup(garbled,{...ctx,options:()=>[]}),/교체할 수 있는/);
+a.throws(()=>askLineup(garbled,{...ctx,late:n=>n==='마루'}),/교체할 수 있는/);

@@ -51,6 +51,31 @@ function openGames(matches,n){
   return matches.filter(m=>m&&!m.win&&!m.voided&&[...(m.t1||[]),...(m.t2||[])].includes(n))
     .sort((a,b)=>a.round-b.round||a.num-b.num);
 }
+// If ASR lost the outgoing name, use the named match as a question, never
+// as evidence for picking a person. Preserve existing names, even off court.
+function askLineup(text,ctx){
+  const s=key(text).replace(/[.!。]$/,'');
+  const parts=s.match(/^([1-9][0-9]{0,2})번(?:경기|게임)?(?:에서|에)?([가-힣]{2,4})대신([가-힣]{2,4}?)(?:으로|로)?(?:넣어|교체|바꿔|투입)(?:해)?(?:줘|주세요)?$/);
+  if(!parts)return [];
+  const [,number,lost,known]=parts;
+  if(/아니|말고|빼지|하지|제외|지각|취소|정정|승리|금지|다음|못|않|나중|안돼|말아|아직|부상|내일/.test(s))return [];
+  if(ctx.people.some(p=>lost.includes(key(p.n))||key(p.n)===known+'로'||key(p.n)===known+'으로'))return [];
+  if(ctx.people.filter(p=>key(p.n)===known).length!==1)return [];
+  const m=ctx.matches.find(m=>m.num===Number(number));
+  if(!m||m.win||m.voided)return [];
+  const options=[];
+  for(const out of [...m.t1,...m.t2]){
+    const sentence=number+'번 '+out+' 대신 '+known+' 교체';
+    try{
+      const proposal=plan(sentence,ctx);
+      if(proposal.command.type!=='team-official-substitute')continue;
+      options.push({line:proposal.title+(proposal.command.allowCrossTeam?' · 다른 팀':''),sentence,target:true,
+        question:number+'번 경기에서 빠질 선수를 선택하세요. ‘'+lost+'’은 명단에 없습니다.'});
+    }catch{/* Never suggest a player who cannot be replaced in this match. */}
+  }
+  if(!options.length)bad('이 경기에서 '+known+' 님으로 교체할 수 있는 선수가 없습니다.');
+  return options;
+}
 function changes(people,matches,late){
   return people.filter(p=>late(p.n)).map(p=>({name:p.n,games:openGames(matches,p.n)}));
 }
@@ -164,7 +189,7 @@ function boardData(d,round,late){
     pointSystem:d.pointSystem,gamesPerPlayer:d.gamesPerPlayer,
     completed:matches.filter(m=>m.done).length,operationStarted:true,paused:!!d.paused,ended:!round}};
 }
-if(typeof module==='object'&&module.exports){module.exports={parse,plan,readDraft,invitation,changes,boardData};return;}
+if(typeof module==='object'&&module.exports){module.exports={parse,plan,readDraft,invitation,changes,boardData,askLineup};return;}
 
 const el=s=>document.getElementById('teamDesk'+s);
 const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
@@ -263,6 +288,10 @@ function swapChoices(text,token){
   if(fromLink||busy||!token)return [];
   const op=operator(),s=key(text).replace(/[.!。]$/,'');
   if(!op||op.id!==owner||/코트|라운드|하지|나중|금지|오면|취소|내일|아직|않|빼지|말아/.test(s))return [];
+  if(/^[1-9][0-9]{0,2}번/.test(s)&&s.includes('대신')){
+    const lineup=askLineup(text,deskContext(op));
+    if(lineup.length)return lineup;
+  }
   let out,incoming,num;
   if(lastSwap&&lastSwap.token===token&&Date.now()-lastSwap.time<60000){
     const prev=lastSwap.cmd;

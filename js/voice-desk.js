@@ -184,6 +184,12 @@ function voiceOptions(text,alternatives,mode,roster){
       option(changed);
     }
   }
+  // Similar syllables for "게임씩" can split across word boundaries. Keep
+  // both the explicit count and the request to balance everyone's games.
+  if(mode==='team'&&!primary&&!choices.size&&!hasName){
+    const count=raw.match(/^전원([1-9]|한|두|세|네|다섯|여섯|일곱|여덟|아홉)[게계개][임음][씩식]맞춰(?:줘|주세요)?[.!。]?$/);
+    if(count)option('전원 '+count[1]+'게임씩 맞춰 줘');
+  }
   // A single mistyped sound in the action can also block a correct pair.
   // Offer the complete parsed command, preserving all names and parameters.
   if(!primary&&!choices.size&&hasName&&raw.length<=180){
@@ -426,7 +432,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
       const task={token,text};
       picking=task;
       const {target,question}=options[0];
-      stage((question?'교체 내용':'선수')+' 선택 대기 · GPT 미전송');
+      stage((question?'교체 내용':target?'선수':'지시')+' 선택 대기 · GPT 미전송');
       tell((typed?'입력':'들은 말')+' · “'+text+'”\n'+(question||(target?'‘'+target+'’에 해당하는 선수를 선택하세요.':'맞는 내용을 선택하세요.')));
       picker.hidden=false;
       for(const {line,sentence,target} of options){
@@ -436,7 +442,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
           if(picking!==task)return;
           if(available()!==token||input.value!==text){decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');return;}
           dismissChoices();
-          if(target){hear(sentence,[],token,true);return;}
+          if(target){hear(sentence,[],token,true,typed);return;}
           try{
             if(decode(sentence,mode,names()).line!==line)throw Error('이름을 다시 확인하세요.');
             input.value=line;spoken={token,line};
@@ -452,9 +458,9 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     }
     return false;
   }
-  function hear(text,alts,token,chosen=false){
+  function hear(text,alts,token,chosen=false,typed=false){
     input.value=text;
-    if(offer(text,alts,token,chosen,false))return;
+    if(offer(text,alts,token,chosen,typed))return;
     try{input.value=translate(text);}
     catch(e){if(!ask(text)){decline(e.message);input.focus();}return;}
     spoken={token,line:input.value};

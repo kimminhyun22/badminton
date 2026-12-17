@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>민턴LIVE · 청홍전 AI 지시 연습</title>
-<link rel="stylesheet" href="../../css/field-ui.css?v=1.10.833">
+<link rel="stylesheet" href="../../css/field-ui.css?v=1.10.834">
 <style>
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;color-scheme:light}
@@ -116,9 +116,9 @@ footer{margin-top:16px;font-size:13px;color:var(--muted);padding:0 3px}
 </div>
 <footer>실전에서는 임원으로 이름을 선택하고 <b>AI 지시</b>를 누르세요.<br>각 예시는 독립적으로 시작합니다. 재편성은 청신입이 등록된 상태입니다.</footer>
 </main>
-<script src="../../js/voice-intents.js?v=1.10.833"></script>
-<script src="../../js/voice-model.js?v=1.10.833"></script>
-<script src="../../js/voice-desk.js?v=1.10.833"></script>
+<script src="../../js/voice-intents.js?v=1.10.834"></script>
+<script src="../../js/voice-model.js?v=1.10.834"></script>
+<script src="../../js/voice-desk.js?v=1.10.834"></script>
 <script>
 'use strict';
 const cases=[{"before":"3번 경기 청팀 · 청마루 · 청바다","result":"3번 경기 청팀 · 청가람 · 청바다","detail":"2라운드 1코트에서 청마루 대신 청가람이 뜁니다. 이 한 경기만 바뀌어 청마루는 2게임, 청가람은 4게임이 됩니다.","short":"교체","request":"다음 라운드 3번 경기에서 청마루 대신 청가람이 뛰게 해 줘.","line":"3번 청마루 대신 청가람 교체","hint":"경기 번호를 말하세요. 3번 경기는 1코트에서 열립니다.","preview":"2라운드 · 1코트 · 3번 경기\n청마루 → 청가람 교체\n교체 팀 전력 차  합계 0.00 · 파트너 보정 0.00","label":"확인하고 적용","warning":false},{"before":"청마루 · 출전 가능","result":"청마루 · 지각으로 일시 제외","detail":"3번 · 7번 · 11번 경기 배정은 그대로입니다. 도착하면 “청마루 도착”으로 복귀시킬 수 있습니다.","short":"지각","request":"청마루가 늦는대. 도착할 때까지 빼 줘.","line":"청마루 지각","hint":"선수의 상태만 바뀝니다. 빈자리는 별도로 교체하세요.","preview":"청마루 · 지각으로 일시 제외\n남은 경기 3번 · 7번 · 11번\n도착 전 필요한 자리만 교체하세요. 이후 경기는 그대로 둡니다.","label":"확인하고 적용","warning":false},{"before":"1라운드 · 청팀 1승 · 홍팀 0승","result":"2라운드 · 청팀 1승 · 홍팀 1승","detail":"2번 경기 결과가 홍팀 승리로 기록되어 1라운드가 끝났습니다.","short":"승패","request":"2번 경기는 홍팀이 이겼어. 결과를 넣어 줘.","line":"2번 홍팀 승","hint":"현재 라운드의 경기 결과를 입력합니다.","preview":"1라운드 · 2코트 · 2번 경기\n홍 팀 승 입력\n청다온 · 청라온 대 홍다온 · 홍라온","label":"확인하고 적용","warning":false},{"before":"참가자 16명","result":"참가자 17명 · 청신입 등록","detail":"청신입은 아직 0게임입니다. 참가자 추가를 마치면 출전 수를 맞추세요.","short":"추가","request":"청신입을 청팀으로 추가해 줘. 남자 C조야.","line":"청신입 청팀 남 C 추가","hint":"등록 후 출전 수를 맞추는 과정도 연습할 수 있습니다.","preview":"청신입 · 청 팀 명단 추가\n남 · C조 · 이번 팀전만 등록합니다. 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.","label":"확인하고 적용","warning":false},{"before":"17명 · 12경기 · 청신입 0게임","result":"17명 · 14경기 · 청신입 3게임","detail":"이 예시에서는 12명이 3게임, 5명이 4게임을 뜁니다. 1라운드가 늘어나 약 12분 더 걸립니다.","short":"재편성","request":"청신입도 들어왔으니 다들 세 게임씩 뛸 수 있게 맞춰 줘.","line":"전원 3게임 맞추기","hint":"복식은 네 명이 한 경기입니다. 추가로 뛸 선수와 종료 시간을 확인하세요.","preview":"출전 대상 17명 · 최소 3게임\n12 → 14경기 · 6 → 7라운드 · 약 12분 연장 필요\n청신입 0 → 3게임 (6번 · 10번 · 13번)\n추가 출전 청마루 4회, 홍가람 4회, 홍나래 4회, 홍바다 4회, 홍하늘 4회\n현재 라운드·기록·시작한 경기 유지\n변경 경기 최대 전력 차  합계 0.50 · 파트너 보정 0.33\n전체 연속 출전 3회 · 파트너 반복 0회\n6번 3R 2코트 · 청라온→청신입\n청나래·청신입 대 홍가람·홍다온\n10번 5R 2코트 · 청나래→청신입\n청신입·청다온 대 홍나래·홍다온\n13번 7R 1코트 · 신규\n청라온·청신입 대 홍가람·홍하늘\n14번 7R 2코트 · 신규\n청나래·청마루 대 홍나래·홍바다\n적용 후 한 번에 되돌릴 수 없습니다. 종료 가능 시간을 확인하세요.","label":"확인하고 대진 적용","warning":true}];
@@ -147,11 +147,12 @@ function checkPractice(){
 const voice=window.VoiceDesk?.mount({dialog:practice,input:field,mode:'team',scope:()=>String(idx),names,
  reset:()=>show('empty'),review:checkPractice});
 practice.addEventListener('toggle',()=>{if(!practice.open)voice?.cancel();});
-field.addEventListener('input',()=>show('empty'));
+field.addEventListener('input',()=>{if(!voice?.preservesInput())show('empty');});
 el('practiceCheck').onclick=()=>{
  try{
    if(voice.reviewRecovered())return;
    voice.checkInput();
+   if(voice.offerText())return;
    if(field.value!==cases[idx].line)field.value=voice.translate(field.value);
    checkPractice();
  }catch(e){feedback.textContent=e.message;show('empty');}

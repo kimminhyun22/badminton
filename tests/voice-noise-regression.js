@@ -164,3 +164,17 @@ test('typed requests can resolve one sound in a name or verb without automatic e
   }
   const f=setup();f.input.value=phrase;assert(!f.desk.offerText());
 });
+test('separated Korean syllables for games per player need a choice and an explicit count',()=>{
+  function check(script){
+    const f=setup(script,'team');f.say('전원 세계 음식 맞춰줘.');
+    assert.equal(f.requests.length+f.drafts.length,0);
+    assert.deepEqual(f.choices.children.map(x=>x.textContent),['전원 3게임 맞추기']);
+    f.choices.children[0].onclick();assert.deepEqual(f.drafts,['전원 3게임 맞추기']);
+  }
+  check(code);
+  const clause="if(count)option('전원 '+count[1]+'게임씩 맞춰 줘');";
+  assert(code.includes(clause));assert.throws(()=>check(code.replace(clause,'')),assert.AssertionError);
+  for(const s of ['저번 세계 음식 맞춰줘','전원 게임씩 맞춰줘','전원 세계 음식 맞춰줘?','전원 세계 음식 맞춰주지 마','전원 세계 음식 맞춰줘 2코트 고정']){
+    const f=setup(code,'team');f.say(s);assert.equal(f.choices.children.length+f.drafts.length,0,s);
+  }
+});
