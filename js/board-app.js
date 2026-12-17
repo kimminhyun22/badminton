@@ -31,7 +31,29 @@
     el('gameLink').disabled=!!mode;
     for(const btn of el('clubs').querySelectorAll('button'))btn.disabled=!!mode;
   }
+  // Keep the normal poll as fallback. Coalesce changes arriving mid-read,
+  // and fence callbacks from an earlier selection even if its key is reused.
+  let subscription=null,reading=0,dirty=false;
+  function unsubscribe(){
+    const prior=subscription;
+    subscription=null;dirty=false;
+    prior?.close?.();
+  }
+  function watchCurrent(){
+    if(subscription||!src.watch||document.hidden||!selected)return;
+    const token={};
+    subscription=token;
+    try{
+      token.close=src.watch(selected,()=>{
+        if(subscription!==token||document.hidden||!selected)return;
+        if(reading===serial){dirty=true;return;}
+        clearTimeout(poll);
+        poll=setTimeout(retryView,80);
+      });
+    }catch{/* The fallback poll remains active if streaming is unavailable. */}
+  }
   function stop(){
+    unsubscribe();
     ++serial;clearTimeout(poll);selected='';failures=0;
     display?.clear();busy('');message();
   }
@@ -45,6 +67,7 @@
     if(!selected||document.hidden)return;
     clearTimeout(poll);
     const job=++serial;
+    reading=job;dirty=false;
     message('대진을 확인하고 있습니다.');
     try{
       const data=await src.view(selected);
@@ -52,15 +75,17 @@
       if(!data?.board||data.operator||data.session)throw Error('회원용 대진 링크를 확인해 주세요.');
       display.show(data,{onClose:home,onRetry:retryView});
       failures=0;remember(selected);message();
-      if(!document.hidden)poll=setTimeout(retryView,every);
+      watchCurrent();
+      if(!document.hidden)poll=setTimeout(retryView,dirty?80:every);
     }catch(e){
       if(!pending(job))return;
       const text=describe(e);
+      unsubscribe();
       ++failures;
       display?.failed(text);
       message(text,true,retryView);
       if(!document.hidden&&failures<4)poll=setTimeout(retryView,every*failures);
-    }
+    }finally{if(reading===job)reading=0;}
   }
   function choose(key){
     stop();remember('');selected=key;retryView();
@@ -170,7 +195,7 @@
   }
   if(navigator.standalone)el('install').hidden=true;
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden)clearTimeout(poll);
+    if(document.hidden){clearTimeout(poll);unsubscribe();}
     else if(selected)retryView();
   });
   window.addEventListener('online',()=>{if(selected)retryView();});

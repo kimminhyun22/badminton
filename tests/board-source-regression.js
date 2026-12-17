@@ -38,7 +38,7 @@ function page({owner=false,script=code,store=new Map()}={}){
       return {ok:!json.error,json:async()=>json};
     }});
   vm.runInContext(script.replace(/import\(root\+'firebase-(?:app|auth|functions)\.js'\)/g,'mockSdk'),ctx);
-  p.window=ctx.window;
+  p.window=ctx.window;p.ctx=ctx;
   p.src=ctx.boardSource;
   return p;
 }
@@ -103,6 +103,25 @@ async function integration(){
   const t=await a.add(home+'view.html?id='+team+'&viewer=Other&member=private_id');
   assert.deepEqual(p.public[2],{action:'boardPreview',gameId:team,viewer});
   assert.doesNotMatch(JSON.stringify([...p.store]),/Other|private_id|operator|pointSystem|https:|viewer=/);
+  assert.equal(a.watch(t.key,()=>{}),null);
+  const feeds=[];
+  p.ctx.EventSource=class{
+    constructor(url){this.url=url;this.cb={};feeds.push(this);}
+    addEventListener(k,fn){this.cb[k]=fn;}
+    close(){this.closed=true;}
+  };
+  for(const k of [key,c.key,'local:ZZZZZZ'])assert.equal(a.watch(k,()=>{}),null);
+  assert.equal(feeds.length,0);
+  for(const [entry,expected] of [[d,'checkin_'+daily+'/session/serverRevision'],[t,team+'/updatedAt']]){
+    let signals=0;
+    const stop=a.watch(entry.key,(...args)=>{assert.equal(args.length,0);signals++;});
+    const f=feeds.at(-1);assert.equal(f.url,'https://test.invalid/live/'+expected+'.json');
+    const send=data=>f.cb.put({data:JSON.stringify({path:'/',data})});
+    f.cb.put({data:'broken'});send({members:[]});send('untrusted');assert.equal(signals,0);
+    send(5);send(5);send(6);assert.equal(signals,2);send(null);assert.equal(signals,3);
+    if(entry===t)stop();else f.cb.cancel();
+    assert(f.closed);send(7);assert.equal(signals,3);
+  }
   assert.equal((await a.list()).clubs.length,4);
   assert.doesNotMatch(JSON.stringify((await a.list()).clubs),new RegExp(viewer));
   await a.add('rsvp.html?id='+rsvp);

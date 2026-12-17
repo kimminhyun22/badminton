@@ -36,8 +36,8 @@ function start({search='',api={},store=new Map(),script=ui}={}){
     list:async()=>({signedIn:true,clubs}),view:async key=>game(key),add:async()=>local,
     remove:async()=>{},signIn:async()=>{},signOut:async()=>{},...api
   };
-  const boardSource=Object.fromEntries(Object.entries(methods).map(([name,fn])=>[name,arg=>{
-    calls.push([name,arg]);return fn(arg);
+  const boardSource=Object.fromEntries(Object.entries(methods).map(([name,fn])=>[name,(arg,...more)=>{
+    calls.push([name,arg]);return fn(arg,...more);
   }]));
   const document={body,head:new Node('head'),createElement:tag=>new Node(tag),getElementById:el,addEventListener:listen};
   const window={addEventListener:listen,SpeechSynthesisUtterance:class{constructor(t){this.text=t;}},
@@ -45,7 +45,7 @@ function start({search='',api={},store=new Map(),script=ui}={}){
   const ctx=vm.createContext({window,navigator:{onLine:true},document,boardSource,
     confirm:()=>true,location:{search,pathname:'/app/board.html'},history:{replaceState:(_,__,s)=>history.push(s)},
     localStorage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
-    setInterval:()=>{},clearInterval(){},setTimeout(f){timers.add(f);return f;},clearTimeout:f=>timers.delete(f),URLSearchParams});
+    setInterval:()=>{},clearInterval(){},setTimeout(f,ms){f.delay=ms;timers.add(f);return f;},clearTimeout:f=>timers.delete(f),URLSearchParams});
   vm.runInContext(display,ctx);
   vm.runInContext(script,ctx);
   const dialog=body.querySelectorAll('dialog')[0];
@@ -136,6 +136,29 @@ function rehearsal(script){
   finish(game('club:1'));await tick();
   assert.match(s.dialog.textContent,/club:2/);assert.equal(s.timers.size,1);
   s.fire('pagehide');assert.equal(s.timers.size,0);assert(!s.dialog.open);
+  async function live(script){
+    const watchers=[];let calls=0,complete;
+    const page=start({script,api:{
+      watch(key,signal){const w={key,signal,closed:false};watchers.push(w);return ()=>{w.closed=true;};},
+      view:async key=>{calls++;if(calls===2)await new Promise(r=>complete=r);return game(key);}
+    }});
+    await tick();page.pick()[0].onclick();await tick();
+    const first=watchers[0],delay=()=>[...page.timers][0]?.delay;
+    assert.equal(delay(),10000);first.signal();first.signal();assert.equal(delay(),80);assert.equal(page.timers.size,1);
+    page.poll();await tick();first.signal();first.signal();assert.equal(calls,2);
+    complete();await tick();assert.equal(delay(),80);page.poll();await tick();assert.equal(delay(),10000);
+    page.document.hidden=true;page.fire('visibilitychange');assert(first.closed);
+    page.document.hidden=false;page.fire('visibilitychange');await tick();
+    assert.equal(watchers.length,2);first.signal();assert.equal(delay(),10000);
+    watchers[1].signal();assert.equal(delay(),80);
+    page.btn('닫기').onclick();await tick();assert(watchers[1].closed);
+    watchers[1].signal();assert.equal(page.timers.size,0);
+    const fallback=start({script,api:{watch(){throw Error('blocked');}}});
+    await tick();fallback.pick()[0].onclick();await tick();
+    assert(fallback.dialog.open);assert.equal(fallback.timers.size,1);
+  }
+  await live(ui);
+  await assert.rejects(live(ui.replace('dirty?80:every','every')),assert.AssertionError);
   const denied=start({api:{view:async()=>({...game('hidden'),operator:true,session:{}})}});
   await tick();denied.pick()[0].onclick();await tick();
   assert(!denied.dialog.open);assert.match(denied.el('message').textContent,/회원용/);

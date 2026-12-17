@@ -207,5 +207,31 @@
     if(kind(row.id)==='team'&&row.gameDate!==data.gameDate)throw unavailable();
     return data;
   }
-  globalThis.boardSource=Object.freeze({list,view,add,remove,signIn,signOut});
+  // A public link can signal a revision. Never stream a roster or render
+  // event data. Fetch the same permission-checked, read-only preview again.
+  function watch(key,changed){
+    const row=bookmarks().find(x=>item(x).key===key);
+    const type=kind(row?.id);
+    const root=window.KokMatchFirebaseConfig?.databaseURL;
+    if(!['team','daily'].includes(type)||!root||typeof EventSource!=='function')return null;
+    const path=type==='team'?row.id+'/updatedAt':'checkin_'+row.id+'/session/serverRevision';
+    const feed=new EventSource(root+'/live/'+path+'.json');
+    let closed=false,last;
+    function close(){closed=true;feed.close();}
+    function signal(event){
+      if(closed)return;
+      let v;
+      try{v=JSON.parse(event.data);}catch{return;}
+      if(v?.path!=='/'||!(v.data===null||Number.isSafeInteger(v.data)))return;
+      if(last===v.data)return;
+      last=v.data;
+      changed();
+    }
+    feed.addEventListener('put',signal);
+    feed.addEventListener('patch',signal);
+    feed.addEventListener('cancel',close);
+    feed.addEventListener('auth_revoked',close);
+    return close;
+  }
+  globalThis.boardSource=Object.freeze({list,view,watch,add,remove,signIn,signOut});
 })();
