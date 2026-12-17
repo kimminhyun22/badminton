@@ -87,7 +87,7 @@
       loadingClubGames=script;
       script.onerror=()=>{
         loadingClubGames=null;
-        if(location.hash==='#club-games'||location.hash?.startsWith('#club-join='))alert('임원 화면을 열지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.');
+        if(location.hash==='#club-day'||location.hash==='#club-games'||location.hash?.startsWith('#club-join='))alert('임원 화면을 열지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.');
       };
       script.onload=()=>{if(dialog?.open)render().catch(e=>status(errorText(e)));};
       document.head.append(script);

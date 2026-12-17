@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src https://us-central1-kokmatch-23b31.cloudfunctions.net; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>민턴LIVE · 하루 맡기기</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f7f4;color:#183931;font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{width:min(100% - 28px,448px);margin:clamp(24px,10vh,96px) auto}
+header{font-size:17px;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 4px 16px}
+b{color:#185b48}small{font-size:14px;color:#4a6b60}
+section{background:#fff;border:1px solid #d8e6dd;padding:clamp(17px,5vw,26px);border-radius:18px;box-shadow:0 6px 24px #15453608}
+h1{font-size:24px;letter-spacing:-.035em;line-height:1.4;margin:0 0 6px}
+p{margin:6px 0 14px;color:#47635b}label{font-weight:700}
+select,button,a{width:100%;min-height:50px;font:inherit;display:block;border-radius:11px;background:#fff;color:#193d33;border:1px solid #b6cfc5;padding:11px;margin:8px 0 14px}
+button,a{font-weight:700;text-align:center;text-decoration:none;cursor:pointer;background:#195c4d;border:0;color:#fff;margin:14px 0 6px}
+button:disabled{opacity:.6}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #63a58f;outline-offset:2px}
+[hidden]{display:none!important}#notice{font-size:15px;margin:14px 0 0}#notice.error{color:#923923}
+</style>
+</head>
+<body>
+<main>
+<header><b>민턴LIVE</b><small>하루 맡기기</small></header>
+<section>
+<h1 id="name">위임 확인 중</h1>
+<p id="when"></p>
+<div id="form" hidden>
+<label id="courtLabel">코트 수<select id="courts"></select></label>
+<small id="help"></small>
+<button type="button" id="start">오늘 게임 생성</button>
+</div>
+<button type="button" id="retry" hidden>다시 확인</button>
+<p role="status" id="notice"></p>
+<noscript>자바스크립트를 켜고 다시 열어 주세요.</noscript>
+</section>
+</main>
+<script src="js/club-day.js?v=1.10.821"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-// Loaded only for a game created by the club owner or a delegated Google account.
+// Club games only. The legacy member-link flow keeps its own identity and controls.
 (function(){
   'use strict';
   const page=globalThis.clubCheckin;
@@ -22,6 +22,8 @@
     .club-account button{border-radius:10px;border:1px solid #c0d8ce;background:white;color:#165140;cursor:pointer;
       min-height:44px;padding:9px 12px;font:700 15px system-ui;touch-action:manipulation}
     .club-account button:disabled{opacity:.55}
+    .club-account button[hidden]{display:none!important}
+    .club-account button.club-share{background:#fee96b;border-color:#f1db65;color:#322c17}
     .club-board h2{font-size:clamp(17px,2vw,24px);margin:16px 0 6px}
     .club-board p{line-height:1.5;margin:6px 0}
     .club-board .cb-row{display:grid;align-items:center;grid-template-columns:minmax(20%,auto) 1fr auto 1fr;
@@ -41,6 +43,8 @@
   const title=make(info,'h1','오늘 운동');
   const notice=make(info,'p','권한을 확인하고 있습니다.');
   notice.setAttribute('role','status');
+  const share=make(head,'button','공유하기');
+  share.type='button';share.hidden=true;
   const button=make(head,'button','임원 Google 로그인');
   button.type='button';
   button.disabled=true;
@@ -51,12 +55,39 @@
   el('players').replaceChildren();
 
   let auth,authApi,call,user,sequence=0,reading=false,stopped=false;
+  const prefix='minton_day_v1_';
+  function credential(){
+    try{
+      const value=JSON.parse(localStorage.getItem(prefix+gameId));
+      if(!/^[0-9a-f]{32}$/.test(value?.passId))return null;
+      const device=localStorage.getItem(prefix+value.passId);
+      if(!/^[0-9a-f]{64}$/.test(device))return null;
+      return {passId:value.passId,device};
+    }catch{return null;}
+  }
+  let pass=credential();
+  let passEnded=false;
   const current=()=>user?.uid===auth?.currentUser?.uid;
+  const request=data=>call(pass?{...data,dayPass:pass}:data);
+  function endPass(){
+    const previous=pass;
+    pass=null;passEnded=true;
+    reset();
+    try{
+      if(credential()?.passId===previous.passId){
+        localStorage.removeItem(prefix+gameId);
+        localStorage.removeItem(prefix+previous.passId);
+      }
+    }catch{}
+    notice.textContent='하루 위임이 종료됐습니다.';
+    button.hidden=true;
+  }
   const valid=n=>n===sequence&&current()&&!stopped;
-  const canOperate=()=>!!(current()&&user?.uid&&page.scope&&page.actor&&session&&!sessionExpired()&&!stopped);
+  const canOperate=()=>!!(current()&&!passEnded&&(pass||user?.uid)&&page.scope&&page.actor&&session&&!sessionExpired()&&!stopped);
   page.canOperate=canOperate;
 
   function clearPrivate(){
+    share.hidden=true;
     page.actor=null;page.scope='';page.gameDate='';
     session=null;officialRequests=[];sendingKey='';
     officialOverviewFilter='';officialOverviewMode='';officialPartnerPickId='';
@@ -127,12 +158,12 @@
       if(data.operator!==false||!data.board)throw Error('invalid view');
       const revoked=!!page.actor;
       if(revoked)clearPrivate();
-      const note=revoked?'운영 권한이 해제됐습니다. ':user?'이 계정은 조회만 가능합니다. ':'';
+      const note=passEnded?'하루 위임이 종료됐습니다. ':revoked?'운영 권한이 해제됐습니다. ':user?'이 계정은 조회만 가능합니다. ':'';
       notice.textContent=note+'현황 조회 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 확인';
       publicBoard(data);
     }else{
       const a=data.actor,s=data.session;
-      if(!user?.uid||!/^op_[0-9a-f]{16}$/.test(a?.id)||!/^[0-9a-f]{32}$/.test(data.scope)||
+      if(passEnded||(!pass&&!user?.uid)||!/^op_[0-9a-f]{16}$/.test(a?.id)||!/^[0-9a-f]{32}$/.test(data.scope)||
         s?.serverSessionId!==gameId||!s.event||!Array.isArray(s.players)||s.players.some(p=>p.id===a.id)||
         !(s.expiresAt>Date.now()))throw Error('invalid operator');
       if(page.actor&&(page.scope!==data.scope||page.actor.id!==a.id))clearPrivate();
@@ -143,12 +174,22 @@
       session=s;
       session.capabilities={...s.capabilities,temporaryOfficialV1:false,officialSessionRolloverV1:false};
       officialRequests=data.requests||[];
-      notice.textContent=a.name+' · 운영 중 · 참가자는 따로 등록합니다.';
+      notice.textContent=a.name+(pass?' · 오늘만 운영 · 자정에 종료':' · 운영 중 · 참가자는 따로 등록합니다.');
+      share.hidden=!pass;
       if(changed||data.receipt)page.render();
       globalThis.fieldDeskConnection?.(true);
+      if(pass&&changed){
+        const key='minton_day_pick_'+gameId;
+        let first=false;
+        try{first=sessionStorage.getItem(key)==='1';sessionStorage.removeItem(key);}catch{}
+        if(first&&!s.players.length&&!s.event.operationStarted&&s.arrivalCandidates?.length&&!el('fieldDialog')?.open){
+          openOfficialRosterPick(a.id);
+        }
+      }
     }
     title.textContent=data.clubName+' · '+data.gameDate;
     button.disabled=false;
+    button.hidden=!!pass||passEnded;
     button.textContent=user?'로그아웃':'임원 Google 로그인';
     KokMemberLink.ready();
   }
@@ -158,6 +199,7 @@
     ++sequence;reading=false;
     if(page.actor||session)clearPrivate();
     board.hidden=true;board.replaceChildren();
+    share.hidden=true;
     renderMemberPageState();
   }
   function fail(error){
@@ -166,14 +208,22 @@
     KokMemberLink.show(stopped?'expired':'connection','운동');
   }
   async function read(){
-    if(stopped||!call||user===undefined||!current()||reading||sendingKey||document.hidden)return;
+    if(stopped||passEnded&&user||!call||user===undefined||!current()||reading||sendingKey||document.hidden)return;
     const n=++sequence;
     reading=true;
     try{
-      const data=await call({action:'view',gameId});
+      const data=await request({action:'view',gameId});
       if(valid(n))accept(data);
     }catch(e){
-      if(valid(n))fail(e);
+      if(!valid(n))return;
+      if(pass&&['functions/permission-denied','functions/unauthenticated','functions/not-found'].includes(e?.code)){
+        endPass();
+        if(e.code==='functions/not-found')return fail(e);
+        // Never switch to a different operator on the same borrowed device.
+        if(!user)return read();
+        return;
+      }
+      fail(e);
     }finally{if(n===sequence)reading=false;}
   }
   page.command=async (command,successText)=>{
@@ -184,7 +234,7 @@
     sendingKey='official_'+command.type;
     refreshOfficialConnection();
     try{
-      const response=await call({action:'command',gameId,scope:page.scope,command});
+      const response=await request({action:'command',gameId,scope:page.scope,command});
       if(!valid(n))return false;
       sendingKey='';
       const same=response.operator&&response.scope===page.scope&&response.actor?.id===page.actor.id;
@@ -203,7 +253,7 @@
       return true;
     }catch(e){
       if(!valid(n))return false;
-      if(e?.code==='functions/not-found'){fail(e);return false;}
+      if(e?.code==='functions/not-found'){if(pass)endPass();fail(e);return false;}
       reset();
       const denied=['functions/permission-denied','functions/unauthenticated'].includes(e?.code);
       toast(denied?'운영 권한을 다시 확인합니다.':'처리 결과가 불확실합니다. 최신 대진을 확인한 뒤 진행하세요.');
@@ -213,6 +263,18 @@
     }finally{
       if(n===sequence){sendingKey='';refreshOfficialConnection();}
     }
+  };
+  share.classList.add('club-share');
+  share.onclick=async()=>{
+    if(!pass||!canOperate())return;
+    const url=new URL('checkin.html?id='+gameId,location.href).href;
+    if(navigator.share){
+      try{await navigator.share({title:'민턴LIVE · 오늘 대진',url});return;}
+      catch(e){if(e.name==='AbortError')return;}
+    }
+    if(!canOperate())return;
+    try{await navigator.clipboard.writeText(url);toast('회원용 대진 링크를 복사했습니다.');}
+    catch{window.prompt('회원용 대진 링크를 복사해 주세요.',url);}
   };
   button.onclick=async()=>{
     if(button.disabled)return;
@@ -258,7 +320,10 @@
     setInterval(read,10000);
     setInterval(()=>{
       if(!page.actor)return;
-      if(sessionExpired()){fail({code:'functions/not-found'});return;}
+      if(sessionExpired()){
+        if(pass){endPass();read();return;}
+        fail({code:'functions/not-found'});return;
+      }
       if(!current()){reset();return;}
       if(!document.hidden)refreshLiveTimers();
     },1000);

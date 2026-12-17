@@ -28,7 +28,7 @@
     body.setAttribute('data-review','false');
     body.replaceChildren();
     note('');
-    if(location.hash===hash||joining())history.replaceState(history.state,'',location.pathname+location.search);
+    if(location.hash===hash||joining()||onDayPage())history.replaceState(history.state,'',location.pathname+location.search);
   }
   function build(){
     const css=node(document.head,'style');
@@ -96,7 +96,7 @@
   function localUser(id){return active(id)&&account&&auth.currentUser?.uid===account.uid;}
   function start(){
     stopRefresh();
-    title.textContent=joining()?'임원 초대':'임원 · 게임 생성';
+    title.textContent=onDayPage()?'하루 맡기기':joining()?'임원 초대':'임원 · 게임 생성';
     const id=++epoch;
     body.setAttribute('aria-busy','false');
     body.setAttribute('data-review','false');
@@ -106,7 +106,7 @@
   }
   function login(){
     const id=start();
-    node(body,'p',joining()?'본인 Google 계정을 선택하고 모임에서 쓰는 이름을 확인하세요. 관리자가 승인하면 게임을 운영할 수 있습니다.':'클럽에서 승인한 Google 계정으로 로그인하세요.');
+    node(body,'p',onDayPage()?'공유 명부를 저장한 관리자 계정으로 로그인하세요.':joining()?'본인 Google 계정을 선택하고 모임에서 쓰는 이름을 확인하세요. 관리자가 승인하면 게임을 운영할 수 있습니다.':'클럽에서 승인한 Google 계정으로 로그인하세요.');
     if(joining())node(body,'p','카톡에서 로그인이 되지 않으면 메뉴에서 Safari 또는 Chrome으로 열어 주세요.','cg-detail');
     const enter=button(body,'Google로 로그인',async()=>{
       if(!active(id)||enter.disabled)return;
@@ -301,6 +301,7 @@
       const result=await call({action:'list'});
       if(!localUser(id))return;
       if(!Array.isArray(result?.clubs))throw Error();
+      if(onDayPage())return dayPanel(result.clubs);
       if(!result.clubs.length){
         note('');
         node(body,'h3','연결된 클럽이 없습니다.');
@@ -560,14 +561,149 @@
       retry(requestId,describe(e)+' 처리 결과는 목록에서 확인하세요.');
     }
   }
+  // Daily delegation is a separate owner action. Never turn a pass into a standing role.
+  const dayHash='#club-day';
+  const onDayPage=()=>location.hash===dayHash;
+  function installDayButton(){
+    const anchor=document.querySelector?.('a.main-balance-entry');
+    if(!anchor?.parentNode||document.getElementById('clubDayEntry'))return;
+    const bar=document.createElement('div');
+    bar.className='cg-home';
+    anchor.before(bar);
+    bar.append(anchor);
+    const link=node(bar,'a','하루 맡기기');
+    link.id='clubDayEntry';
+    link.href=dayHash;
+    link.setAttribute('aria-haspopup','dialog');
+    node(document.head,'style',`
+      .cg-home{display:flex;align-items:center;gap:8px;width:calc(100% - 32px);max-width:1100px;margin:auto;
+        border-bottom:1px solid var(--ui-line,#d5e5de)}
+      .km-admin-page .cg-home a.main-balance-entry{flex:1;min-width:0;width:auto;border-bottom:0;word-break:keep-all}
+      #clubDayEntry{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+        margin:4px 0;padding:8px 12px;background:#edf7f1;border:1px solid #bad7c8;border-radius:10px;
+        color:#175941;text-decoration:none;font:700 14px/1.35 system-ui;white-space:nowrap}
+      .cg-dialog .cg-handoff{color:#3b321a;background:#fee96b;border-color:#eed44c}
+      .cg-dialog input[type=date]{box-sizing:border-box;max-width:100%;min-width:0;appearance:none}
+      @media(max-width:360px){.km-admin-page .cg-home a.main-balance-entry{gap:4px;padding-inline:0;font-size:13px}
+        .km-admin-page .cg-home a.main-balance-entry::after{display:none}#clubDayEntry{padding-inline:9px}}
+    `);
+  }
+  function dayShare(parent,id,club,pass){
+    if(pass.claimed||!/^[a-f0-9]{32}$/.test(pass.passId)||!/^[a-f0-9]{64}$/.test(pass.token))return;
+    const url=new URL('day.html#'+[club.clubId,pass.passId,pass.token].join('.'),location.href).href;
+    const line=node(parent,'div',null,'cg-share');
+    const live=()=>onDayPage()&&localUser(id)&&selected===club.clubId;
+    if(navigator.share)button(line,'개인톡으로 공유',async()=>{
+      if(!live())return;
+      try{await navigator.share({title:'민턴LIVE 하루 맡기기',text:pass.date+' 하루만 운동 진행을 부탁드려요. 당일에 사용할 기기에서 열어 주세요. 다른 사람에게 전달하지 마세요.',url});}
+      catch(e){if(live()&&e.name!=='AbortError')note('공유가 지원되지 않습니다. 링크를 복사해 개인톡으로 보내세요.',true);}
+    },'cg-handoff');
+    button(line,'링크 복사',async()=>{
+      if(!live())return;
+      try{await navigator.clipboard.writeText(url);if(live())note('복사했습니다. '+pass.name+' 님에게만 보내세요.');}
+      catch{if(live())window.prompt('위임 링크를 복사해 개인톡으로 보내세요.',url);}
+    },navigator.share?'':'cg-primary');
+  }
+  async function dayPanel(clubs,message='',fresh){
+    const id=start();
+    const live=()=>localUser(id)&&onDayPage();
+    const mine=clubs.filter(c=>c.owner);
+    if(!mine.length){
+      accountBar(id);
+      node(body,'p','하루 맡기기는 사용이 허용된 클럽의 명부 관리자만 할 수 있습니다.');
+      return;
+    }
+    const club=mine.find(c=>c.clubId===selected)||mine[0];
+    selected=club.clubId;
+    const clubId=club.clubId;
+    note('명부를 불러오고 있습니다.');
+    let data;
+    try{
+      data=await call({action:'dayList',clubId});
+      if(!live())return;
+      if(!Array.isArray(data?.members)||!Array.isArray(data?.passes)||!data.today)throw Error();
+    }catch(e){if(live())retry(id,describe(e));return;}
+    note(message);
+    dialog.scrollTop=0;
+    if(mine.length>1){
+      const select=node(node(body,'label','클럽'),'select');
+      for(const c of mine)node(select,'option',c.name).value=c.clubId;
+      select.value=clubId;
+      select.onchange=()=>{if(live()){selected=select.value;return dayPanel(clubs);}};
+    }else node(body,'h3',club.name);
+    async function save(change){
+      if(!live()||selected!==clubId)return;
+      const key=start();
+      body.setAttribute('aria-busy','true');
+      const issuing=change.action==='dayIssue';
+      note(issuing?'링크를 만들고 있습니다.':'위임을 회수하고 있습니다.');
+      try{
+        const result=await call({...change,clubId});
+        if(!localUser(key)||!onDayPage())return;
+        if(issuing){
+          if(!result?.passId||!result.token)throw Error();
+          return dayPanel(clubs,'',result);
+        }
+        if(!result?.ok)throw Error();
+        return dayPanel(clubs,'위임을 회수했습니다.');
+      }catch(e){
+        if(!localUser(key)||!onDayPage())return;
+        body.setAttribute('aria-busy','false');
+        retry(key,describe(e)+' 위임 목록을 다시 확인하세요.');
+      }
+    }
+    function row(p){
+      const box=node(body,'section',null,'cg-card cg-stack');
+      node(box,'h3',p.name+' · '+p.date);
+      if(p.claimed)node(box,'p','기기에 연결됨 · 당일 자정에 자동 종료');
+      else if(p.token){
+        node(box,'p','처음 수락한 브라우저에 연결됩니다. 본인에게만 보내세요.','cg-detail');
+        dayShare(box,id,club,p);
+      }else node(box,'p','이 링크를 사용할 수 없습니다. 회수 후 다시 지정하세요.');
+      button(box,'위임 회수',()=>{
+        if(live()&&confirm(p.date+' '+p.name+' 님의 위임을 회수할까요? 기존 게임은 유지됩니다.'))return save({action:'dayRevoke',passId:p.passId});
+      },'cg-danger');
+    }
+    const created=fresh&&data.passes.find(p=>p.passId===fresh.passId);
+    if(created){
+      row(created);
+      button(body,'위임 목록',()=>{if(live())return dayPanel(clubs);},'cg-light');
+      return;
+    }
+    const pick=node(node(body,'label','맡길 사람'),'select');
+    node(pick,'option','명부에서 이름 선택').value='';
+    for(const person of data.members)node(pick,'option',person.name+(person.official?' · 임원':'')).value=person.key;
+    pick.value='';
+    const date=node(node(body,'label','운동일'),'input');
+    date.type='date';date.min=data.today;date.value=data.today;
+    const hint=node(body,'p','','cg-detail');
+    const issue=button(body,'위임 링크 만들기',()=>{
+      if(!live()||issue.disabled||!date.reportValidity()||!data.members.some(m=>m.key===pick.value))return;
+      return save({action:'dayIssue',memberKey:pick.value,date:date.value,issueId:crypto.randomUUID().replaceAll('-','')});
+    },'cg-primary');
+    const validate=()=>{
+      const taken=data.passes.find(p=>p.date===date.value);
+      issue.disabled=!!taken||!pick.value||!date.value||date.value<data.today;
+      hint.textContent=taken?'이미 '+taken.name+' 님에게 맡긴 날입니다. 아래에서 확인하세요.':
+        '선택한 날에만 이 명부로 게임을 만들고 진행할 수 있습니다. 한국 시간 기준입니다.';
+    };
+    pick.onchange=date.onchange=date.oninput=validate;
+    validate();
+    if(data.passes.length){
+      node(body,'h3','맡긴 내역');
+      for(const p of data.passes)row(p);
+      button(body,'목록 새로고침',()=>{if(live())return dayPanel(clubs);},'cg-light');
+    }
+  }
+  installDayButton();
   window.openClubGames=open;
-  function fromLink(){if(location.hash===hash||joining())open();}
+  function fromLink(){if(location.hash===hash||joining()||onDayPage())open();}
   function cancelReview(){
-    if(dialog?.open&&body.getAttribute('data-review')==='true')dialog.close();
+    if(dialog?.open&&(onDayPage()||body.getAttribute('data-review')==='true'))dialog.close();
   }
   window.addEventListener('pagehide',cancelReview);
   window.addEventListener('hashchange',()=>{
-    if(location.hash===hash||joining())fromLink();
+    if(location.hash===hash||joining()||onDayPage())fromLink();
     else if(dialog?.open)dialog.close();
   });
   fromLink();

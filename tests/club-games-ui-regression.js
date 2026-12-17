@@ -50,7 +50,7 @@ async function page({user=first,signInAs=first,clubs=[owned],link=true,handler,s
   if(!link)location.hash='';
   const window={KokMatchFirebaseConfig:{},addEventListener:(k,fn)=>{(events[k]||=[]).push(fn);}};
   const ctx=vm.createContext({
-    sdk,location,window,URL,Date:class extends Date{constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}},
+    sdk,location,window,URL,crypto:require("node:crypto").webcrypto,Date:class extends Date{constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}},
     history:{replaceState(_state,_title,url){location.href=new URL(url,location.href).href;}},
     confirm:q=>{confirms.push(q);return !window.reject;},
     document:{body,head,createElement:tag=>new Element(tag),querySelectorAll:()=>[],addEventListener(){}},
@@ -209,6 +209,50 @@ async function invitations(){
     const free=/\/(?:index\.html)?$/.test(pathname);
     assert.deepEqual(scripts,free?['https://example.test/badminton/js/club-games.js?v=1.2.3']:[]);
   }
+  const dayUrl='https://example.test/app/index.html#club-day';
+  const deniedDay=await page({href:dayUrl,clubs:[granted]});
+  assert.deepEqual(actions(deniedDay),['list']);
+  assert(!deniedDay.button('위임 링크 만들기'));
+  const member={name:'가상임원',key:'2'.repeat(64),official:true};
+  const issuedPass={passId:'f'.repeat(32),token:'d'.repeat(64),date:today,name:member.name};
+  let passes=[];
+  const dayOwner=await page({href:dayUrl,handler:req=>{
+    if(req.action==='list')return {clubs:[granted,{...owned,clubId}]};
+    assert.equal(req.clubId,clubId);
+    if(req.action==='dayList')return {today,members:[member],passes};
+    if(req.action==='dayIssue'){
+      assert.equal(req.date,today);assert.equal(req.memberKey,member.key);
+      assert.match(req.issueId,/^[a-f0-9]{32}$/);
+      passes=[issuedPass];return issuedPass;
+    }
+    assert.equal(req.action,'dayRevoke');
+    assert.equal(req.passId,issuedPass.passId);
+    passes=[];return {ok:true};
+  }});
+  assert(dayOwner.button('위임 링크 만들기').disabled);
+  assert(!dayOwner.button('임원 승인')&&!dayOwner.button('오늘 게임 생성'));
+  const who=dayOwner.all('select')[0];who.value=member.key;who.onchange();
+  assert(!dayOwner.button('위임 링크 만들기').disabled);
+  await dayOwner.click('위임 링크 만들기');
+  assert.deepEqual(actions(dayOwner),['list','dayList','dayIssue','dayList']);
+  assert.equal(dayOwner.shares.length+dayOwner.copies.length,0);
+  await dayOwner.click('링크 복사');await dayOwner.click('개인톡으로 공유');
+  const privateUrl='https://example.test/app/day.html#'+clubId+'.'+issuedPass.passId+'.'+issuedPass.token;
+  assert.equal(dayOwner.copies[0],privateUrl);
+  assert.equal(dayOwner.shares[0].url,privateUrl);
+  assert(!JSON.stringify(dayOwner.shares).includes(member.name));
+  const expiredShare=dayOwner.button('링크 복사');
+  await dayOwner.click('위임 목록');
+  assert(dayOwner.button('위임 링크 만들기').disabled);
+  dayOwner.window.reject=true;
+  await dayOwner.click('위임 회수');assert.equal(passes.length,1);
+  dayOwner.window.reject=false;
+  await dayOwner.click('위임 회수');assert.equal(passes.length,0);
+  await expiredShare.onclick();
+  assert.equal(dayOwner.copies.length,1);
+  assert(!dayOwner.button('링크 복사'));
+  assert(!actions(dayOwner).some(a=>['join','approve','grant','invite'].includes(a)));
+
   const entry=await page({link:false});
   assert.equal(entry.calls.length,0,'no game request on normal app startup');
   await entry.roster();

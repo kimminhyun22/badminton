@@ -1,6 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const daily=require('./daily-club-session');
+const {dayPasses}=require('./daily-day-pass');
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 const random=()=>crypto.randomBytes(16).toString('hex');
 const day=n=>new Date(n+9*3600000).toISOString().slice(0,10);
@@ -27,6 +28,7 @@ function identity(auth){
 // All game operations and role changes serialize at a single private club path.
 // Directory entries only locate a room. They never authorize access.
 function role(room,who){
+  if(who?.dayRole)return who.dayRole(room);
   if(!room||!who)return null;
   if(room.owner===who.uid)return {id:hash('owner|'+who.uid),name:'관리자'};
   const item=room.officers?.[who.key];
@@ -34,6 +36,7 @@ function role(room,who){
   return item;
 }
 function control(room,user,secret){
+  if(user?.dayRole&&room.game.date!==user.date)deny();
   const item=role(room,user);
   if(!item)return null;
   const id='op_'+hash(user.uid+'|'+item.id).slice(0,16);
@@ -67,6 +70,7 @@ function result(room,who,secret){
   const access=control(room,who,secret);
   if(!access)return {...info,operator:false,board:board(root.session)};
   const session={...root.session};
+  if(who.dayRole)session.expiresAt=Math.min(session.expiresAt,who.expiresAt);
   for(const key of ['players','arrivalCandidates','reservations','completedLog'])session[key]=list(session[key]);
   for(const key of ['serverRuntime','officialInvite','archive'])delete session[key];
   session.event={...session.event};
@@ -99,7 +103,7 @@ async function change(ref,fn){
 }
 function bind(room,user){
   if(!role(room,user))deny();
-  if(room.owner!==user.uid)room.officers[user.key].uid=user.uid;
+  if(!user.dayRole&&room.owner!==user.uid)room.officers[user.key].uid=user.uid;
 }
 function prunePending(room,now){
   for(const [key,item] of Object.entries(room.pending||{})){
@@ -122,8 +126,14 @@ function joinState(room,who,inviteId,now){
 }
 async function handle(db,auth,input,secret,now=Date.now()){
   if(!input||!secret||Buffer.byteLength(JSON.stringify(input))>26000)fail('요청을 확인하세요.','invalid-argument');
-  const who=identity(auth),{action,gameId}=input;
-  if(action!=='view'&&!who)fail('본인 Google 계정으로 로그인하세요.','unauthenticated');
+  const {action,gameId}=input;
+  const delegated=Object.hasOwn(input,'dayPass');
+  // Never fall back to a signed-in account on a shared device if the
+  // caller supplied a pass, even if that credential is malformed or stale.
+  if(delegated&&!['create','view','command'].includes(action))deny();
+  let who=delegated?null:identity(auth);
+  if(!delegated&&!who&&!['view','dayInfo','dayAccept'].includes(action))
+    fail('본인 Google 계정으로 로그인하세요.','unauthenticated');
   const index=key=>db.ref('dailyClubInvites/'+key);
   const roomRef=id=>db.ref('dailyClubRooms/'+id);
   const roster=id=>db.ref('clubRosters/'+id);
@@ -177,10 +187,11 @@ async function handle(db,auth,input,secret,now=Date.now()){
     const id=await read(route(gameId));
     if(!enabled(id))unavailable();
     const ref=roomRef(id);
+    if(delegated)who=dayPasses(id,await read(roster(id)),secret,day(now)).operator(input.dayPass);
     const check=room=>{if(room?.game?.id!==gameId||!current(room.game,now))unavailable();};
     if(action==='view'){
       let room=await read(ref);check(room);
-      if(role(room,who)&&room.owner!==who.uid&&!room.officers[who.key].uid){
+      if(!delegated&&role(room,who)&&room.owner!==who.uid&&!room.officers[who.key].uid){
         room=(await change(ref,old=>{check(old);bind(old,who);return {value:old};})).data;
       }
       return result(room,who,secret);
@@ -201,6 +212,30 @@ async function handle(db,auth,input,secret,now=Date.now()){
   const doc=await read(roster(id));
   if(!doc?.owner||!doc.club)deny();
   const ref=roomRef(id);
+  if(['dayList','dayIssue','dayRevoke','dayInfo','dayAccept'].includes(action)){
+    const recipient=action==='dayInfo'||action==='dayAccept';
+    if(!recipient&&doc.owner!==who.uid)deny();
+    const passes=dayPasses(id,doc,secret,day(now));
+    if(action==='dayList')return passes.list(await read(ref));
+    // An interrupted create may have committed the game without publishing
+    // its address. Repair it on reopening the invitation from the same device.
+    async function resume(room,reply){
+      if(reply.gameId&&(room.pendingHistory||await read(route(reply.gameId))!==id))await publish(id,room);
+      return reply;
+    }
+    if(action==='dayInfo'){
+      const room=await read(ref);
+      return resume(room,passes.recipient(room,input));
+    }
+    const fresh=random();
+    const {data,reply}=await change(ref,old=>{
+      const room=old||{owner:doc.owner};
+      if(action==='dayIssue')return {value:room,reply:passes.issue(room,input,fresh)};
+      if(action==='dayRevoke')return {value:room,reply:passes.revoke(room,input)};
+      return {value:room,reply:passes.recipient(room,input)};
+    });
+    return resume(data,reply);
+  }
   if(action==='joinInfo'||action==='join'){
     const {inviteId,name}=input;
     if(!validId(inviteId))fail('초대 링크를 다시 확인하세요.','invalid-argument');
@@ -295,6 +330,7 @@ async function handle(db,auth,input,secret,now=Date.now()){
   if(action!=='create')fail('요청을 확인하세요.','invalid-argument');
   const courts=input.courts;
   if(!Number.isInteger(courts)||courts<1||courts>12)fail('코트 수를 확인하세요.','invalid-argument');
+  if(delegated)who=dayPasses(id,doc,secret,day(now)).operator(input.dayPass);
   const prior=await read(ref);
   if(prior&&!role(prior,who))deny();
   if(prior?.pendingHistory)await publish(id,prior);
@@ -304,7 +340,10 @@ async function handle(db,auth,input,secret,now=Date.now()){
     if(room.owner!==doc.owner)deny();
     bind(room,who);
     const previous=room.game;
-    if(current(previous,now))return {value:room,reply:{created:false}};
+    if(current(previous,now)){
+      if(delegated&&previous.date!==who.date)fail('전날 운동이 아직 진행 중입니다. 종료 후 다시 열어 주세요.');
+      return {value:room,reply:{created:false}};
+    }
     if(room.pendingHistory)fail('지난 경기 기록을 저장하고 있습니다. 목록을 새로고침하세요.','aborted');
     if(previous){
       const session=previous.root.session;
