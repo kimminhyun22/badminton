@@ -128,8 +128,8 @@ function requestFor(q,who,prior){
     'clarify if unclear, ambiguous identities or question; unsupported for negation, conditional/future scheduling, time, selecting opponents automatically, constraints not fully expressible, or multiple operations except add with a replan. Korean polite requests count as instructions.',
     'arrival=arrived now, rest=take break, resume=return from break.',
     q.mode==='team'?
-    'Team match. late=not here yet, absent=withdraw, leave=left early. swap uses explicit match number and [outgoing,incoming]. blue/red=winner with number. correct_blue/correct_red only for explicit corrections. expand=fill game deficits with optional numbered locks, already marked events and completed games stay fixed. add=one newcomer only, with explicit gender and grade. If adding AND filling deficits, return add with goal, preserving numbered locks. No new pair reservations.':
-    'Free play. pair=[two partners] for same side, doubles=[side A two, side B two] only when both sides are clear. court or queue substitution with number and [outgoing,incoming]. No court or timing preference on reservations. No new guests.'
+    'Team match. late=not here yet, absent=withdraw, leave=left early. swap=[outgoing,incoming], number=0 when unspecified for the operator to choose. blue/red=winner with number. correct_blue/correct_red only for explicit corrections. expand=fill game deficits with optional numbered locks, already marked events and completed games stay fixed. add=one newcomer only, with explicit gender and grade. If adding AND filling deficits, return add with goal, preserving numbered locks. No new pair reservations.':
+    'Free play. pair=[two partners] for same side, doubles=[side A two, side B two] only when both sides are clear. court or queue=[outgoing,incoming]. If no slot is named, use court and number=0 to offer valid slots. No court or timing preference on reservations. No new guests.'
   ].join('\n');
   const request={model,service_tier:'fast',store:false,reasoning:{effort:'none'},max_output_tokens:180,instructions,input:q.text,
     text:{format:{type:'json_schema',name:'desk_proposal',strict:true,schema:{type:'object',additionalProperties:false,properties:props,required:Object.keys(props)}}}};
@@ -155,6 +155,13 @@ function render(q,r){
   if(p.some(x=>!/^[가-힣a-zA-Z0-9]{2,20}$/.test(x)))return blank(unclear);
   const out=(line,more={})=>({ok:true,line,...more});
   const usesNumber=['swap','court','queue','blue','red','correct_blue','correct_red'].includes(kind);
+  // Missing location is a question for the operator. Supply only roles.
+  // Never invent a slot, discard a condition, or create an executable command.
+  if(n===0&&!sites.length&&['swap','court','queue'].includes(kind)){
+    if(g||l.length||target||guest||/[0-9]|번|코트|경기장|라운드|순위|첫|마지막|다음|전부|모두|전체|남은|마다|매경기|고정|이벤트|지각|휴식|등록|추가|취소|그리고|먼저|나중|빼지|안돼|하면/.test(raw)||
+       !/대신|교체|바꿔|자리에|대타|대체/.test(raw))return blank(unclear);
+    return {ok:true,selectSlot:{out:p[0],incoming:p[1]}};
+  }
   if(usesNumber?(!n||sites.length!==1||sites[0]!==n):n!==0)return blank(unclear);
   const replanning=kind==='expand'||kind==='add'&&/맞춰|맞추|다시짜|재편성|재조정|게임씩|경기씩/.test(raw);
   if(!replanning&&(l.length||g||target||!usesNumber&&sites.length))return blank(unsupported);

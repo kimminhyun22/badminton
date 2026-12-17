@@ -4,7 +4,7 @@ const test=require('node:test');
 const read=id=>fs.readFileSync('js/'+id+'.js','utf8');
 const code=read('voice-desk');
 const people=['박지영','박지연','김하늘','이민수'];
-function setup(script=code,mode='daily'){
+function setup(script=code,mode='daily',extra={}){
   class Dom{
     constructor(){this.handlers={};this.value='';this.open=true;this.children=[];}
     addEventListener(k,f){this.handlers[k]=f;}
@@ -22,7 +22,7 @@ function setup(script=code,mode='daily'){
   }});
   for(const src of [read('voice-intents'),read('voice-model'),script])vm.runInContext(src,ctx);
   const desk=ctx.VoiceDesk.mount({dialog,input,mode,scope:()=>scope,names:()=>people,reset(){},
-    review:()=>drafts.push(input.value),cloud:text=>new Promise(()=>requests.push(text)),validate:()=>[]});
+    review:()=>drafts.push(input.value),cloud:text=>new Promise(()=>requests.push(text)),validate:()=>[],...extra});
   function say(...words){
     desk.start();
     const result=words.map(transcript=>({transcript}));result.isFinal=true;
@@ -184,6 +184,10 @@ test('follow-ups keep roles and require a separate proposal, only on this board'
   const pair={kind:'pair',names:['김하늘','이민수'],number:0};
   const another={...pair,names:['김하늘','박지영']};
   const next=(s,prev)=>continuation(s,prev,people);
+  const prior=[{kind:'attendance',names:['김하늘'],number:0}];
+  assert.equal(next('그 사람 대신 이민수 넣어줘?',prior),'김하늘 대신이민수넣어줘');
+  assert.equal(next('삼 번 경기 그 사람 대신 이민수 넣어 줘',prior),'삼번경기 김하늘 대신이민수넣어줘');
+  assert.equal(next('그 사람 대신 교체 가능해?',prior),'');
   assert.equal(next('이민수 말고 박지영으로 바꿔줘',[swap]),'3번 김하늘 대신 박지영 교체');
   assert.equal(next('김하늘 대신 박지영 넣어줘',[swap]),'');
   assert.equal(next('그럼 이민수 말고 박지영으로 바꿔 줘',[pair]),'김하늘 박지영 예약');
@@ -206,4 +210,54 @@ test('follow-ups keep roles and require a separate proposal, only on this board'
     const f=setup();f.desk.remember('pair',pair.names);f.desk.remember('pair',another.names);hide(f);f.say('처음 제안으로 돌려줘');
     assert.equal(f.requests.length+f.drafts.length+f.choices.children.length,0);
   }
+});
+
+test('approved attendance is local, only a displayed game can be picked by speech or text',async()=>{
+  for(const via of ['speech','text','stale','other','wrongName','edited']){
+    const calls=[];
+    const f=setup(code,'team',{
+      cloud:async(text,valid,prior)=>{
+        calls.push(text);assert.equal(prior.length,0);
+        return {ok:true,selectSlot:{out:'김하늘',incoming:via==='wrongName'?'박지영':'이민수'},usage:{tier:'fast'}};
+      },
+      context:text=>text==='김하늘 대신 이민수 교체'?[3,7,11].map(i=>({
+        line:i+'번 경기',sentence:i+'번 김하늘 대신 이민수 교체',target:true,question:'교체 경기'
+      })):[]
+    });
+    f.desk.remember('attendance',['김하늘']);
+    const ask='그 사람 자리에 이민수가 대신 출전할 수 있게 해 줘';
+    if(via==='text'){f.input.value=ask;assert(f.desk.offerText());}else f.say(ask);
+    await new Promise(r=>setImmediate(r));
+    assert.equal(calls.length,1);assert.match(calls[0],/김하늘.*이민수/);assert.equal(f.drafts.length,0);
+    if(via==='wrongName'){assert.equal(f.choices.children.length,0);continue;}
+    assert.equal(f.choices.children.length,3);
+    const old=f.choices.children[0];
+    if(via==='stale'){f.stale();f.desk.check();old.onclick();assert.equal(f.drafts.length,0);continue;}
+    if(via==='edited'){f.say('김하늘 도착');f.say('3번');assert(!f.drafts.some(s=>s.includes('대신')));continue;}
+    if(via==='other'){f.say('2번');assert.equal(f.drafts.length,0);assert.equal(f.choices.children.length,3);}
+    if(via==='text'){f.input.value='3번으로 해줘';f.input.handlers.input();assert(f.desk.offerText());}else f.say('삼 번 경기로 해줘.');
+    old.onclick();assert.deepEqual(f.drafts,['3번 김하늘 대신 이민수 교체']);
+    assert.equal(calls.length,1);
+  }
+});
+test('given names, typo and ambiguity preserve confirmation for speech and typing',()=>{
+  const run=script=>{
+    for(const typed of [true,false]){
+      const f=setup(script);
+      const phrase='하늘이랑 민수 같은 편 좀 잡아줘';
+      if(typed){f.input.value=phrase;f.input.handlers.input();assert(f.desk.offerText());}
+      else f.say(phrase);
+      assert.deepEqual(f.drafts,['김하늘 이민수 예약']);assert.equal(f.requests.length,0);
+    }
+    const h=setup(script,'daily',{names:()=>[...people,'최민수']});
+    h.input.value='하늘 민수 예약';assert(h.desk.offerText());assert.equal(h.drafts.length,0);
+    assert.deepEqual(h.choices.children.map(b=>b.textContent),['이민수','최민수']);
+    h.choices.children[1].onclick();assert.deepEqual(h.drafts,['김하늘 최민수 예약']);
+    const typo=setup(script);typo.input.value='하늘 민수 예악';assert(typo.desk.offerText());
+    assert.equal(typo.drafts.length,0);assert.equal(typo.choices.children[0].textContent,'김하늘 이민수 예약');
+    const stale=setup(script,'daily',{names:()=>[...people,'최민수']});stale.say('하늘 민수 예약');
+    const old=stale.choices.children[0];stale.stale();old.onclick();assert.equal(stale.drafts.length,0);
+    const bad=setup(script);bad.say('하늘 민수 예약하지 마');assert.equal(bad.drafts.length+bad.requests.length,0);
+  };
+  run(code);assert.throws(()=>run(code.replace('const expanded=!chosen&&informalNames(text,roster);','const expanded=null;')),assert.AssertionError);
 });

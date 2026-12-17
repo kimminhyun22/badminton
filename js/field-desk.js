@@ -91,7 +91,7 @@ function refresh(){
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
   el('fieldCall').disabled=!!blocked;
-  el('fieldBoardMic').disabled=!!blocked;
+  el('fieldBoardMic').disabled=busy||!!blocked;
   const line=(label,m)=>{
     const row=document.createElement('div');
     for(const t of [label,m?m.t1.join(' · '):'비어 있음',m?'대':'',m?m.t2.join(' · '):'']){
@@ -133,7 +133,7 @@ function clearPreview(){
 // The same player can be on court and in the queue. Let the operator
 // choose between real, replaceable slots rather than guessing the location.
 function locationChoices(text){
-  if(fromLink||busy||/코트|순위|대기|번|라운드|첫|다음|이번/.test(text)||!/대신|빼고|교체|바꿔|자리에/.test(text))return [];
+  if(fromLink||busy||/코트|순위|대기|번|라운드|첫|다음|이번/.test(text)||!/대신|빼고|교체|바꿔|자리에|대타/.test(text))return [];
   const state=officialTaskState();
   if(!state||state.blocked||owner!==state.actor.id)return [];
   let pair;
@@ -193,6 +193,15 @@ const voice=window.VoiceDesk?.mount({
     reviewButton.scrollIntoView({block:'nearest'});
   }
 });
+function showBusy(value){
+  busy=value;
+  for(const b of [el('fieldCommand'),el('fieldBoardMic')]){
+    b.disabled=value;
+    b.setAttribute('aria-busy',String(value));
+    if(b.lastChild?.nodeType===3)b.lastChild.textContent=value?'반영 중…':'AI 지시';
+  }
+  if(!busy&&board.open)refresh();
+}
 function openDesk(speaking){
   if(busy)return;
   voice?.forget();voice?.cancel();
@@ -281,9 +290,9 @@ el('fieldForm').onsubmit=async e=>{
     }
     else run=()=>sendOfficialArrival(actor,key);
     function cmdNames(){return parse(input.value).names.join(' · ');}
-    voice?.forget();busy=true;dialog.close();await run();
+    voice?.forget();showBusy(true);dialog.close();await run();
   }catch(err){if(dialog.open){el('fieldError').textContent=err.message;el('fieldError').scrollIntoView?.({block:'nearest'});}else toast('현황에서 처리 결과를 확인하세요.');}
-  finally{busy=false;}
+  finally{if(busy)showBusy(false);}
 };
 window.fieldDeskConnection=v=>{connected=v;refresh();};
 window.fieldDeskRefresh=()=>{refresh();queueMicrotask(offer);};

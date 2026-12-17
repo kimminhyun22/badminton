@@ -4,6 +4,10 @@ const {interpret}=require('../js/voice-intents');
 const parse={team:require('../js/team-desk').parse,daily:require('../js/field-desk').parse};
 const names=['청마루','청가람','홍하늘','홍나래','이봄','나래','연습01','연습02','강지각'];
 const team=[
+ ['3번 경기 청마루 대타로 청가람 넣어줘','3번 청마루 대신 청가람 교체'],
+ ['3번 청마루 대신 청가람 대타로 뛰게 해줘','3번 청마루 대신 청가람 교체'],
+ ['3번 홍팀 승이야','3번 홍팀 승'],
+ ['다들 세 겜씩 맞춰 줘','전원 3게임 맞추기'],
  ['다음 라운드 3번 경기에서 청마루 대신 청가람이 뛰게 해 줘.','3번 청마루 대신 청가람 교체'],
  ['홍하늘이 늦는대. 도착할 때까지 지각 처리해 줘.','홍하늘 지각'],
  ['홍하늘 지금 왔어. 다시 뛸 수 있게 해 줘.','홍하늘 도착'],
@@ -41,6 +45,12 @@ for(const {request,line} of cases){
   assert.equal(interpret(request,'team',available),line,request);
 }
 const daily=[
+ ['청마루 청가람 한조','청마루 청가람 예약'],
+ ['청마루랑 청가람 페어로 한 겜 잡아줘','청마루 청가람 예약'],
+ ['청마루 청가람 같은 편 좀 잡아줘','청마루 청가람 예약'],
+ ['청마루 청가람 대 홍하늘 홍나래 한 판 잡아줘','청마루 청가람 대 홍하늘 홍나래 예약'],
+ ['대기 2번 청마루 대타로 청가람 좀 넣어줘','2순위 청마루 대신 청가람 교체'],
+ ['청가람 휴식 해제해줘','청가람 복귀'],
  ['홍하늘 지각 등록','홍하늘 지각 등록'],
  ['나래가 도착했어','나래 도착'],
  ['홍나래 선수가 잠시 쉬게 해 줘','홍나래 휴식'],
@@ -72,3 +82,10 @@ assert.throws(()=>interpret('2코트 청마루 대신 이봄 교체','team',name
 assert.throws(()=>interpret('다온 오면 남자 C조 추가','team',names),/지금/);
 assert.throws(()=>interpret('청마루 지금 체육관에 들어왔어','team',names),e=>e.code==='unsupported');
 console.log('voice-intents regression: team '+team.length+', daily '+daily.length+' and rejection checks passed');
+
+for(const t of ['3번 코트 청마루 대타로 청가람 넣어줘','3번 청마루 대타로 청가람 넣지 마','청마루 청가람 한조'])assert.throws(()=>interpret(t,'team',names));
+for(const t of ['청마루 청가람 페어로 묶지 마','청마루 청가람 한 판','청마루 청가람 한조로 두 게임 잡아줘','3번 경기 청마루 대타로 청가람 넣어줘','홍하늘 대타로 청가람'])assert.throws(()=>interpret(t,'daily',names));
+
+const {lateCover}=require('../js/voice-intents');
+for(const t of ['청마루가 늦는대. 청가람으로 대신 넣어줘','청마루 지각 처리하고 청가람 투입해줘'])assert.deepEqual(lateCover(t,names),{out:'청마루',incoming:'청가람'},t);
+for(const t of ['청마루 늦는대. 청가람 대신 넣지 마','청마루 늦으면 청가람 넣어줘','청마루 늦는대. 3번 청가람 넣어줘','청마루 늦는대 청마루 넣어줘','청마루 지각','청마루 늦는대 아무개 대신 넣어줘'])assert.equal(lateCover(t,names),null,t);

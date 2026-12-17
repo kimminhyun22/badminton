@@ -196,7 +196,7 @@ const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
 const root=document.getElementById('content');
 if(!root||!dialog)return;
 let queued=null,owner='',snapshot=null,busy=false,rosterKey='',sourceRev=0;
-let fromLink=false,follow=null,followReadyAt=0;
+let fromLink=false,follow=null,followReadyAt=0,attendanceWait=null;
 const changeBox=document.createElement('section');
 changeBox.id='teamDeskChanges';
 changeBox.hidden=true;
@@ -259,6 +259,7 @@ function clear(msg=''){
   status(msg,!!msg);
 }
 function reset(){
+  attendanceWait?.(true);
   voice?.forget();
   voice?.cancel();
   voice?.setWriting(false);
@@ -281,6 +282,40 @@ function voiceScope(){
   return op&&op.id===owner&&navigator.onLine!==false&&
     JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.d.matches,op.d.late,op.d.attendance,op.d.officials,
       op.people.map(p=>[p.n,p.id,p.team,p.skillRating]),el('Locks').value]);
+}
+// An approved attendance change is not a draft. After the live echo, keep
+// just its person on this device. Never copy a previous operation or grant.
+function attendanceAnchor(op,cmd){
+  if(!voice||!op||fromLink||cmd.type!=='team-official-late'||document.hidden)return null;
+  const person=cmd.playerName;
+  const stamp=({d,id,people})=>JSON.stringify([id,d.currentRound,d.matches,d.attendance,d.officials,
+    people.map(p=>[p.n,p.id||p.memberId,p.team,p.skillRating]),el('Locks').value,
+    Object.entries(d.late||{}).filter(([k])=>k!==_attKey(person)).sort()]);
+  return {person,rev:guard.revision(op.d),stamp:stamp(op),stampOf:stamp,live:true};
+}
+function syncAttendance(anchor,cmd){
+  return new Promise(resolve=>{
+    const finish=()=>{
+      clearTimeout(timeout);attendanceWait=null;resolve();
+    };
+    const timeout=setTimeout(finish,1500);
+    attendanceWait=stop=>{
+      const op=operator();
+      if(stop||!anchor.live||document.hidden||!dialog.open||!op||!voiceScope()||
+          anchor.stampOf(op)!==anchor.stamp)return finish();
+      const rev=guard.revision(op.d);
+      if(rev===anchor.rev)return;
+      const last=op.d.officialLog?.at(-1);
+      if(rev===anchor.rev+1&&op.d.deskHistory?.[guard.effect(cmd)]===rev&&
+          last?.type==='late'&&last.by===op.v.n&&last.undo?.playerName===anchor.person&&
+          last.undo.late===!cmd.late&&_lateOn(anchor.person)===cmd.late){
+        sourceRev=rev;
+        voice.remember('attendance',[anchor.person]);
+      }
+      finish();
+    };
+    attendanceWait();
+  });
 }
 // Resolve only a directed substitution. A court number is never a match
 // number. Only reuse a pending, locally reviewed proposal on this exact board.
@@ -305,7 +340,7 @@ function swapChoices(text,token,prior=[]){
     }
   }
   if(!out){
-    if(/[0-9]|번|말고|아니|첫|다음|이번/.test(s)||!/교체|바꿔|대신|빼고|자리에/.test(s))return [];
+    if(/[0-9]|번|말고|아니|첫|다음|이번/.test(s)||!/교체|바꿔|대신|빼고|자리에|대타/.test(s))return [];
     let cmd;
     try{cmd=parse(window.VoiceIntents.interpret('1번 경기 '+text,'team',op.people.map(p=>p.n)));}catch{return [];}
     if(cmd.kind!=='sub')return [];
@@ -356,6 +391,12 @@ function build(){
   const locked=[...new Set([...el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),...(suggestion?.locks||[])])];
   const proposed=plan(line,{...deskContext(op),locked});
   const command=proposed.command;
+  if(suggestion?.cover&&proposed.command.type==='team-official-late'&&proposed.command.late){
+    const into=player(people,suggestion.cover).n;
+    if(into===proposed.command.playerName||_lateOn(into))bad('교체할 선수의 출전 상태를 확인하세요.');
+    proposed.cover=into;
+    proposed.note+='\n지각을 먼저 적용하고 '+into+' 님이 들어갈 경기를 선택합니다. 교체는 별도 확인 후 적용됩니다.';
+  }
   if(suggestion?.followGoal){
     proposed.followGoal=suggestion.followGoal;
     proposed.keep=locked;
@@ -396,6 +437,7 @@ function review(manual=false){
     preview.classList.toggle('warn',!!p.warning);
     apply.classList.toggle('warn',!!p.warning);
     apply.textContent=p.command.type==='team-official-expand'?'확인하고 대진 적용':p.warning?'주의사항 확인 후 교체':'확인하고 적용';
+    if(p.cover)apply.textContent='지각 적용 후 교체할 경기 보기';
     preview.hidden=apply.hidden=false;
     if(trace?.response&&!trace.approved)clockEvent('preview');
     input.blur();
@@ -639,6 +681,7 @@ function refresh(){
   }
   paintBoard(op);
   voice?.check();
+  attendanceWait?.();
   showChanges(op);
   if(follow&&!busy&&dialog.open){
     const f=follow;
@@ -696,6 +739,13 @@ apply.onclick=async()=>{
   const last=snapshot;
   if(!valid(last))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
   const cmd=last.plan.command;
+  const anchor=attendanceAnchor(operator(),cmd);
+  let offerCover=false;
+  const invalidate=()=>{if(anchor){anchor.live=false;attendanceWait?.(true);}};
+  if(anchor){
+    document.addEventListener('visibilitychange',invalidate);
+    dialog.addEventListener('close',invalidate);
+  }
   const t=trace?.preview&&boardOwner===owner&&cmd.type==='team-official-substitute'&&voice?.draft()?trace:null;
   if(t){
     clockEvent('approved');
@@ -704,6 +754,8 @@ apply.onclick=async()=>{
   const controls=[...dialog.querySelectorAll('[data-voice-mic],[data-voice-write]'),input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
   busy=true;
   controls.forEach(b=>b.disabled=true);
+  const mic=dialog.querySelector('[data-voice-mic] span');
+  if(mic)mic.textContent='반영 중…';
   status('서버에 확인 중…');
   try{
     const ok=await _sendTeamOfficialCommand('desk',last.plan.command,'',()=>valid(last));
@@ -719,10 +771,29 @@ apply.onclick=async()=>{
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
     if(trialRoom())clockEvent('stage',(trace?.tier?'GPT '+trace.tier+' · ':'')+(ok?'적용 완료':'적용 미확인'));
     if(ok&&t){t.confirmed=true;showTiming(t);}
+    if(ok&&!follow&&dialog.open){
+      if(anchor)await syncAttendance(anchor,cmd);
+      if(owner===last.owner&&dialog.open&&!document.hidden){
+        const confirmed=voice?.nextCommand();
+        offerCover=!!(last.plan.cover&&confirmed===cmd.playerName);
+        if(last.plan.cover&&!offerCover)status('지각만 적용됐습니다. 현재 대진에서 교체할 경기를 확인하세요.');
+      }
+    }
   }finally{
+    if(anchor){
+      document.removeEventListener('visibilitychange',invalidate);
+      dialog.removeEventListener('close',invalidate);
+    }
+    if(mic?.textContent==='반영 중…')mic.textContent='다시 말하기';
     busy=false;
     controls.forEach(b=>b.disabled=false);
     refresh();
+    if(offerCover&&dialog.open&&!document.hidden&&owner===last.owner){
+      input.value=cmd.playerName+' 대신 '+last.plan.cover+' 교체';
+      followReadyAt=Date.now()+600;
+      if(voice.offerText())status('지각 적용 완료 · 교체는 아직 적용되지 않았습니다.');
+      else clear('지각만 적용됐습니다. 현재 대진에서 교체할 경기를 확인하세요.');
+    }
   }
 };
 new MutationObserver(refresh).observe(root,{childList:true});

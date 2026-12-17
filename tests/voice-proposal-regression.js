@@ -28,6 +28,14 @@ function phrases(api){
    a.equal(convert(i,{},api).line,line,text);
    a(require('../js/'+(mode==='team'?'team':'field')+'-desk').parse(line).kind);
  }
+ for(const mode of ['team','daily']){
+   const ask='청마루 자리에 청가람이 대신 출전할 수 있게 좀 바꿔 줄래';
+   const r={action:mode==='team'?'swap':'court',number:0,players:[1,2],locks:[],goal:0};
+   const slot=(text,diff={})=>api.render(api.prepare(text,mode,names),{...r,...diff});
+   const v=slot(ask);a(v.ok);a(!v.line);a.equal(v.selectSlot?.out,names[0]);a.equal(v.selectSlot?.incoming,names[1]);
+   for(const bad of [{number:3},{players:[2,2]},{goal:3},{locks:[1]}])a.equal(slot(ask,bad).line,'');
+   for(const q of [ask+' 다음 라운드',ask+' 남은 경기 전부',ask+' 첫 경기',ask+' 그리고 등록','청마루랑 청가람을 같은 편으로 해 줘'])a.equal(slot(q).line,'');
+ }
  a.equal(convert(1,{},api).followGoal,3);
  a.equal(convert(1,{locks:[]},api).line,'');
  a.equal(convert(0,{number:4},api).line,'');
@@ -118,11 +126,12 @@ async function contextual(api){
  vm.runInNewContext(code.replace(x,y),ctx);return ctx.module.exports;};
  a.throws(()=>phrases(mutate("service_tier:'fast',",'')),a.AssertionError);
  await a.rejects(flow(mutate("tier,apiMs,input:","tier:'fast',apiMs,input:")),a.AssertionError);
+ a.throws(()=>phrases(mutate('if(n===0&&!sites.length&&','if(false&&')),a.AssertionError);
  a.throws(()=>phrases(mutate('store:false','store:true')),a.AssertionError);
  a.throws(()=>phrases(mutate('sites[0]!==n','false')),a.AssertionError);
  await a.rejects(flow(mutate('who.revision!==after.revision','false')),a.AssertionError);
  await a.rejects(contextual(mutate('requestFor(q,who,data.prior)','requestFor(q,who)')),a.AssertionError);
  await a.rejects(contextual(mutate('row.round!==b.round','false')),a.AssertionError);
  await a.rejects(contextual(mutate('!q.sites.includes(number)','false')),a.AssertionError);
- console.log('Masked Korean GPT draft and locks, no mutation authority, charge, refusal, Fast, downgrade, stale, verified board and prior preview, 8 mutations passed');
+ console.log('Masked Korean GPT draft and locks, no mutation authority, charge, refusal, Fast, downgrade, stale, verified board and prior preview, slot choices, 9 mutations passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
