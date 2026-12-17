@@ -1,5 +1,5 @@
 // network-first 서비스워커: PWA(홈 화면 설치본)도 항상 최신 코드를 받도록 함
-const CACHE = 'badminton-v1.10.821-field8';
+const CACHE = 'badminton-v1.10.821-field9';
 const FILES = [
   '/badminton/',
   '/badminton/index.html',
@@ -10,6 +10,12 @@ const FILES = [
   '/badminton/js/field-desk.js',
   '/badminton/js/club-games.js',
   '/badminton/js/club-checkin.js',
+  '/badminton/board.html',
+  '/badminton/board.webmanifest',
+  '/badminton/js/club-board.js',
+  '/badminton/js/club-staff.js',
+  '/badminton/js/board-app.js',
+  '/badminton/js/board-source.js',
   '/badminton/css/app.css',
   '/badminton/css/team.css',
   '/badminton/css/live.css',
@@ -94,7 +100,8 @@ self.addEventListener('fetch', e => {
   // Revalidate them even if the browser still considers its HTTP cache fresh.
   const revalidate = url.origin === self.location.origin &&
     (url.pathname === '/badminton/js/roster-cloud.js' || url.pathname === '/badminton/js/club-games.js' ||
-     url.pathname === '/badminton/js/club-checkin.js');
+     url.pathname === '/badminton/js/club-checkin.js' ||
+     /^\/badminton\/js\/(club-board|club-staff|board-app|board-source)\.js$/.test(url.pathname));
   const networkRequest = revalidate ? new Request(e.request, { cache: 'no-cache' }) : e.request;
   e.respondWith(
     fetch(networkRequest)

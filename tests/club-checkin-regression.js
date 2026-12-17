@@ -188,6 +188,33 @@ const test=async()=>{
   intercept=async()=>{throw {code:'functions/not-found'};};
   await timers[10000]();
   assert.equal(links.at(-1),'expired');
+  // Re-enter the actual module with a staff link on a signed-in owner's
+  // device. No previous local role, Google fallback or secret in share links.
+  const token='6'.repeat(64),staffPass={key:'5'.repeat(64),proof:'a'.repeat(64)};
+  ctx.location.hash='#staff='+token;
+  ctx.location.pathname='/badminton/checkin.html';
+  ctx.history={replaceState(a,b,c){assert.equal(c,ctx.location.pathname+'?id='+gameId);ctx.location.hash='';}};
+  const saved=new Map();
+  ctx.sessionStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)};
+  let choose;
+  ctx.clubStaffUI={clear(){},join(opts){choose=opts;assert.equal(opts.token,token);}};
+  auth.currentUser={uid:'owner'};allowed=true;
+  const n=calls.length;
+  run(code);await tick();
+  assert.equal(ctx.location.hash,'');
+  assert.equal(calls.length,n);
+  assert(choose.valid());
+  await choose.finish(staffPass);await tick();
+  assert(page.canOperate());
+  assert.equal(el('.hero').children.at(-3).textContent,'임원 나가기');
+  assert.equal(calls.at(-1).staffPass.proof,staffPass.proof);
+  assert(!calls.at(-1).dayPass);
+  intercept=async()=>{throw {code:'functions/permission-denied'};};
+  await timers[10000]();await timers[10000]();
+  assert.equal(page.canOperate(),false);
+  assert.equal(page.actor,null);
+  assert.equal(saved.size,0);
+  assert.equal(calls.length,n+2,'no fallback to logged-in host on revocation');
   console.log('club-checkin regression passed');
 };
 test().catch(error=>{console.error(error);process.exitCode=1;});

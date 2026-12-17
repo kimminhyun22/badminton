@@ -2,6 +2,7 @@
 const crypto=require('node:crypto');
 const daily=require('./daily-club-session');
 const {dayPasses}=require('./daily-day-pass');
+const {gameStaff}=require('./daily-game-staff');
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 const random=()=>crypto.randomBytes(16).toString('hex');
 const day=n=>new Date(n+9*3600000).toISOString().slice(0,10);
@@ -61,7 +62,8 @@ function board(session){
     const ids=m.playerIds||[...list(m.t1Ids),...list(m.t2Ids)];
     return {...pair(m),restPass:!!m.restPass,ready:!m.restPass&&ids.length===4&&new Set(ids).size===4&&ids.every(id=>available.has(id))};
   });
-  return {active,next,courts:e.courts,operatingCourtIds:list(e.operatingCourtIds),
+  return {active,next,pointSystem:Number(e.pointSystem)||null,gamesPerPlayer:Number(e.gamesPerPlayer)||null,
+    ended:!!(e.finishMode&&!active.length&&!next.length),courts:e.courts,operatingCourtIds:list(e.operatingCourtIds),
     operationStarted:!!e.operationStarted,paused:!!e.paused,finishMode:!!e.finishMode,completed:Number(e.completed)||0};
 }
 function result(room,who,secret){
@@ -127,12 +129,21 @@ function joinState(room,who,inviteId,now){
 async function handle(db,auth,input,secret,now=Date.now()){
   if(!input||!secret||Buffer.byteLength(JSON.stringify(input))>26000)fail('요청을 확인하세요.','invalid-argument');
   const {action,gameId}=input;
+  if(['boardList','boardGet','boardPreview','boardPin'].includes(action)){
+    if(Object.hasOwn(input,'dayPass')||Object.hasOwn(input,'staffPass'))deny();
+    return require('./daily-boards').handle(db,auth,input,secret,now);
+  }
   const delegated=Object.hasOwn(input,'dayPass');
   // Never fall back to a signed-in account on a shared device if the
   // caller supplied a pass, even if that credential is malformed or stale.
-  if(delegated&&!['create','view','command'].includes(action))deny();
-  let who=delegated?null:identity(auth);
-  if(!delegated&&!who&&!['view','dayInfo','dayAccept'].includes(action))
+  const named=Object.hasOwn(input,'staffPass');
+  const staffEntry=action==='staffNames'||action==='staffJoin';
+  const staffAdmin=action==='staffList'||action==='staffSave';
+  const operation=action==='view'||action==='command';
+  if(named&&(delegated||!operation))deny();
+  if(delegated&&action!=='create'&&!operation&&!staffAdmin)deny();
+  let who=delegated||named?null:identity(auth);
+  if(!delegated&&!named&&!staffEntry&&!who&&!['view','dayInfo','dayAccept'].includes(action))
     fail('본인 Google 계정으로 로그인하세요.','unauthenticated');
   const index=key=>db.ref('dailyClubInvites/'+key);
   const roomRef=id=>db.ref('dailyClubRooms/'+id);
@@ -182,16 +193,46 @@ async function handle(db,auth,input,secret,now=Date.now()){
     }));
     return {clubs:clubs.filter(Boolean)};
   }
-  if(['view','command'].includes(action)){
+  if(operation||staffEntry||staffAdmin){
     if(!gameKey(gameId))unavailable();
     const id=await read(route(gameId));
     if(!enabled(id))unavailable();
     const ref=roomRef(id);
-    if(delegated)who=dayPasses(id,await read(roster(id)),secret,day(now)).operator(input.dayPass);
     const check=room=>{if(room?.game?.id!==gameId||!current(room.game,now))unavailable();};
+    if(delegated||named||staffEntry||staffAdmin){
+      const doc=await read(roster(id)),today=day(now);
+      const passes=dayPasses(id,doc,secret,today);
+      if(delegated)who=passes.operator(input.dayPass);
+      if(named||staffEntry||staffAdmin){
+        const staff=gameStaff({clubId:id,gameId,owner:doc.owner,today,members:passes.list().members,secret});
+        if(staffEntry){
+          const room=await read(ref);check(room);
+          return staff.enter(room,input);
+        }
+        if(staffAdmin){
+          const authorize=room=>{
+            check(room);
+            const host=control(room,who,secret);
+            if(!host||host.scope!==input.scope)deny();
+          };
+          if(action==='staffList'){
+            const room=await read(ref);authorize(room);
+            return staff.list(room);
+          }
+          const nonce=random();
+          const {reply}=await change(ref,room=>{
+            authorize(room);
+            bind(room,who);
+            return {value:room,reply:staff.save(room,who,input,nonce)};
+          });
+          return reply;
+        }
+        who=staff.operator(input.staffPass);
+      }
+    }
     if(action==='view'){
       let room=await read(ref);check(room);
-      if(!delegated&&role(room,who)&&room.owner!==who.uid&&!room.officers[who.key].uid){
+      if(!delegated&&!named&&role(room,who)&&room.owner!==who.uid&&!room.officers[who.key].uid){
         room=(await change(ref,old=>{check(old);bind(old,who);return {value:old};})).data;
       }
       return result(room,who,secret);
@@ -352,6 +393,7 @@ async function handle(db,auth,input,secret,now=Date.now()){
     }
     const expiresAt=now+24*3600000;
     const root=daily.create(doc.club,newId,now,expiresAt,courts);
+    delete room.gameStaff;
     room.game={id:newId,name:doc.club.name,date:day(now),createdAt:now,expiresAt,revision:doc.revision,root};
     return {value:room,reply:{created:true}};
   });

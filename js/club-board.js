@@ -1,0 +1,223 @@
+// Public club display. Only uses the same court and queue data shown on the member page.
+(function(){
+  'use strict';
+  if(globalThis.clubBoardView)return;
+  function make(parent,tag,text,cls){
+    const node=document.createElement(tag);
+    if(text!=null)node.textContent=text;
+    if(cls)node.className=cls;
+    if(tag==='button')node.type='button';
+    parent?.append(node);
+    return node;
+  }
+  const open=make(null,'button','대진판','cb-open');
+  const dialog=make(document.body,'dialog');
+  dialog.id='clubPublicBoard';
+  dialog.setAttribute('aria-label','회원 대진판');
+  open.setAttribute('aria-haspopup','dialog');
+  open.setAttribute('aria-controls',dialog.id);
+  const head=make(dialog,'header');
+  const title=make(head,'strong');
+  const status=make(head,'span');
+  const call=make(head,'button','다음 호명');
+  const close=make(head,'button','닫기');
+  const action=make(null,'button');
+  const sub=make(dialog,'p',null,'cb-details');
+  const nowHeading=make(dialog,'h2','지금 경기 중');
+  const now=make(dialog,'div');
+  const nextHeading=make(dialog,'h2','다음 대진');
+  const next=make(dialog,'div',null,'cb-next');
+  make(document.head,'style',`
+    .club-board button.cb-open{width:100%;min-height:52px;border:0;border-radius:10px;background:#195b49;color:#fff;
+      cursor:pointer;font:700 clamp(18px,2vw,26px)/1.3 system-ui;margin:0 0 10px}
+    #clubPublicBoard{margin:0;border:0;max-width:none;max-height:none;width:100%;height:100vh;height:100dvh;
+      overflow:auto;overscroll-behavior:contain;background:#092622;color:#fff;box-sizing:border-box;
+      --pad:clamp(10px,2vw,30px);padding:0 var(--pad) max(var(--pad),env(safe-area-inset-bottom));
+      font:600 clamp(16px,min(2.6vw,3.2vh),44px)/1.25 system-ui;word-break:keep-all;overflow-wrap:anywhere}
+    #clubPublicBoard::backdrop{background:#092622}
+    #clubPublicBoard header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;position:sticky;
+      background:#092622;top:0;padding:max(10px,env(safe-area-inset-top)) 0 10px;border-bottom:1px solid #34615a}
+    #clubPublicBoard header span{font-size:clamp(14px,1.5vw,21px);font-weight:500;margin-right:auto}
+    #clubPublicBoard button{min-height:46px;border:0;border-radius:10px;cursor:pointer;padding:11px 15px;
+      font:700 clamp(16px,1.65vw,28px)/1.25 system-ui;background:#aff5c9;color:#07271c}
+    #clubPublicBoard button:last-child{color:#fff;background:#205046}
+    #clubPublicBoard [hidden]{display:none}
+    #clubPublicBoard button:disabled{opacity:.55;cursor:default}
+    #clubPublicBoard .cb-details{color:#c6e3d9;margin:.55em 0 0;font-size:max(15px,.68em)}
+    #clubPublicBoard .cb-details:empty{display:none}
+    #clubPublicBoard .cb-finished{color:#c1d6cf}
+    #clubPublicBoard h2{font-size:.85em;color:#a6f2c6;margin:.7em 0 .35em}
+    #clubPublicBoard>div>div{display:grid;grid-template-columns:20% minmax(0,1fr) 6% minmax(0,1fr);align-items:center;text-align:center;
+      border-bottom:1px solid #34615a;padding:.33em .2em}
+    #clubPublicBoard b{text-align:left;color:#94eeca;font-size:.85em}
+    #clubPublicBoard small{font-size:max(12px,.65em);color:#b7d4cd}
+    #clubPublicBoard .cb-next{background:#123e36}
+    #clubPublicBoard .cb-hold b{color:#f5ce8a}
+    #clubPublicBoard .cb-ready{background:#175647}
+    @media(max-width:599px){
+      #clubPublicBoard header{gap:7px}
+      #clubPublicBoard header span{flex:1 1 50%}
+      #clubPublicBoard button{flex:1 1 auto;padding:10px 9px}
+      #clubPublicBoard b{font-size:13px}
+    }
+  `);
+  let latest,updated=0,watch,lock,requesting=false,utterance,standalone,failure='';
+  function row(parent,label,m,cls){
+    const item=make(parent,'div',null,cls);
+    make(item,'b',label);
+    make(item,'span',m?m.t1.join(' · '):'비어 있음');
+    make(item,'small',m?'대':'');
+    make(item,'span',m?m.t2.join(' · '):'');
+  }
+  const finished=m=>m?.done===true||m?.completed===true;
+  const ready=m=>!finished(m)&&m.ready===true&&!m.restPass&&m.t1.length===2&&m.t2.length===2;
+  function stopVoice(){
+    if(utterance){utterance=null;window.speechSynthesis?.cancel();}
+  }
+  function updateStatus(){
+    const b=latest?.board;
+    if(!dialog.open||!b)return;
+    const practice=!!standalone?.onStep;
+    const stale=document.hidden||!!failure||(!practice&&(navigator.onLine===false||Date.now()-updated>30000));
+    const label=stale?'연결 확인 중':b.ended?'경기 완료':b.paused?'일시 정지':!b.operationStarted?'운동 준비 중':b.finishMode?'운동 마무리':'진행 중';
+    status.textContent=failure||label+(practice?' · 가상 대진':' · '+new Date(updated).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 확인');
+    const index=stale||b.ended||b.paused||!b.operationStarted?-1:(b.next||[]).findIndex(ready);
+    call.disabled=index<0;
+    const m=b.next?.[index];
+    const matches=m?.round&&m.court?b.next.filter(q=>q.round===m.round&&q.court&&ready(q)):m?[m]:[];
+    const phrase=matches.map(q=>{
+      const cue=q.round&&q.court?q.round+'라운드 '+q.court+'코트':(index+1)+'번 대진';
+      return cue+', '+[...q.t1,...q.t2].join(', ')+', 준비해 주세요.';
+    }).join(' ');
+    if(utterance&&utterance.text!==phrase)stopVoice();
+    return phrase;
+  }
+  function paint(){
+    if(!dialog.open||!latest)return;
+    const b=latest.board,active=b.active||[],queue=b.next||[];
+    const courts=new Set(b.operatingCourtIds?.length?b.operatingCourtIds.map(Number):
+      Array.from({length:Math.min(12,b.courts)},(_,i)=>i+1));
+    active.forEach(m=>courts.add(Number(m.court)));
+    title.textContent=latest.clubName||'민턴 LIVE';
+    sub.textContent=[latest.gameDate,b.pointSystem&&b.pointSystem+'점',b.gamesPerPlayer&&'인당 '+b.gamesPerPlayer+'게임',
+      b.completed>0&&b.completed+'경기 완료'].filter(Boolean).join(' · ');
+    const up=queue[0]?.round;
+    const commonRound=up&&queue.every(m=>m.round===up);
+    nowHeading.textContent=b.round?b.round+'라운드':b.ended?'경기 완료':'지금 경기 중';
+    nextHeading.textContent=commonRound?'다음 대진 · '+up+'라운드':'다음 대진';
+    now.replaceChildren();
+    if(b.ended&&!active.length)now.textContent='모든 경기가 끝났습니다.';
+    else for(const id of [...courts].sort((a,b)=>a-b)){
+      const m=active.find(m=>Number(m.court)===id);
+      const label=(m?.round&&m.round!==b.round?m.round+'R ':'')+id+'코트'+(finished(m)?' 완료':'');
+      row(now,label,m,finished(m)?'cb-finished':'');
+    }
+    next.replaceChildren();
+    nextHeading.hidden=next.hidden=!!b.ended;
+    if(!b.ended){
+      queue.forEach((m,i)=>{
+        const state=finished(m)?'완료':m.restPass?'보류':!b.paused&&b.operationStarted&&ready(m)?'준비':'대기';
+        const label=(m.round&&!commonRound?m.round+'R ':'')+(m.court?m.court+'코트':(i+1)+'번');
+        row(next,label+' '+state,m,m.restPass?'cb-hold':state==='준비'?'cb-ready':'');
+      });
+      if(!queue.length)next.textContent=b.finishMode?'새로 배정할 경기가 없습니다.':'다음 대진을 기다리고 있습니다.';
+    }
+    updateStatus();
+  }
+  call.onclick=()=>{
+    const phrase=updateStatus();
+    if(!phrase)return;
+    const unsupported=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';};
+    try{
+      if(!window.speechSynthesis||!window.SpeechSynthesisUtterance)return unsupported();
+      stopVoice();
+      const voice=utterance=new window.SpeechSynthesisUtterance(phrase);
+      voice.lang='ko-KR';voice.rate=.88;
+      voice.onend=()=>{if(utterance===voice)utterance=null;};
+      voice.onerror=()=>{if(utterance===voice){utterance=null;unsupported();}};
+      window.speechSynthesis.speak(voice);
+    }catch{utterance=null;unsupported();}
+  };
+  async function release(handle){
+    try{await handle?.release();}catch{}
+  }
+  async function wake(){
+    if(!navigator.wakeLock||lock||requesting||!dialog.open||document.hidden)return;
+    requesting=true;
+    try{
+      const held=await navigator.wakeLock.request('screen');
+      if(!dialog.open||document.hidden)return release(held);
+      lock=held;
+      held.addEventListener('release',()=>{if(lock===held)lock=null;});
+    }catch{}finally{requesting=false;}
+  }
+  function cleanup(){
+    if(dialog.open)return;
+    stopVoice();
+    clearInterval(watch);
+    release(lock);lock=null;
+    action.remove();
+    for(const part of [title,status,sub,now,next])part.replaceChildren();
+    if(standalone){
+      const done=standalone.onClose;
+      latest=standalone=null;
+      done?.();
+    }
+  }
+  function clear(){
+    latest=standalone=null;failure='';
+    open.remove();
+    if(dialog.open)dialog.close();
+    cleanup();
+  }
+  open.onclick=()=>{
+    if(!latest||dialog.open)return;
+    dialog.showModal();
+    dialog.scrollTop=0;
+    paint();wake();
+    watch=setInterval(updateStatus,5000);
+  };
+  close.onclick=()=>{dialog.close();cleanup();};
+  dialog.onclose=cleanup;
+  document.addEventListener('visibilitychange',()=>{
+    if(!dialog.open)return;
+    if(document.hidden){release(lock);lock=null;}
+    else wake();
+    updateStatus();
+  });
+  window.addEventListener('pagehide',clear);
+  globalThis.clubBoardView={
+    render(element,data){
+      if(!data?.board||data.operator||data.session)return clear();
+      latest={board:data.board,clubName:data.clubName};updated=Date.now();
+      element.prepend(open);
+      paint();
+    },
+    show(data,options){
+      if(!data?.board||data.operator||data.session)return clear();
+      standalone=options;
+      latest={board:data.board,clubName:data.clubName,gameDate:data.gameDate};
+      failure='';updated=Date.now();
+      if(options.onStep){
+        action.textContent=data.board.ended?'처음부터 연습':data.board.next?.length?'다음 라운드':'연습 마치기';
+        action.onclick=options.onStep;
+        head.append(action);head.append(close);
+      }else action.remove();
+      if(dialog.open)paint();
+      else open.onclick();
+    },
+    failed(message){
+      if(!dialog.open||!standalone)return;
+      failure=message;
+      now.replaceChildren();next.replaceChildren();
+      title.textContent='민턴 대진판';
+      sub.textContent='';nowHeading.textContent='대진 확인 중';
+      nextHeading.hidden=next.hidden=true;
+      action.textContent='다시 확인';
+      action.onclick=standalone.onRetry;
+      head.append(action);head.append(close);
+      updateStatus();
+    },
+    clear
+  };
+})();

@@ -43,7 +43,9 @@
   const title=make(info,'h1','오늘 운동');
   const notice=make(info,'p','권한을 확인하고 있습니다.');
   notice.setAttribute('role','status');
-  const share=make(head,'button','공유하기');
+  const staffButton=make(head,'button','임원 링크');
+  staffButton.type='button';staffButton.hidden=true;
+  const share=make(head,'button','회원용 공유');
   share.type='button';share.hidden=true;
   const button=make(head,'button','임원 Google 로그인');
   button.type='button';
@@ -65,10 +67,91 @@
       return {passId:value.passId,device};
     }catch{return null;}
   }
-  let pass=credential();
-  let passEnded=false;
+  const staffKey='minton_game_staff_'+gameId;
+  const hex=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
+  const fragment=()=>new URLSearchParams((location.hash||'').slice(1));
+  const invitePresent=fragment().has('staff');
+  let invite=invitePresent?fragment().get('staff'):null;
+  if(invitePresent){
+    try{history.replaceState(null,'',location.pathname+'?id='+gameId);}catch{}
+  }
+  function storedStaff(){
+    for(const container of ['sessionStorage','localStorage']){
+      try{
+        const raw=window[container]?.getItem(staffKey);
+        if(!raw)continue;
+        const s=JSON.parse(raw);
+        if(hex(s?.key)&&hex(s?.proof))return {key:s.key,proof:s.proof};
+      }catch{}
+    }
+    return null;
+  }
+  let staff=invitePresent?null:storedStaff();
+  let pass=invitePresent||staff?null:credential();
+  let publicView,joining=false,authority=0;
+  function loadModule(name,globalName){
+    if(globalThis[globalName])return Promise.resolve(globalThis[globalName]);
+    return new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src='js/'+name+'.js?v=1.10.821';
+      script.onload=()=>globalThis[globalName]?resolve(globalThis[globalName]):reject(Error(name));
+      script.onerror=reject;document.head.append(script);
+    });
+  }
+  loadModule('club-board','clubBoardView').then(ui=>{
+    if(publicView&&!board.hidden)ui.render(board,publicView);
+  }).catch(()=>{});
+  window.addEventListener('hashchange',()=>{
+    if(fragment().has('staff')){stopped=true;reset();location.reload();}
+  });
+  function endStaff(){
+    const previous=staff;
+    staff=null;passEnded=true;staffEnded=true;invite=null;
+    reset();
+    for(const container of ['sessionStorage','localStorage']){
+      try{
+        const storage=window[container];
+        if(JSON.parse(storage.getItem(staffKey))?.proof===previous?.proof)storage.removeItem(staffKey);
+      }catch{}
+    }
+    notice.textContent='임원 운영이 종료됐습니다. 다시 운영하려면 오늘 임원 링크를 열어 주세요.';
+    button.hidden=true;
+    KokMemberLink.ready();
+  }
+  function chooseName(){
+    if(joining||invite===null||!call||!current()||stopped)return;
+    joining=true;
+    const id=authority,token=invite;
+    const valid=()=>id===authority&&invite===token&&current()&&!stopped;
+    button.hidden=true;staffButton.hidden=false;staffButton.textContent='임원 이름 선택';
+    notice.textContent='임원방에서 받은 링크입니다. 본인 이름을 선택하세요.';
+    KokMemberLink.ready();
+    loadModule('club-staff','clubStaffUI').then(ui=>{
+      if(!valid())return;
+      return ui.join({gameId,token,call,valid,finish:value=>{
+        if(!valid()||!hex(value?.key)||!hex(value?.proof))return;
+        staff={key:value.key,proof:value.proof};
+        for(const k of ['sessionStorage','localStorage']){
+          try{window[k].setItem(staffKey,JSON.stringify(staff));}catch{}
+        }
+        invite=null;reset();return read();
+      }});
+    }).catch(()=>{if(valid())notice.textContent='임원 이름 선택을 다시 눌러 주세요.';});
+  }
+  staffButton.onclick=async()=>{
+    if(invite!==null){joining=false;return chooseName();}
+    if(!canOperate())return;
+    if(staff){endStaff();return;}
+    const id=authority,scope=page.scope;
+    const valid=()=>id===authority&&page.scope===scope&&!staff&&canOperate();
+    try{
+      const ui=await loadModule('club-staff','clubStaffUI');
+      if(valid())await ui.manage({gameId,scope,send:request,valid});
+    }catch{if(valid())toast('임원 링크를 열지 못했습니다. 다시 눌러 주세요.');}
+  };
+  let passEnded=false,staffEnded=false;
   const current=()=>user?.uid===auth?.currentUser?.uid;
-  const request=data=>call(pass?{...data,dayPass:pass}:data);
+  const request=data=>call(staff?{...data,staffPass:staff}:pass?{...data,dayPass:pass}:data);
   function endPass(){
     const previous=pass;
     pass=null;passEnded=true;
@@ -83,10 +166,12 @@
     button.hidden=true;
   }
   const valid=n=>n===sequence&&current()&&!stopped;
-  const canOperate=()=>!!(current()&&!passEnded&&(pass||user?.uid)&&page.scope&&page.actor&&session&&!sessionExpired()&&!stopped);
+  const canOperate=()=>!!(current()&&!passEnded&&(staff||pass||user?.uid)&&page.scope&&page.actor&&session&&!sessionExpired()&&!stopped);
   page.canOperate=canOperate;
 
   function clearPrivate(){
+    ++authority;staffButton.hidden=true;
+    globalThis.clubStaffUI?.clear();
     share.hidden=true;
     page.actor=null;page.scope='';page.gameDate='';
     session=null;officialRequests=[];sendingKey='';
@@ -143,6 +228,8 @@
       line((i+1)+'번 '+(m.restPass?'보류':ready?'준비':'대기'),m,m.restPass?'cb-hold':ready?'cb-ready':'');
     });
     board.hidden=false;
+    publicView=data;
+    globalThis.clubBoardView?.render(board,data);
   }
   page.render=()=>{
     if(!canOperate())return;
@@ -163,19 +250,21 @@
       publicBoard(data);
     }else{
       const a=data.actor,s=data.session;
-      if(passEnded||(!pass&&!user?.uid)||!/^op_[0-9a-f]{16}$/.test(a?.id)||!/^[0-9a-f]{32}$/.test(data.scope)||
+      if(passEnded||(!staff&&!pass&&!user?.uid)||!/^op_[0-9a-f]{16}$/.test(a?.id)||!/^[0-9a-f]{32}$/.test(data.scope)||
         s?.serverSessionId!==gameId||!s.event||!Array.isArray(s.players)||s.players.some(p=>p.id===a.id)||
         !(s.expiresAt>Date.now()))throw Error('invalid operator');
       if(page.actor&&(page.scope!==data.scope||page.actor.id!==a.id))clearPrivate();
       const changed=!page.actor||session.serverRevision!==s.serverRevision||session.updatedAt!==s.updatedAt;
+      publicView=null;globalThis.clubBoardView?.clear();
       board.hidden=true;board.replaceChildren();
       page.actor={id:a.id,name:a.name,isClubOfficial:true,status:'rest'};
       page.gameDate=data.gameDate;page.scope=data.scope;
       session=s;
       session.capabilities={...s.capabilities,temporaryOfficialV1:false,officialSessionRolloverV1:false};
       officialRequests=data.requests||[];
-      notice.textContent=a.name+(pass?' · 오늘만 운영 · 자정에 종료':' · 운영 중 · 참가자는 따로 등록합니다.');
-      share.hidden=!pass;
+      notice.textContent=a.name+(staff?' · 오늘 이 게임만 운영':pass?' · 오늘만 운영 · 자정에 종료':' · 운영 중 · 참가자는 따로 등록합니다.');
+      share.hidden=false;staffButton.hidden=false;
+      staffButton.textContent=staff?'임원 나가기':'임원 링크';
       if(changed||data.receipt)page.render();
       globalThis.fieldDeskConnection?.(true);
       if(pass&&changed){
@@ -189,14 +278,16 @@
     }
     title.textContent=data.clubName+' · '+data.gameDate;
     button.disabled=false;
-    button.hidden=!!pass||passEnded;
+    button.hidden=!!pass||!!staff||passEnded;
     button.textContent=user?'로그아웃':'임원 Google 로그인';
     KokMemberLink.ready();
   }
 
   // An auth change, command or lost connection invalidates responses still in flight.
   function reset(){
-    ++sequence;reading=false;
+    ++sequence;++authority;reading=false;joining=false;staffButton.hidden=true;
+    globalThis.clubStaffUI?.clear();
+    publicView=null;globalThis.clubBoardView?.clear();
     if(page.actor||session)clearPrivate();
     board.hidden=true;board.replaceChildren();
     share.hidden=true;
@@ -208,7 +299,8 @@
     KokMemberLink.show(stopped?'expired':'connection','운동');
   }
   async function read(){
-    if(stopped||passEnded&&user||!call||user===undefined||!current()||reading||sendingKey||document.hidden)return;
+    if(stopped||staffEnded||passEnded&&user||!call||user===undefined||!current()||reading||sendingKey||document.hidden)return;
+    if(invite!==null)return chooseName();
     const n=++sequence;
     reading=true;
     try{
@@ -216,6 +308,7 @@
       if(valid(n))accept(data);
     }catch(e){
       if(!valid(n))return;
+      if(staff&&['functions/permission-denied','functions/unauthenticated','functions/not-found'].includes(e?.code))return endStaff();
       if(pass&&['functions/permission-denied','functions/unauthenticated','functions/not-found'].includes(e?.code)){
         endPass();
         if(e.code==='functions/not-found')return fail(e);
@@ -253,6 +346,7 @@
       return true;
     }catch(e){
       if(!valid(n))return false;
+      if(staff&&['functions/permission-denied','functions/unauthenticated','functions/not-found'].includes(e?.code)){endStaff();return false;}
       if(e?.code==='functions/not-found'){if(pass)endPass();fail(e);return false;}
       reset();
       const denied=['functions/permission-denied','functions/unauthenticated'].includes(e?.code);
@@ -266,7 +360,7 @@
   };
   share.classList.add('club-share');
   share.onclick=async()=>{
-    if(!pass||!canOperate())return;
+    if(!canOperate())return;
     const url=new URL('checkin.html?id='+gameId,location.href).href;
     if(navigator.share){
       try{await navigator.share({title:'민턴LIVE · 오늘 대진',url});return;}
@@ -321,6 +415,7 @@
     setInterval(()=>{
       if(!page.actor)return;
       if(sessionExpired()){
+        if(staff){endStaff();return;}
         if(pass){endPass();read();return;}
         fail({code:'functions/not-found'});return;
       }

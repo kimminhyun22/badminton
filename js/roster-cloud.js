@@ -73,7 +73,46 @@
     if(doc.revision===b.revision)return null;
     return reconcile(doc.club,local,true);
   }
-  if(typeof module==='object'&&module.exports){module.exports={plan,same,reconcile,incoming};return;}
+  // Only remember the public game code from a successful publication.
+  // Keep restored links and unrelated pages out of a new account's shortcuts.
+  function boardTracker(send,previous){
+    let last=previous,pending=null;
+    return async (account,item)=>{
+      const id=item?.gameId;
+      if(id!==last){
+        last=id;
+        pending=id&&account?{...item,account,tries:0}:null;
+      }
+      if(!pending)return;
+      if(pending.account!==account){pending=null;return;}
+      const job=pending;
+      if(job.running)return;
+      job.running=true;
+      try{
+        await send({action:'boardPin',gameId:id,clubName:job.clubName});
+        if(pending===job)pending=null;
+      }catch(error){
+        if(pending===job&&(++job.tries>=3||['functions/permission-denied','functions/unauthenticated'].includes(error.code)))pending=null;
+      }finally{job.running=false;}
+    };
+  }
+  function liveBoard(){
+    if(typeof _dailyCheckinId!=='undefined'){
+      if(!_dailyCheckinListening||!_dailyCheckinOwnershipVerified||_dailyCheckinNeedsPublish||
+         !/^D[A-Z2-9]{7}$/.test(_dailyCheckinId))return;
+      return {gameId:_dailyCheckinId,clubName:_dailyOfficialArrivalRoster()?.name||''};
+    }
+    if(typeof _liveAdminId==='undefined'||!_liveOn||!_liveId||_liveAdminId!==_liveId||
+       !/^[A-Z0-9]{6}$/.test(_liveId)||_teamStoredLiveId()!==_liveId)return;
+    const clubs=new Map();
+    for(const p of currentParticipants){
+      const name=p.club||_directPlayers.find(m=>m.name===p.name)?.club;
+      if(name)clubs.set(name,(clubs.get(name)||0)+1);
+    }
+    const top=[...clubs].sort((a,b)=>b[1]-a[1])[0];
+    return {gameId:_liveId,clubName:top&&top[1]>currentParticipants.length/2?top[0]:''};
+  }
+  if(typeof module==='object'&&module.exports){module.exports={plan,same,reconcile,incoming,boardTracker,liveBoard};return;}
   // Keep the account dialog on the free-play page. Other pages also use this module.
   const clubHost=typeof location!=='undefined'&&/\/(?:index\.html)?$/.test(location.pathname||'');
   let loadingClubGames;
@@ -422,6 +461,17 @@
       if(!config)throw Error('명부 설정을 읽지 못했습니다.');
       const app=appApi.getApps().find(a=>a.name==='roster-cloud')||appApi.initializeApp(config,'roster-cloud');
       auth=authApi.getAuth(app);const callable=f.httpsCallable(f.getFunctions(app,'us-central1'),'clubRosterCloud');call=async data=>(await callable(data)).data;
+      const restored=typeof _teamStoredLiveId==='function'?_teamStoredLiveId():
+        typeof DAILY_CHECKIN_KEY!=='undefined'?localStorage.getItem(DAILY_CHECKIN_KEY):null;
+      const track=boardTracker(data=>f.httpsCallable(f.getFunctions(app,'us-central1'),'dailyClubGame')(data),restored);
+      const trackLive=()=>{
+        try{
+          const item=liveBoard();
+          if(!item)return;
+          const uid=user&&auth.currentUser?.uid===user.uid&&Object.values(state()).some(b=>b.mode==='source')?user.uid:null;
+          track(uid,item);
+        }catch{} // This optional shortcut must never prevent a local save.
+      };
       authApi.onAuthStateChanged(auth,u=>{
         user=u;ready=true;nextRead.clear();readErrors.clear();lastAttempt=0;
         status(u?'서버 명부 연결됨':'서버 저장 연결');
@@ -432,7 +482,9 @@
         }else if(dialog?.open)render().catch(e=>status(errorText(e)));
         sync();
       });
-      setInterval(()=>{if(!document.hidden)sync();},5000);
+      setInterval(()=>{if(!document.hidden){sync();trackLive();}},5000);
+      document.addEventListener('visibilitychange',trackLive);
+      window.addEventListener('pagehide',trackLive);
       window.addEventListener('pagehide',()=>{lastAttempt=0;sync();});
       const resume=()=>{if(!document.hidden){nextRead.clear();lastAttempt=0;sync();}};
       window.addEventListener('online',resume);

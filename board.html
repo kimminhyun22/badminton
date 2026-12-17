@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="only light">
+<meta name="theme-color" content="#f4f7f6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="민턴 대진판">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="app-version" content="1.10.821">
+<title>민턴 대진판</title>
+<link rel="manifest" href="./board.webmanifest">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png?v=1.10.821">
+<link rel="icon" type="image/png" href="./favicon-32.png?v=1.10.821">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f4f7f6;color:#183630;font:16px/1.5 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;
+  -webkit-text-size-adjust:100%;word-break:keep-all;overflow-wrap:anywhere}
+button,input{font:inherit;color:inherit;min-height:48px;min-width:0;border:1px solid #c2d6cd;background:white;
+  padding:12px 16px;border-radius:12px}
+button,summary{font-weight:700;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid #2a9881;outline-offset:3px}
+button:active:not(:disabled){background:#e0f2ea}
+main{width:min(100%,1024px);margin:auto;padding:clamp(16px,4vw,48px);
+  padding-top:max(24px,env(safe-area-inset-top));padding-bottom:max(24px,env(safe-area-inset-bottom))}
+.brand{display:flex;align-items:center;gap:12px;border-bottom:1px solid #d2e2db;padding-bottom:18px}
+.brand img{border-radius:10px;width:40px;height:40px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,3.2vw,34px);line-height:1.25;letter-spacing:-.04em}
+h2,label{display:block;font-size:clamp(19px,2.4vw,25px);font-weight:750}
+p{color:#45665c}
+#install{margin-top:16px;font-size:15px}
+#install summary{padding:10px 0;color:#315f52}
+@media(display-mode:standalone){#install{display:none}}
+#clubsPanel{margin-top:22px}
+#clubsTitle{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#clubs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,232px),1fr));gap:12px;margin-top:12px}
+.club{display:flex;flex-direction:column;min-width:0;border-radius:16px;background:#fff;border:1px solid #cfdfd8}
+.club button{border:0;background:transparent;text-align:left}
+.club .pick{flex:1;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 14px;
+  font-size:clamp(19px,2.3vw,25px);padding:18px;min-height:100px;color:#174f40}
+.pick:after{grid-area:1/2/3/3;content:'›';font-size:30px;color:#397867}
+.pick small{grid-column:1;font-size:15px;font-weight:500;color:#476c60}
+.club .forget{color:#686565;font-size:14px;align-self:flex-start;padding:10px 18px}
+form{margin-top:22px;padding:clamp(16px,3vw,28px);border-radius:18px;border:1px solid #cadfd4;background:white}
+.line{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+form .line{margin-top:12px}
+#gameLink{flex:1 1 260px;width:100%;background:#f7faf9;min-height:54px;font-size:17px}
+#showGame{flex:1 0 auto;background:#195b49;color:#fff;border-color:#195b49;font-size:18px;min-height:54px}
+#showGame:active{background:#0d3c30}
+form p,#accountNote{font-size:15px;margin-top:10px}
+#actions{margin-top:16px}
+#actions button{flex:1 1 245px;color:#174f40}
+#accountNote{padding:0 2px}
+#message:empty{display:none}
+#message{margin-top:14px;font-weight:600;color:#20574a}
+#message.error{color:#932d1c}
+#retry,#cancel{margin-top:14px}
+#refresh{font-size:15px;padding:9px 12px}
+@media(max-width:420px){.line button{width:100%}#gameLink{font-size:16px;padding:12px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><img src="./icon-192.png?v=1.10.821" alt="" width="40" height="40"><h1>민턴 대진판</h1></div>
+  <section id="clubsPanel" aria-labelledby="clubHeading" hidden>
+    <div id="clubsTitle"><h2 id="clubHeading">클럽 선택</h2><button id="refresh" type="button">새로고침</button></div>
+    <div id="clubs"></div>
+  </section>
+  <p id="message" role="status"></p>
+  <div class="line"><button type="button" id="retry" hidden>다시 시도</button><button type="button" id="cancel" hidden>목록으로</button></div>
+  <form id="addLink" autocomplete="off">
+    <label for="gameLink">경기 링크 붙여넣기</label>
+    <div class="line">
+      <input type="text" id="gameLink" placeholder="회원용 링크 또는 경기 코드" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="hint">
+      <button id="showGame" type="submit">대진판 열기</button>
+    </div>
+    <p id="hint">로그인 없이 자유운동·팀전의 회원용 링크나 경기 코드를 넣으세요. 이 기기에서 다시 열 수 있습니다.</p>
+  </form>
+  <div class="line" id="actions">
+    <button type="button" id="account">내 클럽 불러오기</button>
+    <button type="button" id="practice">21점 · 인당 3게임 연습</button>
+  </div>
+  <p id="accountNote">본인 기기에서만 Google 계정으로 내 클럽을 불러오세요. 공용 패드는 회원용 링크를 이용하세요.</p>
+  <details id="install">
+    <summary>아이패드 홈 화면에 추가하는 법</summary>
+    <p>Safari에서 이 페이지를 열고 공유 버튼을 누른 뒤 ‘홈 화면에 추가’를 선택하세요. ‘웹 앱으로 열기’가 보이면 켜세요. 홈 화면의 ‘민턴 대진판’을 열고 클럽을 불러오거나 링크를 붙여넣으세요.</p>
+  </details>
+  <noscript>자바스크립트를 켜야 대진판을 이용할 수 있습니다.</noscript>
+</main>
+<script src="./js/storage.js?v=1.10.821"></script>
+<script src="./js/board-source.js?v=1.10.821"></script>
+<script src="./js/club-board.js?v=1.10.821"></script>
+<script src="./js/board-app.js?v=1.10.821"></script>
+</body>
+</html>
