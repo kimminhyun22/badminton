@@ -24,6 +24,18 @@ function exercise(source){
  scope=true;begin({});a.match(notes.at(-1),/키보드/);a.equal(finished,6);cancel();
 }
 exercise(src);
+function trial(source){
+ const {listen}=vm.runInNewContext(source+';module.exports',{module:{exports:{}},setTimeout:()=>1,clearTimeout});
+ let mic;const events=[];
+ class WebVoice{start(){mic=this;}abort(){}}
+ const begin=()=>listen({SpeechRecognition:WebVoice},{valid:()=>true,notice(){},finished(){},heard:()=>events.push('heard'),timing:k=>events.push(k)});
+ begin();mic.onspeechstart();mic.onspeechend();
+ mic.onresult({results:[{isFinal:true,0:{transcript:'청마루 지각'}}]});mic.onend();mic.onend();mic.onspeechend();
+ a.deepEqual(events,['speechStart','speechEnd','recognitionEnd','heard']);
+ const cancel=begin();cancel();mic.onspeechend();mic.onend();a.equal(events.length,4);
+}
+trial(src);
+a.throws(()=>trial(src.replace("timing('speechEnd')","timing('speechStart')")),a.AssertionError);
 for(const mutation of [src.replace('if(!valid())return;',''),src.replace('if(partial.length)words=\'\';',''),src.replace("rec.lang='ko-KR'","rec.lang='en-US'")])a.throws(()=>exercise(mutation));
 const ctx=vm.createContext({setTimeout,clearTimeout});
 for(const f of ['voice-model','voice-intents','voice-desk'])vm.runInContext(read('js/'+f+'.js'),ctx);

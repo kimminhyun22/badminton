@@ -78,7 +78,7 @@ function requestFor(q){
     'Team match. late=not here yet, absent=withdraw, leave=left early. swap uses explicit match number and [outgoing,incoming]. blue/red=winner with number. correct_blue/correct_red only for explicit corrections. expand=fill game deficits with optional numbered locks, already marked events and completed games stay fixed. add=one newcomer only, with explicit gender and grade. If adding AND filling deficits, return add with goal, preserving numbered locks. No new pair reservations.':
     'Free play. pair=[two partners] for same side, doubles=[side A two, side B two] only when both sides are clear. court or queue substitution with number and [outgoing,incoming]. No court or timing preference on reservations. No new guests.'
   ].join('\n');
-  return {model,store:false,reasoning:{effort:'none'},max_output_tokens:180,instructions,input:q.text,
+  return {model,service_tier:'fast',store:false,reasoning:{effort:'none'},max_output_tokens:180,instructions,input:q.text,
     text:{format:{type:'json_schema',name:'desk_proposal',strict:true,schema:{type:'object',additionalProperties:false,properties:props,required:Object.keys(props)}}}};
 }
 function render(q,r){
@@ -151,12 +151,15 @@ async function propose(db,auth,data,secret,apiKey,opts={}){
     fail(response.status===429?'resource-exhausted':'unavailable');
   }
   const body=await response.json();
+  // A provider downgrade is still a billable result. Keep it and never retry.
+  const apiMs=Date.now()-started;
+  const tier=['fast','default','priority'].includes(body.service_tier)?body.service_tier:'unknown';
   const after=await check(db,auth,data,secret);
   if(who.key!==after.key||who.actor!==after.actor||who.revision!==after.revision)fail('aborted');
   const texts=body.output?.filter(x=>x.type==='message').flatMap(x=>x.content||[])||[];
   if(body.status!=='completed'||texts.length!==1||texts[0].type!=='output_text')return blank(unclear);
   let proposal;
   try{proposal=JSON.parse(texts[0].text);}catch{return blank(unclear);}
-  return {...render(q,proposal),usage:{input:Number(body.usage?.input_tokens)||0,output:Number(body.usage?.output_tokens)||0,ms:Date.now()-started}};
+  return {...render(q,proposal),usage:{tier,apiMs,input:Number(body.usage?.input_tokens)||0,output:Number(body.usage?.output_tokens)||0,ms:Date.now()-started}};
 }
 module.exports={propose,prepare,requestFor,render};

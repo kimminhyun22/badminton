@@ -9,7 +9,7 @@ function failure(code){
     aborted:'듣기를 멈췄습니다.'};
   return (cause[code]||'음성을 인식하지 못했습니다.')+' '+fallback;
 }
-function listen(env,{valid,heard,notice,finished}){
+function listen(env,{valid,heard,notice,finished,timing}){
   const Engine=env.SpeechRecognition||env.webkitSpeechRecognition;
   let rec,ended=false,timer,words='',alts=[];
   const finish=(message='',deliver=false)=>{
@@ -35,6 +35,10 @@ function listen(env,{valid,heard,notice,finished}){
     rec.interimResults=true;
     try{rec.maxAlternatives=3;}catch{}
     rec.onstart=()=>{if(!ended&&valid())notice('듣고 있어요. 한 가지씩 말씀하세요.');};
+    if(timing){
+      rec.onspeechstart=()=>{if(!ended&&valid())timing('speechStart');};
+      rec.onspeechend=()=>{if(!ended&&valid())timing('speechEnd');};
+    }
     rec.onresult=e=>{
       if(ended)return;
       if(!valid())return cancel();
@@ -56,7 +60,7 @@ function listen(env,{valid,heard,notice,finished}){
     };
     rec.onerror=e=>finish(failure(e.error));
     rec.onnomatch=()=>finish(failure('no-speech'));
-    rec.onend=()=>finish('',true);
+    rec.onend=()=>{if(!ended&&valid())timing?.('recognitionEnd');finish('',true);};
     timer=setTimeout(()=>finish('듣는 시간이 끝났습니다. 다시 눌러 말씀하세요.'),20000);
     rec.start();
   }catch(e){finish(failure(e.name==='NotAllowedError'?'not-allowed':'audio-capture'));}
@@ -158,7 +162,7 @@ function voiceOptions(text,alternatives,mode,roster){
   }
   return choices.size>(primary?1:0)?Array.from(choices,([line,sentence])=>({line,sentence})):[];
 }
-function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWriting}){
+function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWriting,timing}){
   const btn=dialog.querySelector('[data-voice-mic]'),info=dialog.querySelector('[data-voice-status]');
   const label=btn.querySelector('span');
   const idle=label.textContent;
@@ -233,6 +237,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
         if(affected.some(n=>!compact(text).includes(compact(n))))throw Error('말씀하신 선수와 이름이 다릅니다. 이름을 확인하세요.');
         input.value=line;
         spoken={token,line,draft:{locks,followGoal}};
+        timing?.('response',reply.usage?.tier);
         tell('GPT 제안 · “'+text+'”'+(reply.message?' · '+reply.message:''));
         review();
       }catch(e){input.value=ticket.value;decline(e.message);}
@@ -306,7 +311,8 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     input.blur();
     const session={token};
     active=session;paint(true);tell('마이크 연결 중…');
-    session.stop=listen(root,{
+    timing?.('start');
+    session.stop=listen(root,{timing,
       valid:()=>available()===token,
       notice(message){
         tell(message);

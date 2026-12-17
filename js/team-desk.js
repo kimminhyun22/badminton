@@ -177,6 +177,28 @@ changeBox.id='teamDeskChanges';
 changeBox.hidden=true;
 el('Status').after(changeBox);
 
+// Synthetic trial only. Keep elapsed times in this dialog, never send names,
+// timestamps or recordings to another service. This never submits a change.
+const timed=new URLSearchParams(location.search).get('timing')==='1';
+let trace;
+function clockEvent(step,tier){
+  if(step==='start'){
+    trace=timed&&/^[a-f0-9]{32}$/.test(window._lastLiveData?.testMarker||'')?{}:null;
+  }
+  if(!trace)return;
+  trace[step]=performance.now();
+  if(step==='response')trace.tier=tier==='fast'?'Fast':tier==='default'?'표준':'등급 미확인';
+}
+function showTiming(t){
+  if(!t||!t.confirmed||!t.painted||!t.approved||!t.preview||!t.recognitionEnd||!t.tier||trace!==t||!dialog.open)return;
+  const end=t.speechEnd||t.recognitionEnd;
+  const seconds=n=>(n/1000).toFixed(2)+'초';
+  const parts=[t.tier,(t.speechEnd?'말 끝':'인식 종료')+' → 대진판 '+seconds(t.painted-end),
+    '제안 '+seconds(t.preview-end),'확인 '+seconds(t.approved-t.preview),'반영 '+seconds(t.painted-t.approved)];
+  if(t.speechStart)parts.push('발화 시작부터 '+seconds(t.painted-t.speechStart));
+  el('Status').append(document.createElement('br'),parts.join(' · '));
+  trace=null;
+}
 function operator(){
   const d=window._lastLiveData;
   if(!d||!_isTeamLiveData(d)||!_usesFixedTeams(d)||_liveFinished(d)||!_canFixResult(d))return null;
@@ -268,6 +290,7 @@ function review(manual=false){
     apply.classList.toggle('warn',!!p.warning);
     apply.textContent=p.command.type==='team-official-expand'?'확인하고 대진 적용':p.warning?'주의사항 확인 후 교체':'확인하고 적용';
     preview.hidden=apply.hidden=false;
+    if(trace?.response&&!trace.approved)clockEvent('preview');
     input.blur();
     if(p.command.type==='team-official-expand')preview.scrollIntoView({block:'start'});
     else apply.scrollIntoView({block:'nearest'});
@@ -358,7 +381,7 @@ function showChanges(op){
   }
 }
 const voice=window.VoiceDesk?.mount({
-  dialog,input,mode:'team',
+  dialog,input,mode:'team',timing:timed?clockEvent:undefined,
   scope(){
     const op=operator();
     return op&&op.id===owner&&navigator.onLine!==false&&
@@ -388,6 +411,7 @@ const voice=window.VoiceDesk?.mount({
 });
 function open(op,draft){
   if(busy||!op)return;
+  trace=null;
   reset();
   owner=op.id;
   el('Owner').textContent=op.v.n+' · '+(op.d.title||'청홍전')+' · '+liveId;
@@ -428,6 +452,20 @@ function paintBoard(op){
       el('Open')?.click();
     }:undefined
   });
+  const t=trace,c=t?.command;
+  if(c&&!t.scheduled&&!document.hidden&&dialog.open&&el('Board')&&document.getElementById('clubPublicBoard')?.open){
+    const m=op.d.matches.find(x=>x.num===c.matchNum);
+    if(m&&[...m.t1,...m.t2].includes(c.inName)&&![...m.t1,...m.t2].includes(c.outName)){
+      const shown=boardData(op.d,currentRound,_lateOn).board;
+      if(![...shown.active,...shown.next].some(x=>x.num===m.num))return;
+      t.scheduled=true;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(trace!==t||document.hidden||!dialog.open||boardOwner!==id)return;
+        t.painted=performance.now();
+        showTiming(t);
+      }));
+    }
+  }
 }
 function openBoard(){
   const op=operator();
@@ -515,7 +553,7 @@ function receive(){
   try{history.replaceState(history.state,'',location.pathname+'?id='+encodeURIComponent(liveId));}catch(_){}
   refresh();
 }
-input.oninput=()=>{fromLink=false;follow=null;sourceRev=0;clear();};
+input.oninput=()=>{trace=null;fromLink=false;follow=null;sourceRev=0;clear();};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)follow=null;});
 el('Locks').oninput=()=>{follow=null;voice?.check();clear();};
 el('Expand').onclick=()=>{
@@ -535,6 +573,12 @@ apply.onclick=async()=>{
   if(busy||Date.now()<followReadyAt)return;
   const last=snapshot;
   if(!valid(last))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
+  const cmd=last.plan.command;
+  const t=trace?.preview&&boardOwner===owner&&cmd.type==='team-official-substitute'&&voice?.draft()?trace:null;
+  if(t){
+    clockEvent('approved');
+    t.command=cmd;
+  }
   const controls=[...dialog.querySelectorAll('[data-voice-mic],[data-voice-write]'),input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
   busy=true;
   controls.forEach(b=>b.disabled=true);
@@ -551,6 +595,7 @@ apply.onclick=async()=>{
       }else status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));
     }
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
+    if(ok&&t){t.confirmed=true;showTiming(t);}
   }finally{
     busy=false;
     controls.forEach(b=>b.disabled=false);

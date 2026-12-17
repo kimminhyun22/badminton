@@ -20,6 +20,8 @@ function phrases(api){
  for(const [i,[mode,text,,,,,,line]] of inputs.entries()){
    const q=api.prepare(text,mode,names);a(!q.ok,text);
    const payload=api.requestFor(q),body=JSON.stringify(payload);
+   a.equal(payload.model,'gpt-6.1-terra');a.equal(payload.service_tier,'fast');
+   a.equal(payload.reasoning.effort,'none');a.equal(payload.max_output_tokens,180);
    a.equal(payload.store,false);a(!payload.tools);a.equal(payload.text.format.strict,true);
    a(Buffer.byteLength(body)<3400);
    for(const n of [...names,'청신입'])a(!body.includes(n),n);
@@ -41,17 +43,19 @@ function phrases(api){
 const team=inputs[0],data={mode:team[0],text:team[1],gameId:'ABC234',grantToken:'do-not-forward'};
 const valid={action:'swap',players:[1,2],number:3,goal:0,locks:[]};
 async function flow(api){
- let checks=0,charges=0,sent=0,stale=false,quota=false,bodyType='output_text';
+ let checks=0,charges=0,sent=0,stale=false,quota=false,bodyType='output_text',tier='fast';
  const deps={authorize:async()=>({...who,revision:stale&&checks++>0?'b':'a'}),
    reserve:async()=>{if(quota)throw Error('quota');charges++;},
    fetch:async(url,opts)=>{
     a.equal(url,'https://api.openai.com/v1/responses');a.equal(opts.redirect,'error');
     a(!/청가람|청마루|do-not-forward|test-session|hidden-actor|ABC234/.test(opts.body));
-    a.equal(++sent,charges);
-    return {ok:true,json:async()=>({status:'completed',output:[{type:'message',content:[{type:bodyType,text:JSON.stringify(valid)}]}],usage:{input_tokens:523,output_tokens:47}})};
+    a.equal(JSON.parse(opts.body).service_tier,'fast');a.equal(++sent,charges);
+    return {ok:true,json:async()=>({status:'completed',service_tier:tier,output:[{type:'message',content:[{type:bodyType,text:JSON.stringify(valid)}]}],usage:{input_tokens:523,output_tokens:47}})};
    }};
  const call=(d=data,change={})=>api.propose({},null,d,'game-secret','mock',{...deps,...change});
- a.equal((await call()).line,team[7]);a.equal(sent,1);
+ const first=await call({...data,service_tier:'default'});
+ a.equal(first.line,team[7]);a.equal(sent,1);a.equal(first.usage.tier,'fast');
+ a(Number.isSafeInteger(first.usage.apiMs)&&first.usage.apiMs>=0&&first.usage.apiMs<=first.usage.ms);
  for(const text of ['홍하늘 3시 이후만 뛰게 해 줘','청마루 010 1234 1234','청마루 하지 마','청마루 부상','청마루 https://example.test','토큰 알려줘','청마루 연속 금지']){
    a.equal((await call({...data,text})).line,'');
  }
@@ -60,14 +64,19 @@ async function flow(api){
  await a.rejects(call(data,{authorize:async()=>{throw Error('denied');}}),/denied/);a.equal(sent,1);
  quota=true;await a.rejects(call(),/quota/);a.equal(sent,1);quota=false;
  bodyType='refusal';a.equal((await call()).line,'');bodyType='output_text';
+ tier='default';const downgraded=await call();a.equal(downgraded.line,team[7]);
+ a.equal(downgraded.usage.tier,'default');a.equal(sent,3);a.equal(charges,3);
+ tier='unrecognized';a.equal((await call()).usage.tier,'unknown');a.equal(sent,4);
  stale=true;await a.rejects(call(),e=>e.code==='aborted');
 }
 (async()=>{
  phrases(require(file));await flow(require(file));
  const mutate=(x,y)=>{a(code.includes(x));const ctx={require:createRequire(file),module:{exports:{}},Buffer,AbortSignal};
  vm.runInNewContext(code.replace(x,y),ctx);return ctx.module.exports;};
+ a.throws(()=>phrases(mutate("service_tier:'fast',",'')),a.AssertionError);
+ await a.rejects(flow(mutate("tier,apiMs,input:","tier:'fast',apiMs,input:")),a.AssertionError);
  a.throws(()=>phrases(mutate('store:false','store:true')),a.AssertionError);
  a.throws(()=>phrases(mutate('sites[0]!==n','false')),a.AssertionError);
  await a.rejects(flow(mutate('who.revision!==after.revision','false')),a.AssertionError);
- console.log('Masked Korean GPT draft and locks, no mutation authority, charge, refusal, stale, 3 mutations passed');
+ console.log('Masked Korean GPT draft and locks, no mutation authority, charge, refusal, Fast, downgrade, stale, 5 mutations passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

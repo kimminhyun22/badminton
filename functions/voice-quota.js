@@ -2,8 +2,8 @@
 
 // Allocate one billable attempt *before* the API call. A timeout might already
 // have been billed, so a reservation is never refunded or replayed.
-// 3,500 input + 180 output tokens at $1/$5 per million = $0.0044 per attempt.
-// 1,000 attempts cost at most $4.40 at these standard text rates.
+// A 3,500 input + 180 output token estimate at Fast $2/$10 per million
+// costs $0.0088 per call. The separate key budget may stop calls earlier.
 const {createHash}=require('node:crypto');
 const hash=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const dayMs=86400000,windowMs=10000;
