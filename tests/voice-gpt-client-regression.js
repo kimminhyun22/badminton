@@ -15,11 +15,13 @@ function setup({mode='daily',people=names,code=source}={}){
     dispatch(k){this.handlers[k]?.();}
     querySelector(k){return k==='span'?label:k==='[data-voice-mic]'?mic:notice;}
     setAttribute(){}focus(){}blur(){}
+    contains(x){return this===x;}
   }
   const doc=new Element(),input=new Element(),dialog=new Element(),mic=new Element(),notice=new Element(),label=new Element(),win=new Element();
   let session='one',rec;
   const calls=[],reviewed=[];
-  const ctx=vm.createContext({document:doc,setTimeout,clearTimeout,
+  const timers=new Map();
+  const ctx=vm.createContext({document:doc,setTimeout(fn,ms){timers.set(ms,fn);return ms;},clearTimeout(id){timers.delete(id);},
     addEventListener:(k,f)=>win.addEventListener(k,f),SpeechRecognition:class{
       constructor(){rec=this;}
       start(){this.onstart();}
@@ -40,7 +42,7 @@ function setup({mode='daily',people=names,code=source}={}){
   }
   function type(text){input.value=text;input.dispatch('input');}
   function done(extra={},i=0){calls[i].resolve({ok:true,line,...extra});return tick();}
-  return {desk,doc,win,dialog,input,notice,calls,reviewed,speak,type,done,scope:s=>session=s};
+  return {desk,doc,win,dialog,input,notice,calls,reviewed,speak,type,done,scope:s=>session=s,mic:()=>rec,timers};
 }
 async function changed(code){
   const f=setup({code});
@@ -56,7 +58,66 @@ async function wrongPerson(code){
   const f=setup({code});f.speak(ask);
   await f.done({line:'청마루 홍하늘 예약'});a.equal(f.reviewed.length,0);
 }
+function interrupted(code){
+  const f=setup({code});f.desk.start();
+  const rec=f.mic(),results=[{isFinal:true,0:{transcript:'청마루하고'}},{isFinal:false,0:{transcript:ask.slice(6)}}];
+  rec.onresult({results});rec.onend();rec.onend();
+  a.equal(f.input.value,ask);a.match(f.notice.textContent,/대상 확인/);
+  a.equal(f.reviewed.length+f.calls.length,0);
+  a(!f.desk.ask(ask));a.throws(()=>f.desk.checkInput());
+  a(f.desk.reviewRecovered());a(!f.desk.reviewRecovered());
+  a.equal(f.calls.length,1);a.equal(f.calls[0].text,ask);
+  return f;
+}
+function tapped(code){
+  const f=setup({code});f.desk.start();
+  f.mic().onresult({results:[{isFinal:true,0:{transcript:ask}}]});
+  f.dialog.handlers.click({target:f.notice});
+  f.mic().onend();a.equal(f.calls.length,1);
+}
+function scopeChanged(code){
+  const f=setup({code});f.desk.start();
+  f.mic().onresult({results:[{isFinal:false,0:{transcript:ask}}]});f.mic().onend();
+  f.scope('another');f.desk.reviewRecovered();
+  a.equal(f.calls.length+f.reviewed.length,0);a.equal(f.input.value,'');
+}
+async function recovery(){
+  const f=interrupted(source);
+  await f.done({usage:{tier:'fast'}});a.deepEqual(f.reviewed,[line]);a.match(f.notice.textContent,/GPT 제안 · Fast/);
+  for(const end of ['network','nomatch','timeout','late','partial']){
+    const x=setup({mode:'team'});x.desk.start();
+    const phrase='청마루가 3번 경기는 힘들겠대. 청가람이 대신 출전할 수 있게 좀 바꿔 줄래';
+    const rec=x.mic();
+    rec.onresult({results:[{isFinal:end==='late',0:{transcript:phrase}}]});
+    if(end==='network')rec.onerror({error:end});
+    if(end==='nomatch')rec.onnomatch();
+    if(end==='timeout')x.timers.get(20000)();
+    if(end==='late')x.timers.get(3000)();
+    if(end==='partial')rec.onresult({results:[]});
+    rec.onend();rec.onend();
+    a.equal(x.input.value,phrase);a.match(x.notice.textContent,/내용 확인/);
+    a.equal(x.calls.length+x.reviewed.length,0);a.equal(x.timers.size,0);
+    x.desk.reviewRecovered();a.equal(x.calls.length,1);
+    await x.done({line:'3번 청마루 대신 청가람 교체',usage:{tier:'default'}});
+    a.match(x.notice.textContent,/표준/);a.equal(x.reviewed.length,1);
+  }
+  for(const stop of [x=>x.desk.cancel(),x=>x.win.dispatch('pagehide'),x=>x.mic().onerror({error:'not-allowed'}),
+     x=>x.scope('other'),x=>{x.doc.hidden=true;x.doc.dispatch('visibilitychange');}]){
+    const x=setup();x.desk.start();x.mic().onresult({results:[{isFinal:false,0:{transcript:ask}}]});
+    stop(x);x.mic().onend();a(!x.desk.reviewRecovered());a.equal(x.input.value,'');a.equal(x.calls.length+x.reviewed.length,0);
+  }
+  for(const phrase of ['청마루 휴식 하지 마',ask.repeat(8)]){
+    const x=setup();x.desk.start();x.mic().onresult({results:[{isFinal:false,0:{transcript:phrase}}]});x.mic().onend();
+    a(!x.desk.reviewRecovered());a.equal(x.input.value,'');a.equal(x.calls.length+x.reviewed.length,0);
+  }
+  const u=setup();u.speak(ask.normalize('NFD').replace(/ /g,'\u00a0')+'…');a.equal(u.calls[0].text,ask+'.');
+  const local=setup();local.speak('청마루 휴식');a.match(local.notice.textContent,/기기 해석/);a.equal(local.calls.length,0);
+  for(const [test,clause,replacement] of [[interrupted,'interrupted||deliver&&!words','interrupted'],[tapped,"e.target.closest?.('button,input,select,a,textarea')",'true'],[scopeChanged,'input.value!==text||available()!==token','false']]){
+    test(source);a(source.includes(clause));a.throws(()=>test(source.replace(clause,replacement)),a.AssertionError);
+  }
+}
 async function check(){
+  await recovery();
   const f=setup();f.speak('청마루랑 청가람 같은 편으로 예약해 줘');a.deepEqual(f.reviewed,[line]);a(!f.calls.length);
   f.speak(ask);a.equal(f.calls.length,1);a(f.calls[0].valid());a(f.desk.listening());
   a(!f.desk.ask(ask));a.throws(()=>f.desk.checkInput());a.equal(f.reviewed.length,1);
@@ -96,6 +157,6 @@ async function check(){
     await a.rejects(test(mutation),a.AssertionError);
   }
   for(const file of ['club-checkin','team-desk','field-desk'])a(read(file).includes("'interpretVoiceDesk'"));
-  console.log('GPT client proposed only after valid response, rejected stale or sensitive input, prevented replays and caught 3 mutations');
+  console.log('GPT client proposed only after valid response, rejected stale or sensitive input, prevented replays and caught 6 mutations including interrupted speech');
 }
 check().catch(e=>{console.error(e);process.exitCode=1;});

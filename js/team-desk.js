@@ -180,10 +180,23 @@ el('Status').after(changeBox);
 // Synthetic trial only. Keep elapsed times in this dialog, never send names,
 // timestamps or recordings to another service. This never submits a change.
 const timed=new URLSearchParams(location.search).get('timing')==='1';
-let trace;
+let trace,lastStage='';
+function trialRoom(){
+  return timed&&/^[a-f0-9]{32}$/.test(window._lastLiveData?.testMarker||'');
+}
+function displayStage(){
+  const note=el('Trial');
+  if(!note)return;
+  note.hidden=!lastStage||!trialRoom();
+  if(!note.hidden)note.textContent='최근 지시 · '+lastStage;
+}
 function clockEvent(step,tier){
   if(step==='start'){
-    trace=timed&&/^[a-f0-9]{32}$/.test(window._lastLiveData?.testMarker||'')?{}:null;
+    trace=trialRoom()?{}:null;
+  }
+  if(step==='stage'){
+    if(trialRoom()){lastStage=tier;displayStage();}
+    return;
   }
   if(!trace)return;
   trace[step]=performance.now();
@@ -197,6 +210,7 @@ function showTiming(t){
     '제안 '+seconds(t.preview-end),'확인 '+seconds(t.approved-t.preview),'반영 '+seconds(t.painted-t.approved)];
   if(t.speechStart)parts.push('발화 시작부터 '+seconds(t.painted-t.speechStart));
   el('Status').append(document.createElement('br'),parts.join(' · '));
+  clockEvent('stage',parts.join(' · '));
   trace=null;
 }
 function operator(){
@@ -281,6 +295,7 @@ function valid(last){
 }
 function review(manual=false){
   if(busy||voice?.listening())return;
+  if(manual&&voice?.reviewRecovered())return;
   clear();
   try{
     snapshot=build();
@@ -391,11 +406,15 @@ const voice=window.VoiceDesk?.mount({
   names:()=>operator()?.people.map(p=>p.n)||[],
   async cloud(text,valid){
     const op=operator();
-    if(fromLink||!op||op.id!==owner||!valid()||busy||!window.firebase?.functions||
-      !/^[A-Z0-9]{6}$/.test(liveId)||new URLSearchParams(location.search).has('sample'))return null;
+    const blocked=message=>({blocked:true,message});
+    if(fromLink||!op||op.id!==owner||!valid()||busy)return blocked('현재 임원과 경기 상태를 확인하세요.');
+    if(new URLSearchParams(location.search).has('sample'))return blocked('연습에서는 기기에서만 해석합니다.');
+    if(!/^[A-Z0-9]{6}$/.test(liveId))return blocked('팀전 링크를 확인하세요.');
+    if(!window.firebase?.functions)return blocked('GPT 연결을 준비하지 못했어요. 화면을 새로 열어 주세요.');
     const grantToken=await ensureTeamOfficialGrant(op.d);
-    if(!grantToken||!valid()||_teamGrantName!==op.v.n)return null;
+    if(!grantToken||!valid()||_teamGrantName!==op.v.n)return blocked('GPT 전송 전 임원 권한을 확인하지 못했어요. 다시 로그인해 주세요.');
     const ask=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
+    if(timed)clockEvent('stage','서버에 해석 요청');
     return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text})).data;
   },
   validate({line,locks,followGoal}){
@@ -498,6 +517,7 @@ function refresh(){
   if(dialog.open&&(!op||op.id!==owner||!head)){dialog.close();reset();}
   if(!op||!head){
     closeBoard();
+    lastStage='';
     el('Entry')?.remove();
     if(d&&_viewerInfo(d))queued=null;
     return;
@@ -522,7 +542,13 @@ function refresh(){
       board.onclick=openBoard;
       entry.append(board);
     }
+    if(trialRoom()){
+      const note=document.createElement('small');
+      note.id='teamDeskTrial';note.hidden=true;
+      entry.append(note);
+    }
     head.after(entry);
+    displayStage();
   }
   paintBoard(op);
   voice?.check();
@@ -595,6 +621,7 @@ apply.onclick=async()=>{
       }else status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));
     }
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
+    if(trialRoom())clockEvent('stage',(trace?.tier?'GPT '+trace.tier+' · ':'')+(ok?'적용 완료':'적용 미확인'));
     if(ok&&t){t.confirmed=true;showTiming(t);}
   }finally{
     busy=false;

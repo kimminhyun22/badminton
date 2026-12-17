@@ -140,9 +140,10 @@ const voice=window.VoiceDesk?.mount({
       JSON.stringify([checkinId,openedScope,owner,session.serverRevision,lineup(),session.players.map(p=>[p.id,p.name,p.status]),arrivalRows().map(p=>[p.candidateKey,p.playerId,p.name])]);
   },
   async cloud(text,valid){
-    if(fromLink||isSampleMode()||!valid()||!officialServerReady()||!officialActor(owner))return null;
+    if(isSampleMode())return {blocked:true,message:'연습에서는 기기에서만 해석합니다.'};
+    if(fromLink||!valid()||!officialServerReady()||!officialActor(owner))return {blocked:true,message:'현재 게임의 연결과 임원 권한을 확인하세요.'};
     if(window.clubCheckin)return window.clubCheckin.interpret(text);
-    if(!/^D[A-Z2-9]{7}$/.test(checkinId)||!officialGrantToken)return null;
+    if(!/^D[A-Z2-9]{7}$/.test(checkinId)||!officialGrantToken)return {blocked:true,message:'GPT 전송 전 임원 권한을 확인하지 못했어요. 다시 로그인해 주세요.'};
     const call=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
     return (await call({mode:'daily',gameId:checkinId,actorId:owner,grantToken:officialGrantToken,text})).data;
   },
@@ -189,6 +190,7 @@ el('fieldForm').onsubmit=async e=>{
   try{
     if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
     if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
+    if(voice?.reviewRecovered())return;
     voice?.checkInput();
     const rows=arrivalRows();
     let cmd;

@@ -29,7 +29,7 @@ function setup(script=code,mode='daily'){
     rec.onresult({results:[result]});rec.onend();
     return rec;
   }
-  return {desk,requests,drafts,input,choices,info,say,doc,stale:()=>{scope='round2';}};
+  return {desk,requests,drafts,input,choices,info,say,doc,mic:()=>rec,stale:()=>{scope='round2';}};
 }
 const phrase='박지연하고 김하늘 같은 편으로 예약해 줘';
 function ambiguity(script){
@@ -85,6 +85,17 @@ test('complex speech chooses between similar names before a single GPT call',()=
   const b=f.choices.children.find(x=>x.textContent==='박지연');assert(b);b.onclick();b.onclick();
   assert.equal(f.requests.length,1);assert.match(f.requests[0],/^박지연하고/);
   assert.throws(()=>f.desk.checkInput());
+});
+test('interruption preserves alternatives from a complete recognition result',()=>{
+  const f=setup(code,'team');
+  f.desk.start();
+  const results=[{transcript:'3번 경기 김하늘 대신 이민수 넣어 줘'},{transcript:'3번 경기 김하늘 대신 박지영 넣어 줘'}];
+  results.isFinal=true;
+  f.mic().onresult({results:[results]});
+  f.mic().onerror({error:'network'});f.mic().onend();
+  assert.equal(f.choices.children.length,0);assert(f.desk.reviewRecovered());
+  assert.equal(f.choices.children.length,2);assert.equal(f.requests.length+f.drafts.length,0);
+  assert.throws(()=>f.desk.checkInput(),/선택/);
 });
 test('mutations remove required name or session check',()=>{
   for(const [from,to,run] of [['return distance===1;','return false;',ambiguity],['available()!==token||input.value!==text','false',stale]]){
