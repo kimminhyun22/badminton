@@ -33,7 +33,7 @@ function invitation(origin,id,start){
 function readDraft(url){
   const u=new URL(url),h=new URLSearchParams(u.hash.slice(1));
   if(!h.has('desk')&&!h.has('team'))return null;
-  if(u.hash.length>1500||!/^\?id=[A-Z0-9]{6}$/i.test(u.search)||[...h.keys()].length!==2||
+  if(u.hash.length>1500||!/^\?id=[A-Z0-9]{6}(?:&utm_source=chatgpt\.com)?$/i.test(u.search)||[...h.keys()].length!==2||
       !/^\d{10,15}$/.test(h.get('team')||'')||!h.get('desk')||h.get('desk').length>120)bad('팀전 지시 링크를 다시 받아 주세요.');
   return {start:Number(h.get('team')),line:h.get('desk')};
 }

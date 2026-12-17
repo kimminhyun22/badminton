@@ -63,6 +63,13 @@ form p,#accountNote{font-size:15px;margin-top:10px}
 #retry,#cancel{margin-top:14px}
 #refresh{font-size:15px;padding:9px 12px}
 @media(max-width:420px){.line button{width:100%}#gameLink{font-size:16px;padding:12px}}
+#boardIdentity{width:min(400px,92vw);padding:22px;color:#183630;border:none;border-radius:20px;overflow:auto;max-height:90dvh}
+#boardIdentity::backdrop{background:#10362b88}
+#boardIdentity label{font-weight:800;font-size:20px}
+#boardIdentity p{margin:8px 0 14px;font-size:15px}
+#boardIdentity input{width:100%;font-size:17px;margin-bottom:16px}
+#boardIdentity .line{justify-content:flex-end}
+#boardIdentity button[type=submit]{background:#165b49;color:white;border-color:#165b49}
 </style>
 </head>
 <body>
@@ -93,6 +100,17 @@ form p,#accountNote{font-size:15px;margin-top:10px}
   </details>
   <noscript>자바스크립트를 켜야 대진판을 이용할 수 있습니다.</noscript>
 </main>
+<dialog id="boardIdentity" aria-labelledby="boardIdentityLabel" aria-describedby="boardIdentityHelp">
+  <form autocomplete="off">
+    <label id="boardIdentityLabel" for="boardViewerName">참가자 본인 이름</label>
+    <p id="boardIdentityHelp">명단에 있는 이름을 입력하세요. 이름과 경기 링크는 이 기기에만 저장합니다. 공용 패드라면 사용 후 목록에서 지워 주세요.</p>
+    <input type="text" id="boardViewerName" maxlength="80" required autofocus autocomplete="off" autocorrect="off" spellcheck="false">
+    <div class="line">
+      <button type="button" id="cancelBoardViewer">취소</button>
+      <button type="submit">이름 확인</button>
+    </div>
+  </form>
+</dialog>
 <script src="./js/storage.js?v=1.10.821"></script>
 <script src="./js/board-source.js?v=1.10.821"></script>
 <script src="./js/club-board.js?v=1.10.821"></script>

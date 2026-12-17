@@ -38,6 +38,7 @@ function page({owner=false,script=code,store=new Map()}={}){
       return {ok:!json.error,json:async()=>json};
     }});
   vm.runInContext(script.replace(/import\(root\+'firebase-(?:app|auth|functions)\.js'\)/g,'mockSdk'),ctx);
+  p.window=ctx.window;
   p.src=ctx.boardSource;
   return p;
 }
@@ -133,5 +134,19 @@ async function integration(){
   const pending=r.src.view(c.key);await r.src.remove(c.key);
   latch.resolve({result:board});await assert.rejects(pending,/계정|다시|삭제/);
   await a.remove(t.key);assert.equal(p.store.size,0);
+  const embedded=page(),field={},form={},cancel={};
+  const dialog={querySelector:q=>({input:field,form,'#cancelBoardViewer':cancel}[q]),
+    showModal(){this.open=true;},close(){this.open=false;this.onclose();}};
+  embedded.window.document={getElementById:id=>id==='boardIdentity'?dialog:null};
+  const launch=embedded.src.add(rsvp);
+  await new Promise(r=>setImmediate(r));
+  assert(dialog.open);assert.equal(embedded.prompts.length+embedded.public.length,0);
+  field.value=' '+viewer+' ';form.onsubmit({preventDefault(){}});
+  await launch;
+  assert.equal(field.value,'');
+  assert.deepEqual(embedded.public,[{action:'boardPreview',gameId:team,viewer}]);
+  const second=embedded.src.add(team);
+  cancel.onclick();
+  await assert.rejects(second,/취소/);assert.equal(embedded.public.length,1);
   console.log('PASS board source local D/C/team, RSVP URL, viewer consent, credentials, roles, account switch, revocation and removal');
 })().catch(e=>{console.error(e);process.exitCode=1;});
