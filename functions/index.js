@@ -524,3 +524,15 @@ exports.cleanupExpiredLive = onSchedule({
     if(limit.at>0&&limit.at<now-2*86400000)await admin.database().ref('skillCalibrationLimits/'+id).remove();
   }
 });
+
+// A short, read-only draft. The model never receives a grant or a mutation tool.
+const MINTON_OPENAI_API_KEY=defineSecret('MINTON_OPENAI_API_KEY');
+exports.interpretVoiceDesk=onCall({...FUNCTION_OPTIONS,secrets:[OFFICIAL_GRANT_SECRET,MINTON_OPENAI_API_KEY],maxInstances:3},async request=>{
+  try{
+    return await require('./voice-proposal').propose(admin.database(),request.auth,request.data,
+      OFFICIAL_GRANT_SECRET.value(),MINTON_OPENAI_API_KEY.value());
+  }catch(e){
+    const safe=['permission-denied','invalid-argument','aborted','deadline-exceeded','resource-exhausted'];
+    throw new HttpsError(safe.includes(e?.code)?e.code:'unavailable','음성 지시를 확인하지 못했습니다. 변경된 내용은 없습니다.');
+  }
+});

@@ -157,6 +157,7 @@ const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
 const root=document.getElementById('content');
 if(!root||!dialog)return;
 let queued=null,owner='',snapshot=null,busy=false,rosterKey='',sourceRev=0;
+let fromLink=false,follow=null,followReadyAt=0;
 const changeBox=document.createElement('section');
 changeBox.id='teamDeskChanges';
 changeBox.hidden=true;
@@ -184,7 +185,7 @@ function clear(msg=''){
 function reset(){
   voice?.cancel();
   sourceRev=0;
-  owner=rosterKey='';
+  owner=rosterKey='';fromLink=false;follow=null;followReadyAt=0;
   changeBox.replaceChildren();
   changeBox.hidden=true;
   dialog.querySelectorAll('details').forEach(node=>node.open=false);
@@ -221,9 +222,17 @@ function build(){
       }else line=voice.translate(line);
     }
   }
-  const proposed=plan(line,{d,people,locked:el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),matches:d.matches||[],rounds:_swappableRounds(d),
+  const suggestion=voice?.draft();
+  const locked=[...new Set([...el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),...(suggestion?.locks||[])])];
+  const proposed=plan(line,{d,people,locked,matches:d.matches||[],rounds:_swappableRounds(d),
     late:_lateOn,options:(m,n)=>_substituteCandidates(d,m,n),started:m=>_isMatchUnderway(d,m),label:t=>liveTeamLabel(d,t)});
   const command=proposed.command;
+  if(suggestion?.followGoal){
+    proposed.followGoal=suggestion.followGoal;
+    proposed.keep=locked;
+    proposed.note+='\n등록 후 전원 최소 '+proposed.followGoal+'게임 대진을 다시 계산합니다. 대진은 별도 승인이 필요합니다.';
+    if(locked.length)proposed.note+='\n고정할 경기 '+locked.join(', ')+'번';
+  }
   command.desk={start:op.start,rev};
   if(command.type==='team-official-substitute')command.desk.outAbsent=proposed.excluded;
   const conflict=guard.check(d,command);
@@ -234,7 +243,7 @@ function valid(last){
   try{return !!last&&last===snapshot&&JSON.stringify(last)===JSON.stringify(build());}
   catch(_){return false;}
 }
-function review(){
+function review(manual=false){
   if(busy||voice?.listening())return;
   clear();
   try{
@@ -248,7 +257,17 @@ function review(){
     input.blur();
     if(p.command.type==='team-official-expand')preview.scrollIntoView({block:'start'});
     else apply.scrollIntoView({block:'nearest'});
-  }catch(err){clear(err.message);}
+  }catch(err){
+    if(manual&&!fromLink&&voice&&operator()?.id===owner&&!/^https?:/i.test(input.value.trim())){
+      let parsed;
+      try{parsed=parse(input.value);}catch(_){}
+      if(!parsed){
+        try{voice.translate(input.value);}
+        catch(_){if(voice.ask(input.value))return;}
+      }
+    }
+    clear(err.message);
+  }
 }
 // The shared exclusion flag is reversible. No replacements are implied by it.
 function showChanges(op){
@@ -317,6 +336,7 @@ function showChanges(op){
   function pick(line){
     voice?.cancel();
     if(busy||operator()?.id!==owner)return;
+    follow=null;
     sourceRev=guard.revision(operator().d);
     input.value=line;
     review();
@@ -328,10 +348,28 @@ const voice=window.VoiceDesk?.mount({
   scope(){
     const op=operator();
     return op&&op.id===owner&&navigator.onLine!==false&&
-      JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.people.map(p=>[p.n,p.id])]);
+      JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.d.matches,op.d.late,
+        op.people.map(p=>[p.n,p.id,p.team,p.skillRating]),el('Locks').value]);
   },
   names:()=>operator()?.people.map(p=>p.n)||[],
-  reset(){clear();sourceRev=guard.revision(operator().d);},
+  async cloud(text,valid){
+    const op=operator();
+    if(fromLink||!op||op.id!==owner||!valid()||busy||!window.firebase?.functions||
+      !/^[A-Z0-9]{6}$/.test(liveId)||new URLSearchParams(location.search).has('sample'))return null;
+    const grantToken=await ensureTeamOfficialGrant(op.d);
+    if(!grantToken||!valid()||_teamGrantName!==op.v.n)return null;
+    const ask=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
+    return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text})).data;
+  },
+  validate({line,locks,followGoal}){
+    const op=operator(),cmd=parse(line);
+    if(followGoal&&(cmd.kind!=='add'||op.d.expansionSupport!==1||Number(op.d.gamesPerPlayer)!==followGoal))
+      bad('현재 대회의 출전 목표와 추가 인원을 확인하세요.');
+    if(locks.length&&((cmd.kind!=='expand'&&!followGoal)||!locks.every(n=>op.d.matches.some(m=>m.num===n))))
+      bad('고정할 경기 번호를 확인하세요.');
+    return [cmd.person,cmd.out,cmd.in].filter(Boolean);
+  },
+  reset(){clear();follow=null;fromLink=false;sourceRev=guard.revision(operator().d);},
   review
 });
 function open(op,draft){
@@ -344,7 +382,7 @@ function open(op,draft){
   showChanges(op);
   if(!draft)return;
   if(draft.error||draft.start!==op.start)return clear(draft.error||'다른 팀전의 지시입니다. 연결 문구를 다시 복사하세요.');
-  sourceRev=draft.rev;
+  fromLink=true;sourceRev=draft.rev;
   input.value=draft.line;
   review();
 }
@@ -379,6 +417,18 @@ function refresh(){
   }
   voice?.check();
   showChanges(op);
+  if(follow&&!busy&&dialog.open){
+    const f=follow;
+    if(!document.hidden&&f.owner===owner&&Date.now()<f.until&&op.people.some(p=>key(p.n)===key(f.person))){
+      follow=null;
+      sourceRev=guard.revision(op.d);
+      el('Locks').value=f.keep.join(', ');
+      input.value='전원 '+f.goal+'게임 맞추기';
+      followReadyAt=Date.now()+750;
+      review();
+      if(snapshot)status(f.person+' 등록 완료 · 대진은 아직 적용되지 않았습니다.');
+    }else if(Date.now()>=f.until||document.hidden)follow=null;
+  }
   if(!busy&&snapshot&&!valid(snapshot))clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
   if(queued&&!busy){
     const draft=queued;
@@ -393,18 +443,19 @@ function receive(){
   try{history.replaceState(history.state,'',location.pathname+'?id='+encodeURIComponent(liveId));}catch(_){}
   refresh();
 }
-input.oninput=()=>{sourceRev=0;clear();};
-el('Locks').oninput=()=>clear();
+input.oninput=()=>{fromLink=false;follow=null;sourceRev=0;clear();};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)follow=null;});
+el('Locks').oninput=()=>{follow=null;voice?.check();clear();};
 el('Expand').onclick=()=>{
-  voice?.cancel();
+  follow=null;voice?.cancel();
   const op=operator();
   if(busy||!op||op.id!==owner)return;
   sourceRev=guard.revision(op.d);
   input.value='출전 수 맞추기';
   review();
 };
-input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();review();}};
-el('Review').onclick=review;
+input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!e.repeat)review(true);}};
+el('Review').onclick=()=>review(true);
 el('Close').onclick=()=>dialog.close();
 dialog.oncancel=e=>{if(busy)e.preventDefault();};
 dialog.onclose=()=>{if(!dialog.open)reset();};
@@ -425,7 +476,7 @@ el('Prompt').onclick=async()=>{
   }
 };
 apply.onclick=async()=>{
-  if(busy)return;
+  if(busy||Date.now()<followReadyAt)return;
   const last=snapshot;
   if(!valid(last))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
   const controls=[...dialog.querySelectorAll('[data-voice-mic]'),input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),el('Prompt'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
@@ -436,7 +487,13 @@ apply.onclick=async()=>{
     const ok=await _sendTeamOfficialCommand('desk',last.plan.command,'',()=>valid(last));
     if(owner!==last.owner)return;
     clear();
-    if(ok){voice?.cancel();sourceRev=0;input.value='';status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));}
+    if(ok){
+      voice?.cancel();sourceRev=0;input.value='';
+      if(last.plan.followGoal&&!document.hidden){
+        follow={owner,person:last.plan.command.playerName,goal:last.plan.followGoal,keep:last.plan.keep,until:Date.now()+12000};
+        status('등록 완료 · 명단 반영 후 대진을 제안합니다. 표시되지 않으면 출전 수 맞추기를 누르세요.');
+      }else status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));
+    }
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
   }finally{
     busy=false;

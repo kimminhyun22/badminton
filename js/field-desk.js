@@ -63,6 +63,7 @@ const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
 let connected=false,owner='',busy=false,lock,opening,openedScope;
 const lineup=()=>JSON.stringify([session.event.active,eventNextList()].map(a=>(a||[]).map(m=>[m.id,m.queueId,m.court,m.t1Ids,m.t2Ids])));
+let fromLink=false;
 let draft=new URLSearchParams(location.hash.slice(1)).get('desk');
 if(draft)history.replaceState(null,'',location.pathname+location.search);
 el('fieldPrompt').onclick=async()=>{
@@ -79,7 +80,7 @@ function offer(){
   if(!validDesk(location,checkinId,window.clubCheckin)){
     draft=null;toast('이전 게임 지시입니다. 오늘 게임에서 연결 문구를 새로 복사하세요.');return;
   }
-  el('fieldCommand').click();input.value=draft;draft=null;
+  el('fieldCommand').click();fromLink=true;input.value=draft;draft=null;
 }
 window.addEventListener('hashchange',()=>{
   draft=new URLSearchParams(location.hash.slice(1)).get('desk');
@@ -136,9 +137,20 @@ const voice=window.VoiceDesk?.mount({
     const state=officialTaskState();
     return !busy&&state&&!state.blocked&&state.actor.id===owner&&online()&&!sessionExpired()&&
       openedScope===window.clubCheckin?.scope&&validDesk(location,checkinId,window.clubCheckin)&&
-      JSON.stringify([checkinId,openedScope,owner,lineup(),session.players.map(p=>[p.id,p.name,p.status]),arrivalRows().map(p=>[p.candidateKey,p.playerId,p.name])]);
+      JSON.stringify([checkinId,openedScope,owner,session.serverRevision,lineup(),session.players.map(p=>[p.id,p.name,p.status]),arrivalRows().map(p=>[p.candidateKey,p.playerId,p.name])]);
   },
-  reset(){el('fieldError').textContent='';},
+  async cloud(text,valid){
+    if(fromLink||isSampleMode()||!valid()||!officialServerReady()||!officialActor(owner))return null;
+    if(window.clubCheckin)return window.clubCheckin.interpret(text);
+    if(!/^D[A-Z2-9]{7}$/.test(checkinId)||!officialGrantToken)return null;
+    const call=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
+    return (await call({mode:'daily',gameId:checkinId,actorId:owner,grantToken:officialGrantToken,text})).data;
+  },
+  validate({line,locks,followGoal}){
+    if(locks.length||followGoal)throw Error('자유운동에서 지원하지 않는 지시입니다.');
+    return parse(line).names;
+  },
+  reset(){fromLink=false;el('fieldError').textContent='';},
   review(){
     plan(input.value,officialTaskState(),session.players,arrivalRows());
     el('fieldReview').scrollIntoView({block:'nearest'});
@@ -148,7 +160,7 @@ function openDesk(speaking){
   if(busy)return;
   voice?.cancel();
   const state=officialTaskState();if(!state)return;
-  owner=state.actor.id;opening=lineup();openedScope=window.clubCheckin?.scope;input.value='';
+  fromLink=false;owner=state.actor.id;opening=lineup();openedScope=window.clubCheckin?.scope;input.value='';
   el('fieldError').textContent=window.clubCheckin?.gameDate?window.clubCheckin.gameDate+' · '+session.arrivalClub+' · 이 게임에 적용합니다.':'';if(!dialog.open)dialog.showModal();
   dialog.querySelectorAll('details').forEach(node=>node.open=false);
   dialog.scrollTop=0;
@@ -157,6 +169,10 @@ function openDesk(speaking){
 el('fieldCommand').onclick=()=>openDesk(false);
 el('fieldMic').onclick=()=>openDesk(true);
 dialog.addEventListener('close',()=>{if(!dialog.open)input.value='';});
+input.addEventListener('input',()=>{fromLink=false;el('fieldError').textContent='';});
+input.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&(e.isComposing||e.repeat||voice?.listening()))e.preventDefault();
+});
 el('fieldForm').onsubmit=async e=>{
   e.preventDefault();if(busy||!dialog.open||voice?.listening())return;
   try{
@@ -172,6 +188,10 @@ el('fieldForm').onsubmit=async e=>{
       try{line=voice.translate(input.value);}
       catch(err){
         if(/동명이인|대진의 교체|권한|일시 정지|처리 확인/.test(e.message))throw e;
+        if(!fromLink&&voice.ask(input.value)){
+          el('fieldError').textContent='';
+          return;
+        }
         throw err;
       }
       if(line===input.value)throw e;

@@ -1,0 +1,101 @@
+'use strict';
+// Run the real microphone and fallback handling against delayed, synthetic replies.
+const a=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const read=f=>fs.readFileSync('js/'+f+'.js','utf8');
+const source=read('voice-desk');
+const parse={team:require('../js/team-desk').parse,daily:require('../js/field-desk').parse};
+const tick=()=>new Promise(r=>setImmediate(r));
+const names=['청마루','청가람','홍하늘','홍나래'];
+const ask='청마루하고 청가람 두 사람이 같이 뛸 수 있게 한 번 붙여 줄 수 있어';
+const line='청마루 청가람 예약';
+function setup({mode='daily',people=names,code=source}={}){
+  class Element{
+    constructor(){this.handlers={};this.value='';this.open=true;}
+    addEventListener(k,f){this.handlers[k]=f;}
+    dispatch(k){this.handlers[k]?.();}
+    querySelector(k){return k==='span'?label:k==='[data-voice-mic]'?mic:notice;}
+    setAttribute(){}focus(){}blur(){}
+  }
+  const doc=new Element(),input=new Element(),dialog=new Element(),mic=new Element(),notice=new Element(),label=new Element(),win=new Element();
+  let session='one',rec;
+  const calls=[],reviewed=[];
+  const ctx=vm.createContext({document:doc,setTimeout,clearTimeout,
+    addEventListener:(k,f)=>win.addEventListener(k,f),SpeechRecognition:class{
+      constructor(){rec=this;}
+      start(){this.onstart();}
+      abort(){}
+    }});
+  for(const s of [read('voice-intents'),read('voice-model'),code])vm.runInContext(s,ctx);
+  const desk=ctx.VoiceDesk.mount({mode,dialog,input,scope:()=>session,names:()=>people,reset(){},
+    cloud:(text,valid)=>new Promise((resolve,reject)=>calls.push({valid,resolve,reject,text})),
+    validate({line}){
+      const p=parse[mode](line);
+      return p.names||[p.person,p.out,p.in].filter(Boolean);
+    },
+    review:()=>reviewed.push(input.value)});
+  function speak(text){
+    desk.start();
+    rec.onresult({results:[{isFinal:true,0:{transcript:text}}]});
+    rec.onend();rec.onend();
+  }
+  function type(text){input.value=text;input.dispatch('input');}
+  function done(extra={},i=0){calls[i].resolve({ok:true,line,...extra});return tick();}
+  return {desk,doc,win,dialog,input,notice,calls,reviewed,speak,type,done,scope:s=>session=s};
+}
+async function changed(code){
+  const f=setup({code});
+  f.speak(ask);f.scope('two');await f.done();
+  a.equal(f.reviewed.length,0);
+}
+async function edited(code){
+  const f=setup({code});
+  f.speak(ask);f.input.value='홍나래 복귀';await f.done();
+  a.equal(f.input.value,'홍나래 복귀');a.equal(f.reviewed.length,0);
+}
+async function wrongPerson(code){
+  const f=setup({code});f.speak(ask);
+  await f.done({line:'청마루 홍하늘 예약'});a.equal(f.reviewed.length,0);
+}
+async function check(){
+  const f=setup();f.speak('청마루랑 청가람 같은 편으로 예약해 줘');a.deepEqual(f.reviewed,[line]);a(!f.calls.length);
+  f.speak(ask);a.equal(f.calls.length,1);a(f.calls[0].valid());a(f.desk.listening());
+  a(!f.desk.ask(ask));a.throws(()=>f.desk.checkInput());a.equal(f.reviewed.length,1);
+  await f.done();a.equal(f.calls.length,1);a.deepEqual(f.reviewed,[line,line]);a.match(f.notice.textContent,/GPT 제안/);
+  f.desk.checkInput();f.scope('two');a.throws(()=>f.desk.checkInput(),/바뀌/);
+  for(const t of ['https://example.test/?desk=청마루','청마루 010 0000 0000','청마루 휴식하지 마','청마루 도착하면 투입 부탁','청마루 @example.test','청마루 인증번호 확인','아무개 휴식']){
+    const stop=setup();stop.speak(t);a.equal(stop.calls.length,0,t);
+  }
+  const four=setup();
+  four.speak('청마루랑 청가람은 한 팀으로 해 주고 홍하늘이랑 홍나래는 상대편으로 짜 줘');
+  await four.done({line:'청마루 청가람 대 홍하늘 홍나래 예약',followGoal:null});
+  a.deepEqual(four.reviewed,['청마루 청가람 대 홍하늘 홍나래 예약']);
+  const ambiguous=setup({people:[...names,'청마루']});ambiguous.speak(ask);a.equal(ambiguous.calls.length,0);
+  for(const cancel of [
+    b=>{b.dialog.open=false;b.dialog.dispatch('close');b.dialog.open=true;},
+    b=>{b.doc.hidden=true;b.doc.dispatch('visibilitychange');b.doc.hidden=false;},
+    b=>b.win.dispatch('pagehide'),
+    b=>{b.scope(false);b.desk.check();b.scope('one');},
+    b=>b.speak('홍하늘 휴식')
+  ]){
+    const b=setup();b.speak(ask);cancel(b);a(!b.calls[0].valid());
+    await b.done();a(!b.reviewed.includes(line));
+  }
+  for(const invalid of [{ok:false},{line:'',message:'시간 지정은 지원하지 않습니다.'},{line:'청마루 휴식\n홍하늘 복귀'},{locks:[-1]},{followGoal:13}]){
+    const b=setup();b.type(ask);a(b.desk.ask(ask));await b.done(invalid);a(!b.reviewed.length);
+    a.throws(()=>b.desk.checkInput());a(!b.desk.ask(ask));a.equal(b.calls.length,1);
+  }
+  const failed=setup();failed.speak(ask);failed.calls[0].reject({code:'functions/resource-exhausted',message:'secret'});await tick();
+  a.match(failed.notice.textContent,/한도/);a(!failed.notice.textContent.includes('secret'));a(!failed.reviewed.length);
+  const t=setup({mode:'team'});t.speak('청신입 남자 C조로 추가하고 4번 경기는 고정해서 전원 세 게임씩 맞춰 줘');
+  await t.done({line:'청신입 남 C 추가',locks:[4],followGoal:3});
+  a.equal(t.desk.draft().followGoal,3);a.equal(t.desk.draft().locks[0],4);
+  a.deepEqual(t.reviewed,['청신입 남 C 추가']);t.win.dispatch('pagehide');a.throws(()=>t.desk.checkInput());
+  for(const [test,clause] of [[changed,'available()===token&&input.value===ticket.value'],[edited,'pending===ticket&&available()===token&&input.value===ticket.value'],[wrongPerson,'affected.some(n=>!compact(text).includes(compact(n)))']]){
+    await test(source);a(source.includes(clause));
+    const mutation=source.replace(clause,test===wrongPerson?'false':'true');
+    await a.rejects(test(mutation),a.AssertionError);
+  }
+  for(const file of ['club-checkin','team-desk','field-desk'])a(read(file).includes("'interpretVoiceDesk'"));
+  console.log('GPT client proposed only after valid response, rejected stale or sensitive input, prevented replays and caught 3 mutations');
+}
+check().catch(e=>{console.error(e);process.exitCode=1;});
