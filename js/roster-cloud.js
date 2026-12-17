@@ -180,6 +180,46 @@
   function ensure(uid){
     if(!uid||uid!==user?.uid||'currentUser' in auth&&auth.currentUser?.uid!==uid)throw Error('계정이 변경됐습니다. 다시 연결하세요.');
   }
+  // Read only, scoped to this signed-in account. No polling and no changes
+  // to the binding or the membership state of an unlinked device roster.
+  function ratingSource(){
+    let initial,finish,epoch=0,pending=null,cache=null,checked=0,failed=false;
+    initial=new Promise(resolve=>{finish=resolve;});
+    function reset(unavailable=false){
+      epoch++;pending=null;cache=null;checked=0;failed=unavailable;
+      finish();initial=null;
+    }
+    function snapshot(){
+      if(!cache||cache.uid!==user?.uid||cache.uid!==auth?.currentUser?.uid)return null;
+      try{return {...cache,bindings:state()};}catch{return null;}
+    }
+    function load(){
+      if(!user||!auth?.currentUser||user.uid!==auth.currentUser.uid||typeof isTeamSampleMode==='function'&&isTeamSampleMode())return;
+      if(pending||Date.now()-checked<30000)return pending;
+      const uid=user.uid,version=epoch;
+      pending=Promise.resolve().then(()=>{ensure(uid);return call({action:'list'});}).then(result=>{
+        if(version!==epoch)return;
+        ensure(uid);
+        if(!Array.isArray(result?.clubs))throw Error('명부 응답 오류');
+        cache={uid,docs:result.clubs};failed=false;checked=Date.now();
+      }).catch(()=>{
+        if(version===epoch){cache=null;failed=true;}
+      }).finally(()=>{if(version===epoch)pending=null;});
+      return pending;
+    }
+    function wait(){
+      const task=initial?initial.then(load):load();
+      if(!task)return;
+      const version=epoch;
+      return new Promise(resolve=>{
+        const timer=setTimeout(()=>{if(version===epoch||pending)failed=true;resolve();},6500);
+        task.then(()=>{clearTimeout(timer);resolve();});
+      });
+    }
+    window.KokAutoSkill.connect({ready:wait,snapshot,status:()=>failed?'offline':snapshot()?'connected':'local'});
+    return reset;
+  }
+  const resetRatings=window.KokAutoSkill?ratingSource():()=>{};
   function storeClub(doc,club,before,mode,uid){
     ensure(uid);
     const data=read(),s=state();
@@ -473,7 +513,7 @@
         }catch{} // This optional shortcut must never prevent a local save.
       };
       authApi.onAuthStateChanged(auth,u=>{
-        user=u;ready=true;nextRead.clear();readErrors.clear();lastAttempt=0;
+        user=u;ready=true;resetRatings();nextRead.clear();readErrors.clear();lastAttempt=0;
         status(u?'서버 명부 연결됨':'서버 저장 연결');
         if(setup){
           window.switchNav?.('roster');window.syncBottomNav?.('roster');
@@ -497,6 +537,6 @@
       window.addEventListener('hashchange',()=>{
         if(location.hash==='#roster-sync'){setup=true;window.openRosterCloud();}
       });
-    }catch(e){status('서버 연결 실패 · 새로고침');}
+    }catch(e){resetRatings(true);status('서버 연결 실패 · 새로고침');}
   })();
 })();

@@ -20,6 +20,7 @@ function levelToGrade(level,gender){
 
 function effLevel(p){
   if(MATCH_QUALITY)return MATCH_QUALITY.effectiveLevel(p);
+  if(Number.isFinite(p?.skillRating))return p.skillRating;
   const isF = p.gender==='F' || p.gender==='여';
   const _AGE_BONUS={'20대':0,'30대':-0.2,'40대':-0.5,'50대':-1.2,'60대+':-2.0};
   const ageMod = _AGE_BONUS[p.ageGroup] || 0;
@@ -2964,7 +2965,8 @@ function _dailyParticipantHandoffSnapshot(){
 }
 function _dailyApplyParticipantProfiles(source){
   const now=_dailyNow();
-  _dailyPlayers=source.map(raw=>_dailyNormalize({
+  const profiles=globalThis.window?.KokAutoSkill?.players?.(source,rosters.clubs)||source;
+  _dailyPlayers=profiles.map(raw=>_dailyNormalize({
     memberId:raw.memberId||_rsvpMemberId({name:raw.name||'',club:raw.club||''}),
     name:raw.name,
     grade:raw.grade||'',
@@ -3274,7 +3276,10 @@ async function dailyApplyImageImportResult(payload){
       else{failed++;if(result.reason)reasons.push(`${guest.name}: ${result.reason}`);}
     }
   }else{
-    rows.forEach(raw=>{
+    // 캡처 분석에서 최종 선택된 클럽으로만 점수를 찾는다.
+    const scoped=rows.map(row=>row.isGuest?row:{...row,clubId:club.id,club:club.name||row.club||''});
+    const profiles=globalThis.window?.KokAutoSkill?.players?.(scoped,clubs)||scoped;
+    profiles.forEach(raw=>{
       const existing=_dailyPlayers.find(player=>player.name===raw.name);
       if(existing){
         if(['planned','invited'].includes(_dailyNormalizeStatus(existing.status))&&raw.status!=='planned'){
@@ -3283,6 +3288,7 @@ async function dailyApplyImageImportResult(payload){
           existing.ageGroup=raw.ageGroup||existing.ageGroup;
           existing.level=raw.level||gradeToLevel(existing.grade,_dailyGenderLabel(existing.gender))||existing.level;if(Number.isFinite(raw.skillRating))existing.skillRating=raw.skillRating;else delete existing.skillRating;
           existing.memberId=raw.memberId||existing.memberId;
+          if(raw.clubId)existing.clubId=raw.clubId;
           existing.club=raw.club||club.name||existing.club;
           existing.isClubOfficial=!!raw.isClubOfficial;
           _dailyApplyPlayerStatus(existing,'wait');
@@ -5396,6 +5402,34 @@ function closeDailyManualActiveModal(){
   const modal=document.getElementById('dailyManualActiveModal');
   if(modal)modal.classList.add('hidden');
 }
+// 첫 편성·링크 생성 전에만 점수를 확정한다. 조회 중 명단이 바뀌면
+// 이전 클릭으로 새 명단을 게시하거나 운영하지 않는다.
+let _dailyRatingsPending=false;
+function _dailyPrepareInitialRatings(){
+  const api=globalThis.window?.KokAutoSkill;
+  const frozen=()=>_dailyCheckinId||_dailyOperationStarted||_dailyMatches.length||_dailyQueue.length||_dailyPaused;
+  if(!api?.players||frozen())return;
+  if(_dailyRatingsPending)return Promise.resolve(false);
+  const before=_dailyPlayers,revision=_dailyClientStateRevision;
+  const draft=()=>JSON.stringify([_dailyManualActiveDraft,document.getElementById('dailyManualActiveModal')?.classList.contains('hidden')]);
+  const originalDraft=draft();
+  const refresh=()=>{
+    if(frozen()||before!==_dailyPlayers||revision!==_dailyClientStateRevision||
+      localStorage.getItem(DAILY_CHECKIN_KEY)||originalDraft!==draft())return false;
+    const next=api.players(before,rosters.clubs);
+    if(next.some((p,i)=>p.skillRating!==before[i].skillRating||p.level!==before[i].level)){
+      _dailyPlayers=next;
+      dailySave();
+    }
+    return true;
+  };
+  const result=api.whenReady?api.whenReady(refresh):refresh();
+  if(result===false)return Promise.resolve(false);
+  if(result?.then){
+    _dailyRatingsPending=true;
+    return result.finally(()=>{_dailyRatingsPending=false;});
+  }
+}
 async function dailyFinishLiveTransition(skipEmptyConfirm){
   if(_dailyBlockServerSync({action:'대진 게시 시작'}))return;
   if(!_dailyStartedPoolCount()&&!_dailyActiveMatches().length){
@@ -5430,6 +5464,8 @@ async function dailyFinishLiveTransition(skipEmptyConfirm){
     if(sent.ok)closeDailyManualActiveModal();
     return;
   }
+  const waiting=typeof _dailyPrepareInitialRatings==='function'&&_dailyPrepareInitialRatings();
+  if(waiting&&!await waiting)return;
   _dailyMarkOperationStarted();
   closeDailyManualActiveModal();
   dailyEnsureQueue();
@@ -5601,6 +5637,10 @@ async function dailyConfirmManualActiveMatch(){
     alert(`${court}코트에는 이미 진행 중인 경기가 있습니다.`);
     dailyRenderManualActiveModal();
     return;
+  }
+  if(!_dailyCheckinId&&_dailyManualActiveDraft.ids?.length===4){
+    const waiting=_dailyPrepareInitialRatings();
+    if(waiting&&!await waiting)return;
   }
   const candidates=new Map(_dailyManualActiveCandidates(mode).map(p=>[p.id,p]));
   const ids=(_dailyManualActiveDraft.ids||[]).filter(id=>candidates.has(id));
@@ -8471,6 +8511,8 @@ async function dailyPublishCheckinSession(silent){
       return null;
     }
   }
+  const waiting=typeof _dailyPrepareInitialRatings==='function'&&_dailyPrepareInitialRatings();
+  if(waiting&&!await waiting)return null;
   let rotatedAfterWrite=false;
   for(let attempt=0;attempt<4;attempt++){
     dailyEnsureCheckinId();
@@ -11524,7 +11566,9 @@ async function importDailySelected(){
     return;
   }
   let added=0,skipped=0;
-  sel.forEach(m=>{
+  const scoped=sel.map(m=>m._playerRow?m:{...m,clubId:club.id,club:club.name||m.club||''});
+  const profiles=globalThis.window?.KokAutoSkill?.players?.(scoped,rosters.clubs)||scoped;
+  profiles.forEach(m=>{
     if(m._playerRow){
       // 명부 밖 선수: 프로필(게스트 표시·급수)은 그대로 두고 상태만 바꿉니다.
       const existing=_dailyPlayers.find(p=>p.name===m.name);
@@ -11536,7 +11580,7 @@ async function importDailySelected(){
       return;
     }
     const clubName=club.name||m.club||'';
-    const profile={...m,clubId:club.id,club:clubName,memberId:m.memberId||_rsvpMemberId({name:m.name,club:clubName}),status:'wait',preArrivalVisible:false};
+    const profile={...m,memberId:m.memberId||_rsvpMemberId({name:m.name,club:clubName}),status:'wait',preArrivalVisible:false};
     const existing=_dailyPlayers.find(p=>p.name===m.name);
     if(!existing){
       const player=_dailyNormalize(profile);
@@ -12131,7 +12175,22 @@ function balanceTeams(all, seedBlue=[], seedWhite=[]){
 }
 
 /* ═══ GENERATE ═══ */
+let _dailyBracketPending=false;
 function generate(){
+  const api=globalThis.window?.KokAutoSkill;
+  if(!api?.whenReady||_directPlayers.length<4)return _dailyGenerateBracket();
+  if(_dailyBracketPending)return;
+  const signature=()=>JSON.stringify([_directPlayers,_partners,currentMatches,
+    ...['courts','gamesPerPlayer','mixedDbl'].map(id=>document.getElementById(id)?.value)]);
+  const before=signature();
+  _dailyBracketPending=true;
+  return api.whenReady(()=>{
+    _dailyBracketPending=false;
+    if(signature()!==before)return showWarn('점수를 확인하는 동안 명단이나 설정이 바뀌었습니다. 확인 후 다시 생성해 주세요.');
+    return _dailyGenerateBracket();
+  });
+}
+function _dailyGenerateBracket(){
   hideErr();hideWarn();
   _forcePersonalOnlyMode();
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
@@ -12143,7 +12202,8 @@ function generate(){
       : `이미 생성된 대진표가 있습니다.\n새로 생성하면 현재 대진표가 사라집니다.\n계속할까요?`;
     if(!confirm(msg)) return;
   }
-  let participants=_directPlayers.map(p=>({
+  const profiles=globalThis.window?.KokAutoSkill?.players?.(_directPlayers,rosters.clubs)||_directPlayers;
+  let participants=profiles.map(p=>({
     name:p.name,...(Number.isFinite(p.skillRating)?{skillRating:p.skillRating}:{}), level:p.level,gender:p.gender==='남'?'M':'F',
     team:p.team||'',isGuest:!!p.isGuest,_valid:true,
     grade:p.grade,  // 입력한 실제 급수 (남: B→level5, 여: B→level4 이므로 grade로 표시해야 정확)

@@ -29,6 +29,7 @@ function _teamAutoFormatSettings(settings={},players=[]){
 
 function effLevel(p){
   if(MATCH_QUALITY)return MATCH_QUALITY.effectiveLevel(p);
+  if(Number.isFinite(p?.skillRating))return p.skillRating;
   const isF = p.gender==='F' || p.gender==='여';
   const _AGE_BONUS={'20대':0,'30대':-0.2,'40대':-0.5,'50대':-1.2,'60대+':-2.0};
   const ageMod = _AGE_BONUS[p.ageGroup] || 0;
@@ -477,6 +478,62 @@ function _teamConfirmOverwriteGeneratedBracket(actionText, actionLabel){
   return confirm(msg);
 }
 
+// Keep event-only ratings out of the roster. Use one immutable set of inputs
+// for team selection, match generation and candidate comparisons.
+function _teamSkillInputs(frozen){
+  if(frozen){
+    return _directPlayers.map(p=>{
+      const saved=frozen.find(m=>m.name===p.name&&(!m.memberId||!p.memberId||m.memberId===p.memberId)
+        &&(!m.clubId||!p.clubId||m.clubId===p.clubId));
+      return saved?{...p,skillRating:saved.skillRating,level:saved.level}:p;
+    });
+  }
+  const rows=window.KokAutoSkill.players(_directPlayers,rosters.clubs);
+  return rows.map(p=>window.teamEventSkillPlayer?window.teamEventSkillPlayer(p):p);
+}
+const _teamAutoRatingInputs=new WeakMap();
+function _teamLineupKey(assignment){
+  return JSON.stringify([assignment.blue,assignment.white].map(side=>side.map(p=>p.name).sort()));
+}
+function _teamRatingKey(rows){
+  return JSON.stringify(rows.map(p=>[p.name,p.skillRating,p.level]).sort(([a],[b])=>a.localeCompare(b)));
+}
+function _teamRefreshAutoRatings(rows){
+  if(!teamAssignment||currentMatches.length)return;
+  const before=_teamAutoRatingInputs.get(teamAssignment);
+  if(before&&before.lineup===_teamLineupKey(teamAssignment)&&before.ratings!==_teamRatingKey(rows)){
+    // Only an untouched automatic split may be recomputed. Keep manual moves.
+    teamAssignment=null;
+  }
+}
+function _teamCommitRatings(players){
+  if(!teamAssignment)return;
+  const byName=new Map(players.map(p=>[p.name,p]));
+  const update=p=>{
+    const src=byName.get(p.name);
+    if(!src||p.memberId&&src.memberId&&p.memberId!==src.memberId||p.clubId&&src.clubId&&p.clubId!==src.clubId)return p;
+    return {...p,skillRating:src.skillRating,level:src.level};
+  };
+  teamAssignment={...teamAssignment,blue:teamAssignment.blue.map(update),white:teamAssignment.white.map(update)};
+  renderTeamList();
+}
+let _teamWaitingForRatings=false;
+function _teamGenerateWhenReady(opts){
+  if(_teamWaitingForRatings)return false;
+  const signature=()=>JSON.stringify([_directPlayers,_partners,captains,_teamModeOverride,currentMatches,teamAssignment,
+    document.getElementById('courts')?.value,document.getElementById('gamesPerPlayer')?.value]);
+  const original=signature();
+  _teamWaitingForRatings=true;
+  return window.KokAutoSkill.whenReady(()=>{
+    _teamWaitingForRatings=false;
+    if(signature()!==original){
+      showWarn('점수를 확인하는 동안 명단이나 설정이 바뀌었습니다. 확인 후 다시 생성해 주세요.');
+      return false;
+    }
+    return generate({...opts,ratingsReady:true});
+  });
+}
+
 let _teamReassignmentNotice='';
 const _teamAssignmentPreviews=new WeakMap();
 let _teamAssignmentBusy=false;
@@ -510,6 +567,7 @@ async function _teamRunAssignmentComparison(blue,white,settings,locked,checkCurr
 // restore callers retain doTeamAssign's synchronous return value.
 async function doTeamAssignFromUI({bracketOnly=false}={}){
   if(_teamAssignmentBusy)return false;
+  if(globalThis.KokAutoSkill&&_teamWaitingForRatings)return false;
   const status=bracketOnly?_teamReshuffleStatus:_teamAssignmentStatus;
   if(_teamBlockFullReassignment()){
     status('운동 시작 후에는 전체 팀을 다시 배정할 수 없습니다. 현장 교체는 회원 링크에서 운영진이 경기의 선수 이름을 눌러 진행하세요.','error');
@@ -558,6 +616,8 @@ async function doTeamAssignFromUI({bracketOnly=false}={}){
   try{
     hideErr();hideWarn();
     await _teamAssignmentPaint(progress);
+    const auto=globalThis.KokAutoSkill;
+    const skillInputs=auto?(bracketOnly?_teamSkillInputs(before.participants):await auto.whenReady(()=>_teamSkillInputs())):null;
     // The live state may have changed while yielding to the browser.
     checkCurrent();
     if(regenerate){
@@ -569,13 +629,13 @@ async function doTeamAssignFromUI({bracketOnly=false}={}){
     const originalCandidate={matches:before.matches,participants:before.participants,settings:before.settings,womenRecoveryOrigin:before.settings.womenRecoveryOrigin};
     // doTeamAssign intentionally stages team mode before its first yield.
     if(!bracketOnly)expectedMode=JSON.stringify([true,null]);
-    const assigned=bracketOnly||await doTeamAssign({forGenerate:true,compareTeams:!!before.assignment,cooperative:true,checkCurrent,
+    const assigned=bracketOnly||await doTeamAssign({forGenerate:true,compareTeams:!!before.assignment,cooperative:true,checkCurrent,skillInputs,
       currentCandidate:originalCandidate,onCandidate:candidate=>{selectedCandidate=candidate;}});
     expectedAssignment=teamAssignment;
     expectedAssignmentSignature=JSON.stringify(teamAssignment);
     if(!assigned)throw new Error(document.getElementById('errBar')?.textContent||'팀 배정 조건을 확인해 주세요.');
     if(regenerate){
-      const generated=await generate({skipExistingConfirm:true,skipUndoSnapshot:true,cooperative:true,checkCurrent,
+      const generated=await generate({skipExistingConfirm:true,skipUndoSnapshot:true,cooperative:true,checkCurrent,skillInputs,
         preferredCandidate:selectedCandidate,allocationOrigin:originalCandidate,recoveryOrigin:before.settings.womenRecoveryOrigin,preserveCandidate:bracketOnly?originalCandidate:null,onResult:value=>{result=value;}});
       if(!generated)throw new Error(document.getElementById('errBar')?.textContent||'새 대진표를 생성하지 못했습니다.');
     }
@@ -647,7 +707,9 @@ function doTeamAssign(opts={}){
   _teamModeOverride=null;
   const previousTeams=teamAssignment;
   const previousAssignment=teamAssignment?teamAssignment.blue.map(p=>p.name).sort().join('|'):null;
-  const all=_directPlayers.map(p=>typeof window!=='undefined'&&window.teamEventSkillPlayer?window.teamEventSkillPlayer(p):p).map(p=>({
+  const inputs=opts.skillInputs||(globalThis.KokAutoSkill?_teamSkillInputs():
+    _directPlayers.map(p=>typeof window!=='undefined'&&window.teamEventSkillPlayer?window.teamEventSkillPlayer(p):p));
+  const all=inputs.map(p=>({
     memberId:p.memberId||_teamEnsureMemberId(p),name:p.name, ...(Number.isFinite(p.skillRating)?{skillRating:p.skillRating}:{}), level:p.level,
     gender:p.gender==='남'?'M':'F',
     grade:p.grade, team:'', ...(p.clubId?{clubId:p.clubId}:{}),club:p.club||'',isGuest:!!p.isGuest,isClubOfficial:!!p.isClubOfficial, ageGroup:p.ageGroup||'40대',
@@ -716,6 +778,8 @@ function doTeamAssign(opts={}){
   const finish=()=>{
     if(opts.checkCurrent)opts.checkCurrent();
     teamAssignment={blue,white};
+    if(globalThis.KokAutoSkill&&!currentMatches.length)_teamAutoRatingInputs.set(teamAssignment,
+      {lineup:_teamLineupKey(teamAssignment),ratings:_teamRatingKey(inputs)});
     if(previousAssignment&&previousAssignment===blue.map(p=>p.name).sort().join('|')){
       _teamReassignmentNotice=comparedTeams?'이번 재검토에서 같은 팀안을 유지했습니다. 선수 이동은 적용하지 않았습니다.':'같은 명부·고정 조건에서 같은 팀안이 선택되었습니다. 이 설정은 팀별 전체 대진 비교 범위에 포함되지 않습니다.';
       showWarn(_teamReassignmentNotice);
@@ -1206,6 +1270,8 @@ function balanceTeams(all, seedBlue=[], seedWhite=[]){
 function generate(opts={}){
   if(_teamBlockFullReassignment())return false;
   if(_teamAssignmentBusy&&!opts.cooperative)return false;
+  if(globalThis.KokAutoSkill&&!opts.cooperative&&!opts.ratingsReady&&!opts.preserveCandidate&&_directPlayers.length>=4&&!isTeamSampleMode())
+    return _teamGenerateWhenReady(opts);
   hideErr();hideWarn();
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return false;}
   const useFixedTeams=_teamUsesFixedTeams();
@@ -1214,6 +1280,9 @@ function generate(opts={}){
     if(!_teamConfirmOverwriteGeneratedBracket('새 대진표를 생성','새 대진표 생성')) return false;
   }
   if(!opts.cooperative)_teamReshuffleStatus('');
+  const inputs=opts.skillInputs||(globalThis.KokAutoSkill?_teamSkillInputs(opts.preserveCandidate?.participants):
+    _directPlayers.map(p=>typeof window!=='undefined'&&window.teamEventSkillPlayer?window.teamEventSkillPlayer(p):p));
+  if(useFixedTeams&&globalThis.KokAutoSkill&&!opts.cooperative)_teamRefreshAutoRatings(inputs);
   if(useFixedTeams&&!teamAssignment){
     doTeamAssign({forGenerate:true});
     if(!teamAssignment)return false;
@@ -1222,7 +1291,7 @@ function generate(opts={}){
     doTeamAssign({forGenerate:true});
     if(_teamAssignmentHasSplitPartners())return false;
   }
-  let participants=_directPlayers.map(p=>typeof window!=='undefined'&&window.teamEventSkillPlayer?window.teamEventSkillPlayer(p):p).map(p=>({
+  let participants=inputs.map(p=>({
     name:p.name,...(Number.isFinite(p.skillRating)?{skillRating:p.skillRating}:{}), level:p.level,gender:p.gender==='남'?'M':'F',
     team:p.team||'',isGuest:!!p.isGuest,isClubOfficial:!!p.isClubOfficial,_valid:true,
     memberId:p.memberId||'',...(p.clubId?{clubId:p.clubId}:{}),club:p.club||'',
@@ -1264,6 +1333,8 @@ function generate(opts={}){
   const settings={
     courts,gamesPerPlayer:gpp,
     skillScoresFrozen:true,
+    ...(globalThis.KokAutoSkill?.status==='offline'?{skillLookupOffline:true}:{}),
+    ...(globalThis.KokAutoSkill?.status==='local'&&!isTeamSampleMode()&&inputs.some(p=>p.club&&!p.isGuest&&!Number.isFinite(p.skillRating))?{skillLookupLocal:true}:{}),
     mixedDoublesPerPerson:0,
     teamMode: useFixedTeams&&!!teamAssignment,
     rsvpId:_teamParticipantSourceRsvpId||null,
@@ -1379,6 +1450,7 @@ function generate(opts={}){
       matches.forEach((m,i)=>m.matchNumber=i+1);
       if(opts.checkCurrent)opts.checkCurrent();
       currentMatches=matches;currentParticipants=participants;currentSettings=settings;
+      if(settings.teamMode&&globalThis.KokAutoSkill)_teamCommitRatings(participants);
       _teamResetLocalLiveState(_liveId||_teamStoredLiveId());
       _lockedBeforeRound=null; // 새 대진 생성 시 잠금 해제
       // 이전 점수·승패 완전 초기화
@@ -5152,7 +5224,9 @@ function renderQualityDashboard(matches,participants,settings){
     opClass=decision.style;opTitle=decision.title;opSub=decision.detail;
   }
   const chip=(label,cls)=>`<span class="op-chip ${cls}">${label}</span>`;
+  const ratedCount=participants.filter(p=>Number.isFinite(p.skillRating)).length;
   const opChips=[
+    chip('밸런스게임 '+ratedCount+'명 · 기본 '+(participants.length-ratedCount)+'명','ok'),
     chip(balanceHardCount>0?`실력차 ${balanceHardCount}경기`:balanceCautionCount>0?`실력균형 주의 ${balanceCautionCount}경기`:'실력균형 허용범위',balanceHardCount>0?'bad':balanceCautionCount>0?'warn':'ok'),
     chip(structureErr===0?`${structureLabel} 정상`:`${structureLabel} 오류 ${structureErr}건`,structureErr===0?'ok':'bad'),
     chip(genderErr===0?'종목 정상':'종목 오류 '+genderErr+'건',genderErr===0?'ok':'bad'),
@@ -5204,6 +5278,7 @@ function renderQualityDashboard(matches,participants,settings){
   el.innerHTML=`
     ${voidedNumbers.length?`<div class="qd-balance-note">미실시 ${voidedNumbers.length}경기를 제외한 ${matches.length}경기 기준입니다.</div>`:''}
     ${competition?'':`<div class="qd-header"><div class="qd-badge qd-${grade}"><span class="qd-badge-pts">${total}</span><span class="qd-badge-grade">${grade} · ${gradeLabel}</span></div><div class="qd-meta"><div class="qd-meta-title">🎯 경기 조건·운영 부담 참고</div><div class="qd-meta-sub">${subText}</div></div></div>`}
+    ${settings.skillLookupOffline?'<div class="qd-balance-note">서버 점수를 확인하지 못해 기기에 저장된 점수로 편성했습니다.</div>':settings.skillLookupLocal?'<div class="qd-balance-note">기기 명부 기준입니다. 서버 보정점수를 쓰려면 명부의 서버 저장 연결에서 로그인하세요.</div>':''}
     <div class="op-check">
       <div class="op-status ${opClass}">
         <div class="op-status-main">${escText(opTitle)}</div>
@@ -8274,13 +8349,18 @@ function _rsvpSyncImportedPlayersFromRoster(){
     _directPlayers=_directPlayers.map(p=>{
       if(!p||p.isGuest)return p;
       const roster=_teamRosterBridge()?.resolveMember(clubs,p,selectedClub?.id||'',_rsvpMemberId);
-      if(!roster)return p;
+      if(!roster||p.memberId&&roster.memberId&&p.memberId!==roster.memberId&&p.memberId!==_rsvpMemberId(p))return p;
       const gender=roster.gender||p.gender||'남';
       const grade=roster.grade||p.grade||levelToGrade(p.level||4,gender)||'C';
-      const level=roster.level||gradeToLevel(grade,gender)||p.level||4;
+      const linked=clubs.find(c=>c.id===roster.clubId);
+      const original=linked?.members?.find(m=>m.name===roster.name);
+      const keepRating=!Number.isFinite(roster.skillRating)&&Number.isFinite(p.skillRating)
+        &&!globalThis.KokSkillBatch?.currentSource(linked,original)?.undone;
+      const level=keepRating?rosterSkillLevel({...p,gender,ageGroup:roster.ageGroup||p.ageGroup}):
+        roster.level??gradeToLevel(grade,gender)??p.level??4;
       const next={
         ...p,
-        skillRating:Number.isFinite(roster.skillRating)?roster.skillRating:null,
+        skillRating:keepRating?p.skillRating:Number.isFinite(roster.skillRating)?roster.skillRating:null,
         ...(roster.clubId?{clubId:roster.clubId}:{}),memberId:roster.memberId,
         name:hasBracket?p.name:(roster.name||p.name),
         grade,
@@ -9753,7 +9833,7 @@ function teamLiveOpenPanel(target){
   if(target==='team'){
     const review=document.querySelector('.team-lineup-review');
     if(review)review.open=true;
-    if(!teamAssignment&&!_teamFullReassignmentLocked())doTeamAssign();
+    if(!teamAssignment&&!_teamFullReassignmentLocked())_teamPrepareAutomaticLineup();
     renderTeamList();
     document.querySelectorAll('#teamListWrap .move-btn').forEach(b=>b.disabled=_teamFullReassignmentLocked());
   }
@@ -9956,9 +10036,14 @@ function _autoFlowSetResultSections(stage){
 }
 function _teamPrepareAutomaticLineup(){
   if(!_teamUsesFixedTeams()||_directPlayers.length<4||currentMatches.length||_liveOn||_teamFinishedAt)return;
-  if(!teamAssignment)doTeamAssign();
-  const review=document.querySelector('.team-lineup-review');
-  if(review&&teamAssignment)review.open=true;
+  const assign=()=>{
+    if(!_teamUsesFixedTeams()||_directPlayers.length<4||currentMatches.length||_liveOn||_teamFinishedAt||globalThis.KokAutoSkill&&(_teamAssignmentBusy||_teamWaitingForRatings))return;
+    if(!teamAssignment)doTeamAssign();
+    const review=document.querySelector('.team-lineup-review');
+    if(review&&teamAssignment)review.open=true;
+  };
+  if(!teamAssignment&&globalThis.KokAutoSkill&&!isTeamSampleMode())return window.KokAutoSkill.whenReady(assign);
+  assign();
 }
 
 function renderAutoFlowDashboard(){
@@ -10905,7 +10990,7 @@ function importSelected(){
     if(!m||_directPlayers.some(p=>p.name===name))continue;
     const clubName=club.name||m.club||'';
     _directPlayers.push({
-      clubId:club.id,memberId:_rsvpMemberId({name,club:clubName}),name,grade:m.grade,
+      clubId:club.id,memberId:m.memberId||_rsvpMemberId({name,club:clubName}),name,grade:m.grade,
       ...(Number.isFinite(m.skillRating)?{skillRating:m.skillRating}:{}),level:m.level,
       gender:m.gender,ageGroup:m.ageGroup||'40대',club:clubName,isClubOfficial:!!m.isClubOfficial
     });
