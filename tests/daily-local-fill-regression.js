@@ -165,3 +165,37 @@ function enumerate(courts,expected){
 }
 enumerate(2,[990,554]);
 if(process.env.MINTON_EXHAUSTIVE_COURTS==='1')enumerate(3,[3640,2374]);
+
+// Match the server's two-court planning without changing published players.
+{
+  const players=reset('44444444',2);
+  const ratings=[5,6.5,4.5,5.5,4.5,5.5,4,5.5];
+  players.forEach((p,i)=>p.skillRating=ratings[i]);
+  const rows=context.fill();
+  assert.equal(rows.length,2);
+  assert.equal(new Set(rows.flatMap(ids)).size,8);
+  for(const q of rows){
+    const byId=id=>players.find(p=>p.id===id);
+    const b=context._dailyPairBalance(q.team1.map(byId),q.team2.map(byId));
+    assert.ok(b.adjustedDiff<=0.03&&b.rawDiff<=0.5&&!q.flexible);
+  }
+  const fixed={id:'first',team1:['P3','P4'],team2:['P5','P6']};
+  reset('44444444',2,{queue:[fixed]}).forEach((p,i)=>p.skillRating=ratings[i]);
+  assert.equal(context.fill()[0].id,'first');
+}
+{
+  const ratings=[4,4,4,4,3.25,3.25,4.75,4.75];
+  const reservations=[0,1,2,3].map(i=>({id:'pair'+i,mode:'pair',team1:['P'+(2*i+1),'P'+(2*i+2)],createdAt:now-100+i}));
+  const draw=courts=>{
+    reset('44444444',courts,{reservations}).forEach((p,i)=>p.skillRating=ratings[i]);
+    return context.fill();
+  };
+  const rows=draw(2);
+  assert.equal(rows.length,2,'assign opponents for both courts');
+  assert.equal(new Set(rows.flatMap(ids)).size,8);
+  for(const q of rows){
+    assert.deepEqual([...q.team1],reservations.find(r=>r.id===q.reservationId).team1);
+    assert.deepEqual([...q.team2],reservations.find(r=>r.id===q.partnerReservationId).team1);
+  }
+  assert.equal(draw(1)[0].partnerReservationId,'pair1');
+}

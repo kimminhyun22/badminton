@@ -216,5 +216,51 @@
     };
   }
 
-  return {minutes, waitMs, waitMinutes, recordCourtEntry, exchangeCourtWait, restorePublishedWait, relativePlayers, overduePlayers, possiblePeers, notice};
+  // Four pending partner requests for two empty courts. Only change the
+  // first compatible opponent if it would leave the other two pairs stranded.
+  function partnerOrder(pairs, compatible){
+    if(pairs.length !== 4 || new Set(pairs.flatMap(row=>row.team1).map(String)).size !== 8)return pairs;
+    const [first, ...others] = pairs;
+    for(const opponent of others){
+      const rest = others.filter(row=>row !== opponent);
+      if(compatible(first, opponent) && compatible(...rest))return [first, opponent, ...rest];
+    }
+    return pairs;
+  }
+
+  // Compare 35 unordered partitions of the same eight selected players.
+  // A legal alternative must improve the worst adjusted gap without losing
+  // close games or increasing raw/adjusted totals, exceptions or total cost.
+  function closerCourts(players, original, build){
+    if(players.length!==8 || new Set(players.map(p=>p.id)).size!==8)return null;
+    const metrics=(a,b)=>[
+      Math.max(a.adjustedDiff,b.adjustedDiff),a.adjustedDiff+b.adjustedDiff,
+      Math.max(a.rawDiff,b.rawDiff),a.rawDiff+b.rawDiff,
+      Number(a.adjustedDiff>0.2)+Number(b.adjustedDiff>0.2),
+      Number(a.adjustedDiff>1.5)+Number(b.adjustedDiff>1.5),
+      Number(a.flexible)+Number(b.flexible),Math.round(a.score)+Math.round(b.score)
+    ];
+    const base=metrics(...original);
+    if(base[0]<=0.2)return null;
+    const layouts=([a,b,c,d])=>[build([a,b],[c,d]),build([a,c],[b,d]),build([a,d],[b,c])].filter(Boolean);
+    let best=null, rank=base;
+    for(let i=1;i<6;i++)for(let j=i+1;j<7;j++)for(let k=j+1;k<8;k++){
+      const group=[players[0],players[i],players[j],players[k]];
+      const first=layouts(group);
+      if(!first.length)continue;
+      const second=layouts(players.filter(p=>!group.includes(p)));
+      for(const a of first)for(const b of second){
+        const row=metrics(a,b);
+        if(row[0]>=base[0] || !row.every((v,index)=>v<=base[index]+1e-9))continue;
+        const index=row.findIndex((v,n)=>Math.abs(v-rank[n])>1e-9);
+        if(index>=0&&row[index]<rank[index]){
+          best=[a.value,b.value];
+          rank=row;
+        }
+      }
+    }
+    return best;
+  }
+
+  return {minutes, waitMs, waitMinutes, recordCourtEntry, exchangeCourtWait, restorePublishedWait, relativePlayers, overduePlayers, possiblePeers, notice, partnerOrder, closerCourts};
 });

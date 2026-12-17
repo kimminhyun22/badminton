@@ -16,7 +16,6 @@
 #teamDesk :is(#teamDeskReview,#teamDeskApply){width:100%;background:#165b49;border:1px solid #165b49;color:#fff}
 #teamDesk #teamDeskApply.warn{background:#984307;border-color:#984307}
 #teamDesk input,#teamDesk textarea{background:white;color:#132f26;padding:13px 11px;border-radius:10px;border:1px solid #97afa8;width:100%;font:inherit;font-size:16px;min-width:0}
-#teamDesk #teamDeskCopy{min-height:120px}
 #teamDesk #teamDeskOwner{font-size:14px;color:#45665d}
 #teamDesk #teamDeskPreview{padding:12px;background:#edf8f0;border-radius:12px;white-space:pre-line;font-size:16px;line-height:1.65}
 #teamDesk #teamDeskPreview.warn{background:#fff0df;color:#7d3909}

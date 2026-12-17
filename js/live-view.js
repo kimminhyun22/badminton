@@ -1,4 +1,4 @@
-const APP_VERSION='1.10.827';
+const APP_VERSION='1.10.828';
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 // ── 인앱 브라우저 처리 (카카오·밴드·네이버 등) ──
@@ -1617,7 +1617,7 @@ function addTeamPlayer(){
     try{
       const ok=await _sendTeamOfficialCommand('trs',{type:'team-official-roster',action:'add',playerName,
         team,level,grade:form.elements.grade.value.trim().toUpperCase(),gender,...(ageGroup?{ageGroup}:{})},
-        playerName+' 선수를 '+(auto?liveTeamLabel(d,team)+' ':'')+'명단에 넣었습니다.'+(auto?' 추가 인원을 모두 등록한 뒤 간편 지시에서 출전 수를 맞추세요.':''));
+        playerName+' 선수를 '+(auto?liveTeamLabel(d,team)+' ':'')+'명단에 넣었습니다.'+(auto?' 추가 인원을 모두 등록한 뒤 AI 지시에서 출전 수를 맞추세요.':''));
       if(ok)dialog.close();
     }finally{save.disabled=cancel.disabled=false;}
   };

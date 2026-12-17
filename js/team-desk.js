@@ -31,10 +31,7 @@ function invitation(origin,id,start,rev=0){
   if(!Number.isSafeInteger(rev)||rev<0)bad('경기 정보를 다시 확인하세요.');
   const path=new URL('view.html',origin);
   path.searchParams.set('id',id);
-  return '민턴LIVE 청홍전 진행을 도와줘. 한 번에 지시 하나를 아래 형식 중 하나로 바꿔 줘. 모호하면 질문해. 경기 번호는 코트 번호와 달라. 선수 이름, 청홍, 성별, 급수를 추측하지 마. 예시는 실행하지 마.\n'+
-    '7번 청팀 승 / 7번 홍팀 승 정정 / 7번 김하늘 대신 이봄 교체 / 김하늘 지각 / 김하늘 도착 / 김하늘 당일 취소 / 김하늘 조퇴 / 강산 홍팀 남 C 추가 / 이봄 여 40대 B 추가 / 출전 수 맞추기\n'+
-    '지각은 일시 제외, 도착은 복귀야. 불참·당일 취소·조퇴는 선수를 제외하고 남은 경기마다 별도 교체가 필요해. 경기 취소나 명부 삭제 요청과 구별해. 신규는 이름·성별·급수가 필요해. 연령대가 있으면 성별 뒤에 써. 팀을 생략하면 자동 추천해. 추가 인원을 모두 등록한 뒤 전원 출전을 맞추려면 “출전 수 맞추기”를 보내. 다음 경기 교체 예약은 경기 번호와 두 이름으로 교체 형식을 써. 다른 지시는 지원하지 않아.\n'+
-    '요청마다 설명 없이 한 줄과 [지시 확인](주소) 링크만 줘. 접속하거나 실행하지 마. 아래 주소와 rev 값을 그대로 유지하고 맨 끝에 그 한 줄만 UTF-8 URL 인코딩해 붙여. 임원이 승인해야 적용돼.\n'+path.href+'#team='+start+'&rev='+rev+'&desk=';
+  return path.href+'#team='+start+'&rev='+rev+'&desk=';
 }
 function readDraft(url){
   const u=new URL(url),h=new URLSearchParams(u.hash.slice(1));
@@ -42,7 +39,7 @@ function readDraft(url){
   if(!h.has('rev'))bad(guard.reconnect);
   if(u.hash.length>1500||!/^\?id=[A-Z0-9]{6}(?:&utm_source=chatgpt\.com)?$/i.test(u.search)||[...h.keys()].length!==3||
       !/^(0|[1-9]\d{0,15})$/.test(h.get('rev'))||!Number.isSafeInteger(Number(h.get('rev')))||
-      !/^\d{10,15}$/.test(h.get('team')||'')||!h.get('desk')||h.get('desk').length>120)bad('팀전 지시 링크를 다시 받아 주세요.');
+      !/^\d{10,15}$/.test(h.get('team')||'')||!h.get('desk')||h.get('desk').length>120)bad('현재 경기의 AI 지시에서 다시 말씀하세요.');
   return {start:Number(h.get('team')),rev:Number(h.get('rev')),line:h.get('desk')};
 }
 function player(people,query){
@@ -201,6 +198,7 @@ function clear(msg=''){
 }
 function reset(){
   voice?.cancel();
+  voice?.setWriting(false);
   sourceRev=0;
   owner=rosterKey='';fromLink=false;follow=null;followReadyAt=0;
   changeBox.replaceChildren();
@@ -209,8 +207,7 @@ function reset(){
   el('More').hidden=true;
   el('Locks').value='';
   clear();
-  input.value=el('Copy').value='';
-  el('Copy').hidden=true;
+  input.value='';
 }
 function build(){
   const op=operator();
@@ -233,7 +230,7 @@ function build(){
     try{literal=parse(line);}catch(_){}
     const known=n=>!n||people.some(p=>key(p.n)===key(n));
     if(!literal||literal.kind!=='add'&&![literal.person,literal.out,literal.in].every(known)){
-      if(line.length>240||/[#@/:]/.test(line))bad('지시 한 가지 또는 지시 확인 링크를 입력하세요.');
+      if(line.length>240||/[#@/:]/.test(line))bad('지시 한 가지만 입력하세요.');
       if(literal){
         try{line=voice.translate(line);}catch(_){/* Show the original roster validation. */}
       }else line=voice.translate(line);
@@ -397,8 +394,13 @@ function open(op,draft){
   if(!dialog.open)dialog.showModal();
   dialog.scrollTop=0;
   showChanges(op);
-  if(!draft)return;
-  if(draft.error||draft.start!==op.start)return clear(draft.error||'다른 팀전의 지시입니다. 연결 문구를 다시 복사하세요.');
+  if(!draft){
+    if(voice)voice.start();
+    else {dialog.querySelector('[data-voice-editor]').hidden=false;input.focus();}
+    return;
+  }
+  voice?.setWriting(true);
+  if(draft.error||draft.start!==op.start)return clear(draft.error||'다른 팀전의 지시입니다. 현재 경기에서 다시 말씀하세요.');
   fromLink=true;sourceRev=draft.rev;
   input.value=draft.line;
   review();
@@ -423,7 +425,7 @@ function paintBoard(op){
     onVoice:voice?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
       // Keep the user gesture alive for iOS and stack the review above the board.
-      el('Mic')?.click();
+      el('Open')?.click();
     }:undefined
   });
 }
@@ -470,17 +472,10 @@ function refresh(){
     b.type='button';
     b.setAttribute('aria-haspopup','dialog');
     b.id='teamDeskOpen';
-    b.innerHTML='<strong><svg aria-hidden="true" class="field-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8zM19 2v6m-3-3h6"/></svg>간편 지시<small hidden></small></strong>';
+    b.setAttribute('aria-controls','teamDesk');
+    b.innerHTML='<svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg><strong>AI 지시<small hidden></small></strong>';
     b.onclick=()=>open(operator());
     entry.append(b);
-    if(voice){
-      const mic=document.createElement('button');
-      mic.type='button';mic.id='teamDeskMic';
-      mic.setAttribute('aria-haspopup','dialog');
-      mic.innerHTML='<svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>말로 지시';
-      mic.onclick=()=>{if(!busy&&operator()){open(operator());voice.start();}};
-      entry.append(mic);
-    }
     if(window.clubBoardView){
       const board=document.createElement('button');
       board.type='button';board.id='teamDeskBoard';board.textContent='대진판';
@@ -536,27 +531,11 @@ el('Review').onclick=()=>review(true);
 el('Close').onclick=()=>dialog.close();
 dialog.oncancel=e=>{if(busy)e.preventDefault();};
 dialog.onclose=()=>{if(!dialog.open)reset();};
-el('Prompt').onclick=async()=>{
-  const op=operator();
-  if(!op||op.id!==owner||busy)return;
-  const text=invitation(location.href,liveId,op.start,guard.revision(op.d));
-  try{
-    await navigator.clipboard.writeText(text);
-    if(owner===op.id)status('복사했습니다. GPT 또는 피클 채팅에 붙여넣으세요.');
-  }catch(_){
-    if(owner!==op.id)return;
-    const field=el('Copy');
-    field.hidden=false;
-    field.value=text;
-    field.select();
-    status('선택된 연결 문구를 길게 눌러 복사하세요.');
-  }
-};
 apply.onclick=async()=>{
   if(busy||Date.now()<followReadyAt)return;
   const last=snapshot;
   if(!valid(last))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
-  const controls=[...dialog.querySelectorAll('[data-voice-mic]'),input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),el('Prompt'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
+  const controls=[...dialog.querySelectorAll('[data-voice-mic],[data-voice-write]'),input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
   busy=true;
   controls.forEach(b=>b.disabled=true);
   status('서버에 확인 중…');

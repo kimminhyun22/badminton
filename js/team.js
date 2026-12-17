@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.827';
+const APP_VERSION = '1.10.828';
 
 /* ═══ GLOBALS ═══ */
 const LV_LABEL={7:'S',6:'S',5:'A',4:'B',3:'C',2:'D',1:'E',0:'E'};
@@ -430,7 +430,7 @@ function parseParticipants(raw){
   lines.forEach(line=>{
     const cols=line.split(/\t/).map(c=>c.trim());
     let name,levelRaw,genderRaw,teamRaw='';
-    // handle row-number prefix (e.g. "1  김민현  3  남")
+    // handle row-number prefix (e.g. "1  연습01  3  남")
     if(cols.length>=4&&!isNaN(Number(cols[0]))&&cols[0]!==''){
       name=cols[1];levelRaw=cols[2];genderRaw=cols[3];teamRaw=cols[4]||'';
     } else if(cols.length>=3){
@@ -1397,7 +1397,9 @@ function generate(opts={}){
         }
         const _key=_candidateQualityKey(_m,_try,settings,_sc);
         examinedCandidates++;if(!simpleBaseline)simpleBaseline={matches:_m,participants:_try};
-        _teamKeepFinalist(finalists,{matches:_m,participants:_try},settings);
+        const trial={matches:_m,participants:_try};
+        _teamKeepFinalist(finalists,trial,settings,true);
+        if(_t<_TRIES)_teamConsiderParticipationRepair(finalists,trial,settings);
         if(_isBetterQualityKey(_key,bestKey)){bestKey=_key;matches=_m;bestPlayers=_try;_lastImprovement=_t;}
       }
       // 최고 후보 채택
@@ -2449,6 +2451,7 @@ function formTeams(four,teamMode,type,maxLD,allowPartnerSplit){
   if(teamMode&&best.team1A.team==='홍팀'){
     [best.team1A,best.team2C]=[best.team2C,best.team1A];
     [best.team1B,best.team2D]=[best.team2D,best.team1B];
+    [best.team1Level,best.team2Level]=[best.team2Level,best.team1Level];
   }
   const all=[best.team1A,best.team1B,best.team2C,best.team2D];
   const t1f=[best.team1A,best.team1B].filter(p=>p.gender==='F').length;
@@ -2758,8 +2761,7 @@ function _teamContinueInitialSearch(attempt,minimum,extraElapsed,staleAttempts){
   return attempt<minimum*2||staleAttempts<minimum;
 }
 
-function _teamFinalQualityKey(matches,participants,settings){
-  const q=_qualityAssessment(matches,participants,settings);
+function _teamFinalQualityKey(matches,participants,settings,q=_qualityAssessment(matches,participants,settings)){
   // Never trade invalid games, missing appearances or severe imbalance for points.
   return [q.structureErr,q.genderErr,q.avoidableUnderSlots,q.balanceHardCount,
     q.balanceSevereCount,q.balanceCautionCount,q.avoidableOverSlots,q.asymSevereCount||0,
@@ -2769,8 +2771,19 @@ function _teamFinalQualityKey(matches,participants,settings){
     q.avoidablePartnerExcess,q.excessConsec];
 }
 
-function _teamKeepFinalist(finalists,candidate,settings){
-  candidate.key=_teamFinalQualityKey(candidate.matches,candidate.participants,settings);
+function _teamKeepFinalist(finalists,candidate,settings,initial=false){
+  const q=_qualityAssessment(candidate.matches,candidate.participants,settings);
+  if(initial&&settings.teamMode&&globalThis.KokTeamCompetition&&!settings._legacyCompetition&&![7,8].includes(settings._qualityScoreVersion)){
+    // The legacy gender-parity allowance must never hide a missing appearance.
+    // Preserve the ordinary fallback until the first complete bracket exists.
+    const eligible=!q.safetyIssues.length&&!q.underSlots&&!q.avoidableOverSlots;
+    candidate.eligible=eligible;
+    if(finalists.length&&eligible!==finalists[0].eligible){
+      if(!eligible)return;
+      finalists.length=0;
+    }
+  }
+  candidate.key=_teamFinalQualityKey(candidate.matches,candidate.participants,settings,q);
   const signature=candidate.matches.map(m=>[m.round,m.court,m.team1A.name,m.team1B.name,m.team2C.name,m.team2D.name].join('|')).join(';');
   if(finalists.some(c=>c.signature===signature))return;
   candidate.signature=signature;
@@ -2779,6 +2792,17 @@ function _teamKeepFinalist(finalists,candidate,settings){
   finalists.length=Math.min(finalists.length,4);
 }
 
+// Extra search time varies by device. Try a repaired copy during the
+// guaranteed first pass as well, keeping the original as a fallback.
+function _teamConsiderParticipationRepair(finalists,candidate,settings){
+  if(candidate.eligible!==false||!candidate.participants.some(p=>p.gamesPlayed<(p._goal??settings.gamesPerPlayer)))return;
+  if(candidate.participants.some(p=>p.partnerName||p.special)||
+    candidate.matches.some(m=>m.fixed||m.locked||m.isLocked||m.event||m.isEvent||m.pinned||m.win||m.startAt||m.winAt||m.voided))return;
+  const copy=_teamCopyFinalCandidate(candidate);
+  _repairParticipation(copy.matches,copy.participants,settings);
+  if(copy.participants.some(p=>p.gamesPlayed<(p._goal??settings.gamesPerPlayer)))return;
+  _teamKeepFinalist(finalists,copy,settings,true);
+}
 function _teamOptimizeFinalists(finalists,settings,checkpoint=null){
   let best=null;
   for(const candidate of finalists){
@@ -3158,7 +3182,73 @@ function _teamSelectFinalBracket(finalists,players,settings,totalMatches,{joint=
     if(_teamCompetitionEvaluation(next,settings).score.total>=_teamCompetitionEvaluation(recovered,settings).score.total
       &&_isBetterQualityKey(policy.rankKey(_teamCompetitionEvaluation(next,settings).score),policy.rankKey(_teamCompetitionEvaluation(recovered,settings).score)))recovered=next;
   }
-  return recovered;
+  // A legacy postprocess can lose a mandatory appearance. Revisit the
+  // retained complete schedules only on a failed final check.
+  if(finalists[0]?.eligible&&!_teamCompetitionEvaluation(recovered,settings).score.eligible){
+    if(review)review.push(recovered);
+    const order=candidate=>policy.rankKey(_teamCompetitionEvaluation(candidate,settings).score);
+    const complete=finalists.reduce((a,b)=>_isBetterQualityKey(order(b),order(a))?b:a);
+    recovered=_teamCopyFinalCandidate(complete);
+  }
+  const final=_teamPolishTwinSwaps(recovered,settings);
+  if(review&&final!==recovered)review.push(recovered);
+  return final;
+}
+// Same-round double swap: neither team's move may help in isolation, but
+// changing both pairs together can improve both courts without moving rests.
+function _teamPolishTwinSwaps(candidate,settings,{budget=24}={}){
+  const policy=globalThis.KokTeamCompetition;
+  if(!settings.teamMode||!policy||!(budget>0)||!candidate?.matches?.length||candidate.matches.length>64
+    ||candidate.participants.length>64||candidate.matches.some(m=>m.win||m.voided||m.winAt||m.startAt))return candidate;
+  let best=candidate,current=_teamCompetitionEvaluation(best,settings);
+  if(!current?.score.eligible||current.score.version!==10)return candidate;
+  const fields=['team1A','team1B','team2C','team2D'];
+  const movable=m=>!m.fixed&&!m.locked&&!m.isLocked&&!m.event&&!m.isEvent&&!m.pinned&&fields.every(k=>!m[k].partnerName&&!m[k].special);
+  const weight=MATCH_QUALITY?.constants.partnerGapWeight??.35;
+  const pair=(a,b)=>effLevel(a)+effLevel(b)-weight*Math.abs(effLevel(a)-effLevel(b));
+  const spread=m=>Math.max(balancePartnerLevelGap([m.team1A,m.team1B]),balancePartnerLevelGap([m.team2C,m.team2D]));
+  const gap=m=>Math.abs(pair(m.team1A,m.team1B)-pair(m.team2C,m.team2D));
+  const close=x=>Number(x<=.2+1e-9);
+  const update=m=>{
+    m.team1Level=effLevel(m.team1A)+effLevel(m.team1B);
+    m.team2Level=effLevel(m.team2C)+effLevel(m.team2D);
+    m.levelDiff=Math.round(Math.abs(m.team1Level-m.team2Level)*10)/10;
+  };
+  for(let pass=0;pass<2;pass++){
+    const ms=best.matches,gaps=ms.map(gap),proposals=[],maxSpread=Math.max(...ms.map(spread));
+    for(let i=0;i<ms.length;i++)for(let j=i+1;j<ms.length;j++){
+      const a=ms[i],b=ms[j];
+      if(a.round!==b.round||!movable(a)||!movable(b))continue;
+      const swaps=side=>side.flatMap(f=>fields.filter(g=>a[f].team===b[g].team&&a[f].gender===b[g].gender).map(g=>[f,g]));
+      const first=swaps(fields.slice(0,2)),second=swaps(fields.slice(2));
+      for(const [f,g] of first)for(const [h,k] of second){
+        const x={...a,[f]:b[g],[h]:b[k]},y={...b,[g]:a[f],[k]:a[h]};
+        const u=gap(x),v=gap(y),gain=gaps[i]+gaps[j]-u-v;
+        const more=close(u)+close(v)-close(gaps[i])-close(gaps[j]);
+        if(gain<1e-9||more<0||Math.max(u,v)>Math.max(gaps[i],gaps[j])+1e-9)continue;
+        if(Math.max(spread(x),spread(y))>maxSpread+1e-9)continue;
+        if(_teamIndividualRisk(x)+_teamIndividualRisk(y)>_teamIndividualRisk(a)+_teamIndividualRisk(b)+1e-9)continue;
+        if(![x,y].every(m=>_teamPairBalance([m.team1A,m.team1B],[m.team2C,m.team2D]).allowed))continue;
+        update(x);update(y);
+        proposals.push({i,j,x,y,gain,more});
+      }
+    }
+    proposals.sort((a,b)=>b.more-a.more||b.gain-a.gain);
+    let chosen=null,score=current;
+    for(const {i,j,x,y} of proposals.slice(0,Math.min(24,budget))){
+      const next={...best,matches:ms.map((m,k)=>k===i?x:k===j?y:m)},e=_teamCompetitionEvaluation(next,settings);
+      if(e.score.total<current.score.total||e.score.components.diversity<current.score.components.diversity
+        ||e.legacy.asymMatches.length>current.legacy.asymMatches.length
+        ||e.legacy.maxLD>current.legacy.maxLD+1e-9
+        ||!_isBetterQualityKey(policy.rankKey(e.score),policy.rankKey(score.score)))continue;
+      if(['sameFourRepeats','exactMatchRepeats','maxPartnerRepeat','partner3','partner4'].some(k=>(e.legacy[k]||0)>(current.legacy[k]||0)))continue;
+      if(!_teamFinalCandidateSafe(best,next,settings,current,e))continue;
+      chosen=next;score=e;
+    }
+    if(!chosen)break;
+    best=chosen;current=score;
+  }
+  return best===candidate?candidate:_teamCopyFinalCandidate(best);
 }
 function _teamRefineCloseOpponents(candidate,settings){
   const policy=globalThis.KokTeamCompetition;
@@ -11660,14 +11750,14 @@ window.addEventListener('resize', () => {
 
 function _teamSamplePlayers(){
   const names=[
-    ['장세훈','A','남','40대'],['백철민','B','남','40대'],['이은하','A','여','40대'],['최애랑','A','여','40대'],
-    ['김재관','C','남','40대'],['이현','C','남','40대'],['정종필','C','남','50대'],['조계홍','C','남','40대'],
-    ['김민현','B','남','40대'],['김종길','C','남','50대'],['박대현','B','남','40대'],['조병훈','C','남','40대'],
-    ['금민경','A','여','40대'],['김미정','A','여','40대'],['김민선','A','여','40대'],['안세원','B','남','40대'],
-    ['이성원','B','남','40대'],['송은정','B','여','40대'],['정인기','B','남','40대'],['현지영','B','여','40대'],
-    ['김병주','C','남','40대'],['최경민','C','남','50대'],['윤성호','C','남','40대'],['박지은','C','여','40대'],
-    ['이준원','C','남','40대'],['김지아','D','여','30대'],['유재석','D','남','40대'],['문선영','D','여','40대'],
-    ['강태오','D','남','30대'],['오하늘','D','여','30대']
+    ['연습01','A','남','40대'],['연습02','B','남','40대'],['연습03','A','여','40대'],['연습04','A','여','40대'],
+    ['연습05','C','남','40대'],['연습06','C','남','40대'],['연습07','C','남','50대'],['연습08','C','남','40대'],
+    ['연습09','B','남','40대'],['연습10','C','남','50대'],['연습11','B','남','40대'],['연습12','C','남','40대'],
+    ['연습13','A','여','40대'],['연습14','A','여','40대'],['연습15','A','여','40대'],['연습16','B','남','40대'],
+    ['연습17','B','남','40대'],['연습18','B','여','40대'],['연습19','B','남','40대'],['연습20','B','여','40대'],
+    ['연습21','C','남','40대'],['연습22','C','남','50대'],['연습23','C','남','40대'],['연습24','C','여','40대'],
+    ['연습25','C','남','40대'],['연습26','D','여','30대'],['연습27','D','남','40대'],['연습28','D','여','40대'],
+    ['연습29','D','남','30대'],['연습30','D','여','30대']
   ];
   return names.map(([name,grade,gender,ageGroup])=>({
     name, grade, gender, level:gradeToLevel(grade,gender)||4,
@@ -11677,7 +11767,7 @@ function _teamSamplePlayers(){
 function _teamSampleRoster(){
   return {
     id:TEAM_SAMPLE_CLUB_ID,
-    name:'미르클럽',
+    name:'연습클럽',
     members:_teamSamplePlayers().map(({name,grade,gender,ageGroup})=>({name,grade,gender,ageGroup}))
   };
 }
@@ -11689,7 +11779,7 @@ function _teamSampleResponses(){
       {name:'현장게스트A2',gender:'여',grade:'D',ageGroup:'40대'}
     ]:i===15?[{name:'현장게스트B',gender:'여',grade:'C',ageGroup:'40대'}]:[];
     out[m.id]={
-      memberId:m.id, memberName:m.name, name:m.name, club:m.club||'의기양양',
+      memberId:m.id, memberName:m.name, name:m.name, club:m.club||'연습클럽',
       grade:m.grade||'C', gender:m.gender||'남', ageGroup:m.ageGroup||'40대',
       status:i%6===0?'late':'none',
       guest:guests[0]||null,
@@ -11710,11 +11800,11 @@ function applyTeamSampleData(){
   _rsvpId='TFAKE201';
   _rsvpCreatedAt=Date.now()-3600000;
   const titleEl=document.getElementById('rsvpTitle');
-  if(titleEl)titleEl.value='미르클럽 팀전 06.18';
+  if(titleEl)titleEl.value='연습클럽 팀전 06.18';
   _directPlayers=_teamSamplePlayers();
   _teamWanted=true;
   _teamModeOverride=null;
-  captains={blue:{leader:'장세훈',sub:'김민현'},white:{leader:'금민경',sub:'이성원'}};
+  captains={blue:{leader:'연습01',sub:'연습09'},white:{leader:'연습13',sub:'연습17'}};
   teamAssignment=null;
   currentMatches=[];
   currentParticipants=[];

@@ -40,7 +40,7 @@ const dialog=body.children[0],head=dialog.children[0];
 const button=()=>head.children.find(n=>n.className==='cb-voice');
 a(!button());
 display.show(view,{onVoice:voice,connected:true});
-a.equal(button().textContent,'말로 지시');
+a.equal(button().textContent,'AI 지시');
 head.children.find(n=>n.textContent==='다음 호명').onclick();
 a.match(events[0],/3라운드 1코트, 출전/);
 a(!events[0].includes('경기중'));

@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.827';
+const APP_VERSION = '1.10.828';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -282,42 +282,42 @@ const DAILY_COMPLETE_UNDO_MS=45*1000;
 const DAILY_OFFICIAL_COMMAND_PROTOCOL=2;
 const DAILY_PAUSE_REASON='생일축하·공지';
 const DAILY_AUG3_RECOVERY_ROSTER=Object.freeze([
-  ['강연수','D','여','40대',true],
-  ['곽유진','C','남','30대',false],
-  ['권혁창','A','남','40대',false],
-  ['김병철','C','남','50대',false],
-  ['김민정','C','여','40대',false],
-  ['김민현','D','남','40대',false],
-  ['김석','B','남','40대',false],
-  ['김원옥','D','여','40대',false],
-  ['김은숙','C','여','40대',false],
-  ['김주영','C','남','30대',false],
-  ['김진아','D','여','40대',false],
-  ['김태원','E','남','40대',true],
-  ['김하주','S','남','40대',false],
-  ['남경란','C','여','40대',false],
-  ['노경록','E','남','40대',false],
-  ['도재준','C','남','50대',false],
-  ['민상기','B','남','50대',false],
-  ['박수진','D','여','50대',false],
-  ['안승희','D','남','40대',false],
-  ['우연정','C','여','40대',true],
-  ['이상우','A','남','40대',false],
-  ['이범영','A','남','50대',false],
-  ['이민수','B','남','40대',true],
-  ['이은하','A','여','40대',false],
-  ['이준원','D','남','40대',true],
-  ['이혜련','D','여','50대',false],
-  ['장봉수','B','남','40대',true],
-  ['장희선','B','여','40대',false],
-  ['정동수','C','남','50대',false],
-  ['정영례','C','여','40대',true],
-  ['차재풍','C','남','50대',false],
-  ['천희주','D','남','50대',false],
-  ['최시복','C','남','40대',false],
-  ['최영연','C','남','20대',false],
-  ['최영훈','B','남','50대',false],
-  ['홍승철','A','남','40대',false]
+  ['복구01','D','여','40대',true],
+  ['복구02','C','남','30대',false],
+  ['복구03','A','남','40대',false],
+  ['복구04','C','남','50대',false],
+  ['복구05','C','여','40대',false],
+  ['복구06','D','남','40대',false],
+  ['복구07','B','남','40대',false],
+  ['복구08','D','여','40대',false],
+  ['복구09','C','여','40대',false],
+  ['복구10','C','남','30대',false],
+  ['복구11','D','여','40대',false],
+  ['복구12','E','남','40대',true],
+  ['복구13','S','남','40대',false],
+  ['복구14','C','여','40대',false],
+  ['복구15','E','남','40대',false],
+  ['복구16','C','남','50대',false],
+  ['복구17','B','남','50대',false],
+  ['복구18','D','여','50대',false],
+  ['복구19','D','남','40대',false],
+  ['복구20','C','여','40대',true],
+  ['복구21','A','남','40대',false],
+  ['복구22','A','남','50대',false],
+  ['복구23','B','남','40대',true],
+  ['복구24','A','여','40대',false],
+  ['복구25','D','남','40대',true],
+  ['복구26','D','여','50대',false],
+  ['복구27','B','남','40대',true],
+  ['복구28','B','여','40대',false],
+  ['복구29','C','남','50대',false],
+  ['복구30','C','여','40대',true],
+  ['복구31','C','남','50대',false],
+  ['복구32','D','남','50대',false],
+  ['복구33','C','남','40대',false],
+  ['복구34','C','남','20대',false],
+  ['복구35','B','남','50대',false],
+  ['복구36','A','남','40대',false]
 ]);
 const DAILY_STATUS={
   invited:{label:'도착 전',eligible:false},
@@ -902,7 +902,7 @@ function _dailyReservationMatchFromTeams(r,t1,t2){
     ...(r?{reservationId:r.id,reservationLabel:_dailyReservationLabel(r),reservationMode:r.mode||''}:{})
   };
 }
-function _dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey){
+function _dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey,twoFree){
   if(!r||ahead.some(q=>_dailyQueueHasReservation(q,r.id)))return null;
   const team1=(r.team1||[]).map(_dailyPlayer).filter(Boolean);
   if(team1.length!==2||team1[0].id===team1[1].id)return null;
@@ -952,7 +952,16 @@ function _dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey){
   // 일반 상대가 없으면 다른 신청의 두 사람을 한 팀으로 유지해 상대편에 배치합니다.
   if(!best){
     const available=_dailyEligible().filter(p=>!excludeIds.has(p.id));
-    for(const other of [..._dailyReservations].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0))){
+    let others=[..._dailyReservations].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+    if(twoFree&&available.length===8&&!candidates.length&&globalThis.DailyWaitPriority?.partnerOrder){
+      const ready=others.filter(row=>row!==r&&row.id&&row.mode==='pair'&&Array.isArray(row.team1)&&row.team1.length===2&&!row.team2?.length&&
+        row.team1.every(id=>available.some(p=>p.id===id))&&!ahead.some(q=>_dailyQueueHasReservation(q,row.id)));
+      if(ready.length===3&&r.mode==='pair'&&!r.team2?.length)others=DailyWaitPriority.partnerOrder([r,...ready],(a,b)=>{
+        const m=_dailyReservationMatchFromTeams(a,a.team1.map(_dailyPlayer),b.team1.map(_dailyPlayer));
+        return m&&m.type!=='예외'&&_dailyMatchTeamBalanceOk(m)&&_dailyMatchPartnerGapOfficialOk(m);
+      });
+    }
+    for(const other of others){
       if(!other.id||other.id===r.id||other.mode==='match'||ahead.some(q=>_dailyQueueHasReservation(q,other.id)))continue;
       const ids=_dailyReservationIds(other);
       if(ids.length!==2||new Set([...ids,...team1.map(p=>p.id)]).size!==4)continue;
@@ -967,10 +976,10 @@ function _dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey){
   }
   return best?_dailyQueueFromMatch(best,bestScore,true):null;
 }
-function _dailyBuildReservationQueueItem(excludeIds,onlyId,ahead=_dailyQueue,avoidKey){
+function _dailyBuildReservationQueueItem(excludeIds,onlyId,ahead=_dailyQueue,avoidKey,twoFree){
   const list=onlyId?_dailyReservations.filter(r=>r.id===onlyId):[..._dailyReservations].sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
   for(const r of list){
-    const q=_dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey);
+    const q=_dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey,twoFree);
     if(q)return q;
   }
   return null;
@@ -2035,7 +2044,7 @@ function _dailyBuildQueueItem(excludeIds,options){
   const baseEligible=source.filter(p=>!excludeIds.has(p.id));
   if(baseEligible.length<4)return null;
   if(options.allowReservations!==false){
-    const reserved=_dailyBuildReservationQueueItem(excludeIds,null,options.ahead,avoidKey);
+    const reserved=_dailyBuildReservationQueueItem(excludeIds,null,options.ahead,avoidKey,options.twoFree);
     if(reserved&&(!_dailyTeamMode||_dailyQueueItemValid(reserved,null)))return reserved;
   }
   const heldIds=_dailyReservationHeldIds();
@@ -2226,7 +2235,7 @@ function _dailyFillQueueRows(rows,used,capacity,original){
   const {target,heldCount=0,freeCourts=0}=capacity;
   let changed=false,fresh=0;
   while(rows.length<target+heldCount){
-    const proposed=_dailyBuildQueueItem(used,{ahead:rows});
+    const proposed=_dailyBuildQueueItem(used,{ahead:rows,twoFree:rows.length+2<=Math.min(freeCourts,target)+heldCount});
     const q=original?_dailyRescuePrioritySlot(used,original,proposed):proposed;
     if(!q){
       if(!fresh||rows.length-heldCount>=freeCourts)break;
@@ -2236,10 +2245,35 @@ function _dailyFillQueueRows(rows,used,capacity,original){
       split.forEach(item=>_dailyQueueIds(item).forEach(id=>used.add(id)));
       fresh=0;
     }else{
-      rows.push(q);
-      _dailyQueueIds(q).forEach(id=>used.add(id));
       fresh=q===proposed&&!q.reservationId&&!q.fairnessCorrection&&!q.notifiedAt&&
         !q.restPass&&!q.yieldedAt&&!_dailyOperatorKeptQueue(q)?fresh+1:0;
+      if(fresh>=2&&rows.length-heldCount+1===freeCourts&&globalThis.DailyWaitPriority?.closerCourts){
+        const recent=rows[rows.length-1], extra=_dailyQueuePlayers(q);
+        const eight=[..._dailyQueuePlayers(recent),...extra];
+        const startedAt=_dailyOperationStartedAt||_dailyFirstMatchStartedAt(),now=_dailyEffectiveNow();
+        if(!_dailyRelativePlayers(eight,startedAt,now,rows.slice(0,-1)).length&&
+          !DailyWaitPriority.overduePlayers(eight,startedAt,now,_dailyFairGap).length){
+          const metric=item=>({..._dailyPairBalance(item.team1.map(_dailyPlayer),item.team2.map(_dailyPlayer)),
+            score:item.score,flexible:item.flexible});
+          const split=DailyWaitPriority.closerCourts(eight,[metric(recent),metric(q)],(a,b)=>{
+            const all=[...a,...b];
+            if(all.some(p=>p.partnerName&&all.some(x=>x.name===p.partnerName&&a.includes(p)!==a.includes(x))))return null;
+            const m=_dailyReservationMatchFromTeams(null,a,b);
+            if(!m||!_dailyMatchTeamBalanceOk(m)||!_dailyMatchPartnerGapOfficialOk(m))return null;
+            const score=_dailyScoreMatch(m,!m.isFlexible);
+            return {..._dailyPairBalance(a,b),score,flexible:m.isFlexible,value:{m,score}};
+          });
+          if(split){
+            rows.splice(-1,1,...split.map(({m,score})=>_dailyQueueFromMatch(m,score,!m.isFlexible)));
+            _dailyQueueIds(q).forEach(id=>used.add(id));
+            changed=true;
+            fresh=0;
+            continue;
+          }
+        }
+      }
+      rows.push(q);
+      _dailyQueueIds(q).forEach(id=>used.add(id));
     }
     changed=true;
   }
@@ -2827,7 +2861,7 @@ function dailyApplyReviewSample(){
   const params=new URLSearchParams(location.search);
   if(!params.has('sample'))return;
   const now=_dailyNow();
-  const names=['김병주','김민선','금민경','김종길','김미정','최경민','박대현','박지은','최애랑','조태환','이현','현지영','정인기','조병훈','백철민','김재관','이성원','송은정','장세훈','윤성호','안세원','김민정','이준원','이은하'];
+  const names=Array.from({length:24},(_,i)=>'연습'+String(i+1).padStart(2,'0'));
   const genders=['M','F','F','M','F','F','M','F','F','M','M','F','M','M','M','M','M','F','M','M','M','F','M','F'];
   const grades=['B','A','A','B','B','C','A','C','A','C','C','B','A','C','B','C','A','B','A','B','B','A','B','A'];
   _dailyPlayers=names.map((name,i)=>_dailyNormalize({
@@ -11727,7 +11761,7 @@ function parseParticipants(raw){
   lines.forEach(line=>{
     const cols=line.split(/\t/).map(c=>c.trim());
     let name,levelRaw,genderRaw,teamRaw='';
-    // handle row-number prefix (e.g. "1  김민현  3  남")
+    // handle row-number prefix (e.g. "1  연습01  3  남")
     if(cols.length>=4&&!isNaN(Number(cols[0]))&&cols[0]!==''){
       name=cols[1];levelRaw=cols[2];genderRaw=cols[3];teamRaw=cols[4]||'';
     } else if(cols.length>=3){
@@ -11766,7 +11800,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.827&from=daily';
+  location.href='team.html?v=1.10.828&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}
@@ -17345,7 +17379,7 @@ function importSelected(){
 /* 명부 수정을 이미 추가된 참가자 행에도 전파한다. 참가자 행은 추가 시점의
    급수·성별·나이를 캐시로 들고 있어서, 전파하지 않으면 명부를 고쳐도 세션을
    새로 만들 때마다 낡은 값이 되살아난다 (2026-08-15 실측: 명부는 A로 고쳤는데
-   새 세션에서 김하주 S 부활 — 운영자 "명부 원본 a로 이미 바꿨는데 뭔소리야?"). */
+   새 세션에서 이전 S급 부활 — 운영자 "명부 원본 a로 이미 바꿨는데 뭔소리야?"). */
 function _dailyPropagateMemberEdit(club,prevName,next){
   const clubName=club?.name||'';
   const prevId=_rsvpMemberId({name:prevName,club:clubName});

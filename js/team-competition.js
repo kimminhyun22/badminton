@@ -49,7 +49,7 @@ function assess(legacy,matches,players,settings,level,diff){
  const meanGap=Math.abs(average(sides[0].map(eff))-average(sides[1].map(eff)));
  const quantileGap=average([0,.2,.5,.8,1].map(t=>Math.abs(quantile(sides[0],t)-quantile(sides[1],t))));
  const genderGap=Math.max(...['M','F'].map(g=>{const ps=sides.map(s=>s.filter(p=>(['F','여'].includes(p.gender)?'F':'M')===g));return ps.every(s=>s.length)?Math.abs(average(ps[0].map(eff))-average(ps[1].map(eff))):0;}));
- const margins=matches.map(m=>{const pair=(a,b)=>eff(a)+eff(b)-.35*Math.abs(eff(a)-eff(b));const sign=m.team1A.team==='청팀'?1:-1;return sign*(pair(m.team1A,m.team1B)-pair(m.team2C,m.team2D));});
+ const margins=matches.map(m=>{const pair=(a,b)=>eff(a)+eff(b)-.35*Math.abs(eff(a)-eff(b));const sign=(m.team1Side||m.team1A.team)==='청팀'?1:-1;return sign*(pair(m.team1A,m.team1B)-pair(m.team2C,m.team2D));});
  // Preserve original per-match loss including raw sums and partner correction.
  const losses=matches.map(m=>clamp((c._teamBalanceDiff(m)-.25)/1.75));
  const originalGameLoss=.75*average(losses)+.25*tail(losses);

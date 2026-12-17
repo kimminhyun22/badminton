@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="only light">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<meta name="app-version" content="1.10.827">
+<meta name="app-version" content="1.10.828">
 <title>민턴LIVE 내 경기</title>
 <meta property="og:site_name" content="민턴라이브">
 <meta property="og:title" content="민턴라이브 내 경기">
@@ -13,20 +13,20 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="js/storage.js?v=1.10.827"></script>
-<link rel="stylesheet" href="css/live.css?v=1.10.827">
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.827">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.827">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.827">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.827">
+<script src="js/storage.js?v=1.10.828"></script>
+<link rel="stylesheet" href="css/live.css?v=1.10.828">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.828">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.828">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.828">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.828">
 
-<link rel="stylesheet" href="css/team-desk.css?v=1.10.827">
-<link rel="stylesheet" href="css/field-ui.css?v=1.10.827">
+<link rel="stylesheet" href="css/team-desk.css?v=1.10.828">
+<link rel="stylesheet" href="css/field-ui.css?v=1.10.828">
 </head>
 <body class="km-member-page km-live-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.827" alt="" width="30" height="30"><span>민턴LIVE</span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.828" alt="" width="30" height="30"><span>민턴LIVE</span></span>
     <span id="memberPageState" class="km-member-state">확인 중</span>
   </div>
 </header>
@@ -37,21 +37,24 @@
   🏸 <b>민턴LIVE</b> · 기획·제작 김민현<br>
   <a href="index.html#appVersion" target="_blank" rel="noopener noreferrer" style="color:var(--bl);text-decoration:none;">이메일 · 카카오톡 문의</a>
   &nbsp;·&nbsp;
-  <span id="appVersion">v1.10.827</span>
+  <span id="appVersion">v1.10.828</span>
 </div>
 
 <dialog id="teamDesk" aria-labelledby="teamDeskTitle">
   <div class="td-body">
-    <div class="td-head"><h2 id="teamDeskTitle">팀전 간편 지시</h2><button type="button" id="teamDeskClose">닫기</button></div>
+    <div class="td-head"><h2 id="teamDeskTitle">팀전 AI 지시</h2><button type="button" id="teamDeskClose">닫기</button></div>
     <p id="teamDeskOwner"></p>
     <div class="voice-area">
-      <button type="button" data-voice-mic aria-pressed="false" aria-describedby="voiceNotice"><svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg><span>말로 지시</span></button>
+      <button type="button" data-voice-mic aria-pressed="false" aria-describedby="voiceNotice"><svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg><span>다시 말하기</span></button>
       <p id="voiceNotice">예) 3번 경기 청마루 대신 청가람 넣어 줘</p>
       <p data-voice-status role="status" aria-live="polite"></p>
       <div data-voice-choices hidden></div>
     </div>
-    <input type="text" id="teamDeskInput" aria-label="팀전 지시 한 줄" placeholder="말한 내용 또는 직접 입력" maxlength="1500" autocomplete="off" enterkeyhint="done">
-    <button type="button" id="teamDeskReview">내용 확인</button>
+    <button type="button" data-voice-write aria-controls="teamWriting" aria-expanded="false">글로 입력</button>
+    <div id="teamWriting" data-voice-editor hidden>
+      <input type="text" id="teamDeskInput" aria-label="팀전 지시 한 줄" placeholder="지시를 한 줄로 입력하세요" maxlength="1500" autocomplete="off" enterkeyhint="done">
+      <button type="button" id="teamDeskReview">내용 확인</button>
+    </div>
     <section id="teamDeskMore" hidden>
       <strong id="teamDeskShort"></strong>
       <small>추가 인원을 모두 등록한 뒤 한 번에 맞추세요. 불참자 자리는 먼저 교체하세요.</small>
@@ -63,26 +66,23 @@
     <div id="teamDeskPreview" aria-live="polite" hidden></div>
     <button type="button" id="teamDeskApply" hidden>확인하고 적용</button>
     <p id="teamDeskStatus" role="status"></p>
-    <small class="voice-disclosure">기본 AI는 GPT입니다. 짧은 지시는 기기에서 처리하고 복잡한 지시는 인식된 이름을 번호로 바꿔 GPT에 보냅니다. 녹음은 저장하지 않습니다.</small>
+    <small class="voice-disclosure">복잡한 지시는 인식된 이름을 번호로 바꿔 GPT에 보냅니다. 녹음은 저장하지 않습니다.</small>
     <details><summary>지시 예시와 사용 범위</summary>
       경기 카드에서 <b>경기 번호</b>를 확인하세요. 코트 번호와 달라요.<br>7번 청팀 승 · 7번 홍팀 승 정정<br>
       7번 김하늘 대신 이봄 교체<br>김하늘 지각 · 김하늘 도착<br>김하늘 당일 취소 · 김하늘 조퇴<br>강산 홍팀 남 C 추가 · 이봄 여 40대 B 추가<br>팀을 생략하면 자동 추천합니다. 등록 후 출전 수 맞추기로 미리 볼 수 있습니다.<br>
       현재와 다음 라운드를 교체할 수 있습니다. 제외된 선수는 남은 모든 경기에서 교체할 수 있습니다. 지각이나 명단 추가만으로 대진이 바뀌지는 않습니다.
     </details>
-    <details class="voice-option"><summary>외부 GPT · 피클 앱 연결</summary><button type="button" id="teamDeskPrompt">GPT · 피클 연결 문구 복사</button>
-    <textarea id="teamDeskCopy" aria-label="연결 문구 직접 복사" readonly hidden></textarea>
-    <p>연결 문구를 GPT나 피클 앱에 붙여넣고 말하세요. 답변의 <b>지시 확인</b> 링크를 열거나 여기에 붙여넣으세요. 직접 한 줄 입력도 됩니다.</p></details>
   </div>
 </dialog>
-<script src="js/member-link-state.js?v=1.10.827"></script>
-<script src="functions/team-field-substitution.js?v=1.10.827"></script>
-<script src="functions/team-desk-guard.js?v=1.10.827"></script>
-<script src="functions/team-expand.js?v=1.10.827"></script>
-<script src="js/live-view.js?v=1.10.827"></script>
-<script src="js/voice-intents.js?v=1.10.827"></script>
-<script src="js/voice-model.js?v=1.10.827"></script>
-<script src="js/voice-desk.js?v=1.10.827"></script>
-<script src="js/club-board.js?v=1.10.827"></script>
-<script src="js/team-desk.js?v=1.10.827"></script>
+<script src="js/member-link-state.js?v=1.10.828"></script>
+<script src="functions/team-field-substitution.js?v=1.10.828"></script>
+<script src="functions/team-desk-guard.js?v=1.10.828"></script>
+<script src="functions/team-expand.js?v=1.10.828"></script>
+<script src="js/live-view.js?v=1.10.828"></script>
+<script src="js/voice-intents.js?v=1.10.828"></script>
+<script src="js/voice-model.js?v=1.10.828"></script>
+<script src="js/voice-desk.js?v=1.10.828"></script>
+<script src="js/club-board.js?v=1.10.828"></script>
+<script src="js/team-desk.js?v=1.10.828"></script>
 </body>
 </html>

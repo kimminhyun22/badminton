@@ -157,7 +157,7 @@
     const upload=el('input','',uploadLabel);upload.type='file';upload.multiple=true;upload.accept='image/*';upload.setAttribute('aria-label','캡처 이미지 여러 장');
     el('p','최대 8장씩 AI로 읽습니다. 화면에 적힌 회원 정보만 사용합니다.',body);
     const pasteBox=el('details','',body);
-    el('summary','밴드 명부 글로 비교 · GPT / 피클',pasteBox);
+    el('summary','밴드 명부 글로 비교',pasteBox);
     el('p','한 줄에 한 명씩 이름/출생연도/급수/성별 순으로 입력하세요. 모르는 항목은 생략하세요. 연락처는 넣지 마세요. 탈퇴가 확인된 경우에만 이름/탈퇴로 입력하세요.',pasteBox);
     const paste=el('textarea','',pasteBox);paste.rows=5;paste.placeholder='김하늘/79/B/여';paste.style.cssText='width:100%;box-sizing:border-box;font-size:16px';paste.setAttribute('aria-label','밴드 회원 목록');
     button('입력 명단 비교',()=>{

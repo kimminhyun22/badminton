@@ -208,7 +208,7 @@
         head.append(action);head.append(close);
       }else if(typeof options.onVoice==='function'){
         action.className='cb-voice';
-        action.textContent='말로 지시';
+        action.textContent='AI 지시';
         action.onclick=()=>{
           if(!dialog.open||standalone!==options||failure)return;
           updateStatus();

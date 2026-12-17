@@ -24,7 +24,7 @@ const roster=vm.runInNewContext(rosterMatch[1]);
 assert.strictEqual(roster.length,36,'8월 3일 준비 명단은 정확히 36명이어야 합니다.');
 assert.strictEqual(new Set(roster.map(row=>row[0])).size,36,'복구 명단에 중복 이름이 있으면 안 됩니다.');
 assert.strictEqual(roster.filter(row=>row[4]).length,7,'확정된 게스트 7명을 회원과 구분해야 합니다.');
-assert.deepStrictEqual(Array.from(roster.find(row=>row[0]==='김하주').slice(1,3)),['S','남'],'희소 S급 선수의 복구 기본값을 잃으면 안 됩니다.');
+assert.deepStrictEqual(Array.from(roster.find(row=>row[0]==='복구13').slice(1,3)),['S','남'],'희소 S급 선수의 복구 기본값을 잃으면 안 됩니다.');
 
 const recoverySandbox={DAILY_AUG3_RECOVERY_ROSTER:roster};
 vm.createContext(recoverySandbox);
@@ -42,19 +42,19 @@ this.api={
 `,recoverySandbox);
 
 const members=roster.filter(row=>!row[4]).map(([name,grade,gender,ageGroup])=>({name,grade,gender,ageGroup}));
-members.find(member=>member.name==='김하주').grade='A';
+members.find(member=>member.name==='복구13').grade='A';
 recoverySandbox.api.set([{name:'일만클럽',members}]);
 const rebuilt=recoverySandbox.api.build();
 assert(rebuilt,'일만클럽 명부 이름이 충분히 일치하면 복구본을 만들 수 있어야 합니다.');
 assert.strictEqual(rebuilt.targetDate,'2026-08-03');
 assert.strictEqual(rebuilt.players.length,36);
-assert.strictEqual(rebuilt.players.find(player=>player.name==='김하주').grade,'A','기존 회원은 코드 기본값보다 기기 명부의 최신 급수를 우선해야 합니다.');
-assert.strictEqual(rebuilt.players.find(player=>player.name==='강연수').isGuest,true,'게스트는 같은 이름의 회원과 섞이면 안 됩니다.');
+assert.strictEqual(rebuilt.players.find(player=>player.name==='복구13').grade,'A','기존 회원은 코드 기본값보다 기기 명부의 최신 급수를 우선해야 합니다.');
+assert.strictEqual(rebuilt.players.find(player=>player.name==='복구01').isGuest,true,'게스트는 같은 이름의 회원과 섞이면 안 됩니다.');
 
-const roleMembers=members.map(member=>member.name==='김민현'?{...member,name:'김민현(재무)',isClubOfficial:true}:member);
+const roleMembers=members.map(member=>member.name==='복구06'?{...member,name:'복구06(재무)',isClubOfficial:true}:member);
 recoverySandbox.api.set([{name:'일만클럽',members:roleMembers}]);
 const roleRebuilt=recoverySandbox.api.build();
-assert.strictEqual(roleRebuilt.players.find(player=>player.name==='김민현').isClubOfficial,true,'이름의 임원 표기가 달라도 현재 명부 권한을 복원해야 합니다.');
+assert.strictEqual(roleRebuilt.players.find(player=>player.name==='복구06').isClubOfficial,true,'이름의 임원 표기가 달라도 현재 명부 권한을 복원해야 합니다.');
 
 recoverySandbox.api.set([{name:'다른클럽',members}]);
 assert.strictEqual(recoverySandbox.api.build(),null,'이름이 같아도 일만클럽이 아니면 전용 복구본을 적용하면 안 됩니다.');

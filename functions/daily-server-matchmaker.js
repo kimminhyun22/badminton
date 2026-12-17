@@ -507,7 +507,7 @@ function relativePlayers(session, candidates, now, next=session.event.next){
   }, fairGap);
 }
 
-function bestReservationPairing(session, reservation, available, reference, now, attached){
+function bestReservationPairing(session, reservation, available, reference, now, attached, twoFree){
   const requested = (reservation.team1 || []).map(id=>playerById(session, id)).filter(Boolean);
   if(requested.length !== 2 || playerId(requested[0]) === playerId(requested[1]) || requested.some(player=>!available.some(row=>playerId(row) === playerId(player))))return null;
   if(partnerGap(requested) >= PARTNER_GAP_HARD)return null;
@@ -554,7 +554,16 @@ function bestReservationPairing(session, reservation, available, reference, now,
   // Never split a second request. If there are no unreserved opponents, try
   // an entire compatible pair and carry both IDs through entry and undo.
   if(!best){
-    for(const other of (session.reservations || []).slice().sort((a,b)=>number(a.createdAt)-number(b.createdAt))){
+    let others = (session.reservations || []).slice().sort((a,b)=>number(a.createdAt)-number(b.createdAt));
+    if(twoFree && available.length===8 && !candidates.length){
+      const byId = new Map(available.map(p=>[playerId(p),p]));
+      const ready = others.filter(r=>r!==reservation && r.id && !attached.has(text(r.id)) && r.mode==='pair' &&
+        Array.isArray(r.team1) && r.team1.length===2 && !r.team2?.length && r.team1.every(id=>byId.has(text(id))));
+      const team = r=>r.team1.map(id=>byId.get(text(id)));
+      if(ready.length===3 && reservation.mode==='pair' && !reservation.team2?.length)others=waitPriority.partnerOrder([reservation,...ready],
+        (a,b)=>pairingFor(session,team(a),team(b),reference,now,true,a));
+    }
+    for(const other of others){
       if(!other.id || text(other.id) === text(reservation.id) || attached.has(text(other.id)) || other.mode === 'match')continue;
       const ids = reservationPlayerIds(other);
       if(ids.length !== 2 || new Set([...ids, ...requested.map(playerId)]).size !== 4)continue;
@@ -890,7 +899,8 @@ function replenishPrepared(session, options = {}){
     for(const row of (session.reservations || []).slice().sort((a,b)=>number(a?.createdAt)-number(b?.createdAt))){
       if(attached.has(text(row?.id)))continue;
       if(reservationPlayerIds(row).some(id=>used.has(id)))continue;
-      pairing = bestReservationPairing(session, row, available, reference, now, attached);
+      pairing = bestReservationPairing(session, row, available, reference, now, attached,
+        session.event.next.length+2 <= Math.min(target,freeCourts+heldGames.length));
       if(pairing){
         reservation = row;
         break;
@@ -906,6 +916,34 @@ function replenishPrepared(session, options = {}){
       const overdue = waitPriority.overduePlayers(candidates, session.event.operationStartedAt || session.matchStartedAt, now, fairGap);
       const relative = relativePlayers(session, candidates, now);
       pairing = bestGeneratedPairing(session, candidates, reference, now, relative, overdue);
+      // Refine only the final two open courts drawn together, with all
+      // original players and no outstanding rotation priority.
+      const prior = generated[generated.length-1];
+      if(pairing && !options.avoidLineup && !pairing.fairnessCorrection &&
+        !relative.length && !overdue.length && tentative.has(prior) && session.event.next[session.event.next.length-1]===prior &&
+        session.event.next.length-heldGames.length+1===freeCourts){
+        const team = ids=>ids.map(id=>playerById(session,id));
+        const left = team(prior.t1Ids), right = team(prior.t2Ids);
+        const metric = (first,second,value)=>({...pairBalance(first,second),score:value.score,flexible:value.flexible,value});
+        const before = [metric(left,right,prior),metric(pairing.team1,pairing.team2,pairing)];
+        const eight = [...left,...right,...pairing.team1,...pairing.team2];
+        const ahead = session.event.next.slice(0,-1);
+        const started = session.event.operationStartedAt || session.matchStartedAt;
+        const split = !relativePlayers(session,eight,now,ahead).length &&
+          !waitPriority.overduePlayers(eight,started,now,fairGap).length &&
+          waitPriority.closerCourts(eight,before,(a,b)=>{
+            const candidate=pairingFor(session,a,b,reference,now,!!strictMatchType(a,b),null);
+            return candidate && metric(a,b,candidate);
+          });
+        if(split){
+          const index=generated.length-1;
+          const first=queueItem(session,split[0],now,requestId,index,null);
+          session.event.next[session.event.next.length-1]=generated[index]=first;
+          queueIds(first).forEach(id=>used.add(id));
+          dropProjectedConflicts(session,queueIds(first));
+          pairing=split[1];
+        }
+      }
       // 출전이 밀린 선수가 현재 풀에서 짝을 못 찾으면 자동 대기 경기 한 개만 풀어 재탐색한다.
       // 진행 경기·수동 편성·신청 파트너는 유지하며, 대안이 실제 성립할 때만 대기표를 바꾼다.
       // 입장 순서인 1순위 대진은 고정하고, 공정 보정은 뒤쪽 대진에서만 합니다.

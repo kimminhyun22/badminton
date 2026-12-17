@@ -3,8 +3,8 @@
 // A fresh connection can deliberately repeat an effect after it was reversed.
 (function(root){
 'use strict';
-const reconnect='이전 연결의 지시입니다. 간편 지시에서 연결 문구를 다시 복사하세요.';
-const repeated='이미 처리한 지시입니다. 다시 적용하지 않았습니다. 새 요청이면 연결 문구를 다시 복사하세요.';
+const reconnect='이전 연결의 지시입니다. 현재 경기의 AI 지시에서 다시 말씀하세요.';
+const repeated='이미 처리한 지시입니다. 다시 적용하지 않았습니다. 새 요청이면 AI 지시에서 다시 말씀하세요.';
 const norm=n=>encodeURIComponent(String(n||'').normalize('NFC').replace(/\s+/g,'').toLowerCase()).replace(/\./g,'%2E');
 function effect(c){
   const num=Number(c.matchNum);

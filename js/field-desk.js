@@ -66,21 +66,14 @@ const lineup=()=>JSON.stringify([session.event.active,eventNextList()].map(a=>(a
 let fromLink=false;
 let draft=new URLSearchParams(location.hash.slice(1)).get('desk');
 if(draft)history.replaceState(null,'',location.pathname+location.search);
-el('fieldPrompt').onclick=async()=>{
-  let url;
-  try{url=deskLink(location,checkinId,isSampleMode(),window.clubCheckin);}
-  catch(e){el('fieldError').textContent=e.message;return;}
-  const label=window.clubCheckin?.gameDate||'현재';
-  const prompt='민턴LIVE '+label+' 경기 진행을 도와줘. 다른 게임 대화에서 받은 주소는 쓰지 말고 아래 주소만 사용해. 한 번에 한 지시만 정리하고 이름이나 대상이 불명확하면 질문해. 형식은 김하늘 도착 / 김하늘 휴식 / 김하늘 복귀 / 김하늘 이봄 예약 / 김하늘 이봄 대 강산 정별 예약 / 2코트 김하늘 대신 이봄 교체 / 1순위 김하늘 대신 이봄 교체 중 하나야. 이 예시는 실행하지 마. 지시를 받으면 먼저 정리한 한 줄을 줘. 그다음 아래 주소 끝에 #desk= 와 한 줄을 UTF-8 URL 인코딩한 값을 붙여 대상 확인 링크를 만들어. 주소는 그대로 써. 실행은 임원이 링크에서 확인해야 하므로 완료했다고 말하지 마.\n'+url;
-  try{await navigator.clipboard.writeText(prompt);el('fieldError').textContent='복사했습니다. 사용할 AI에 붙여넣으세요.';}
-  catch{window.prompt('복사할 문구',prompt);}
-};
 function offer(){
   if(!draft||!officialTaskState()||board.open||dialog.open)return;
   if(!validDesk(location,checkinId,window.clubCheckin)){
-    draft=null;toast('이전 게임 지시입니다. 오늘 게임에서 연결 문구를 새로 복사하세요.');return;
+    draft=null;toast('이전 게임의 지시입니다. 현재 경기에서 다시 말씀하세요.');return;
   }
-  el('fieldCommand').click();fromLink=true;input.value=draft;draft=null;
+  // Opening an outside proposal must never request microphone access.
+  if(!openDesk(false))return;
+  fromLink=true;input.value=draft;draft=null;
 }
 window.addEventListener('hashchange',()=>{
   draft=new URLSearchParams(location.hash.slice(1)).get('desk');
@@ -132,8 +125,14 @@ const voiceNames=()=>{
   const seen=new Set(session.players.map(p=>String(p.id)));
   return [...session.players,...arrivalRows().filter(c=>!c.playerId||!seen.has(String(c.playerId)))].map(p=>p.name);
 };
+const reviewButton=el('fieldReview'),preview=el('fieldPlan');
+function clearPreview(){
+  preview.hidden=true;preview.textContent='';
+  reviewButton.hidden=input.closest('[data-voice-editor]').hidden;
+}
 const voice=window.VoiceDesk?.mount({
   dialog,input,mode:'daily',names:voiceNames,
+  onWriting(open){reviewButton.hidden=!open&&preview.hidden;},
   scope(){
     const state=officialTaskState();
     return !busy&&state&&!state.blocked&&state.actor.id===owner&&online()&&!sessionExpired()&&
@@ -151,10 +150,12 @@ const voice=window.VoiceDesk?.mount({
     if(locks.length||followGoal)throw Error('자유운동에서 지원하지 않는 지시입니다.');
     return parse(line).names;
   },
-  reset(){fromLink=false;el('fieldError').textContent='';},
+  reset(){fromLink=false;el('fieldError').textContent='';clearPreview();},
   review(){
     plan(input.value,officialTaskState(),session.players,arrivalRows());
-    el('fieldReview').scrollIntoView({block:'nearest'});
+    preview.textContent=input.value;
+    preview.hidden=false;reviewButton.hidden=false;
+    reviewButton.scrollIntoView({block:'nearest'});
   }
 });
 function openDesk(speaking){
@@ -165,10 +166,13 @@ function openDesk(speaking){
   el('fieldError').textContent=window.clubCheckin?.gameDate?window.clubCheckin.gameDate+' · '+session.arrivalClub+' · 이 게임에 적용합니다.':'';if(!dialog.open)dialog.showModal();
   dialog.querySelectorAll('details').forEach(node=>node.open=false);
   dialog.scrollTop=0;
-  if(speaking&&voice)voice.start();else input.focus();
+  if(voice)voice.setWriting(!speaking);
+  else input.closest('[data-voice-editor]').hidden=false;
+  clearPreview();
+  if(speaking&&voice)voice.start();
+  return true;
 }
-el('fieldCommand').onclick=()=>openDesk(false);
-el('fieldMic').onclick=()=>openDesk(true);
+el('fieldCommand').onclick=()=>openDesk(true);
 el('fieldBoardMic').onclick=()=>{
   const state=officialTaskState();
   if(!board.open||dialog.open||busy||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
@@ -176,7 +180,7 @@ el('fieldBoardMic').onclick=()=>{
   openDesk(true);
 };
 dialog.addEventListener('close',()=>{if(!dialog.open)input.value='';});
-input.addEventListener('input',()=>{fromLink=false;el('fieldError').textContent='';});
+input.addEventListener('input',()=>{clearPreview();fromLink=false;el('fieldError').textContent='';});
 input.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&(e.isComposing||e.repeat||voice?.listening()))e.preventDefault();
 });

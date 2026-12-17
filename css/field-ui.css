@@ -119,7 +119,6 @@
   }
   body .team-official-jump button.act { background:var(--ui-paper); color:var(--ui-ink); border-color:var(--bdr2) }
   body #teamDeskOpen { margin-bottom:12px; text-align:left }
-  #teamDeskOpen .field-icon { color:#ff9c4b; margin-right:7px }
   #teamDeskOpen span { color:#ececf0; font-weight:550 }
   body #teamDesk { color:var(--ui-ink); box-shadow:0 15px 65px #15152230 }
   body #teamDesk::backdrop,body #boardIdentity::backdrop { background:#15151c66 }
@@ -236,15 +235,15 @@
   body.km-live-page .live-board .live-team-label,body.km-live-page .live-board .live-type { font-size:16px!important }
 }
 
-/* The mic and the text path remain independently reachable at 320px. */
+/* One voice-first entry. Keep writing and approval separate inside the dialog. */
 @media screen {
-  body .voice-entry {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+  body .voice-entry {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:stretch}
   body #teamDeskEntry {margin:12px 0}
   body #teamDeskEntry #teamDeskOpen {margin:0;padding:9px 12px;min-width:0;border-radius:14px;overflow-wrap:anywhere}
   body #teamDeskOpen strong {display:block;font-size:16px}
-  body #teamDeskOpen small:not([hidden]) {font-size:13px}
+  body #teamDeskOpen small:not([hidden]) {font-size:13px;white-space:normal;text-align:center}
   body #officialQuickMenu #fieldCommand {min-width:0;text-align:center;align-items:center;font-size:15px;word-break:keep-all}
-  body #teamDeskEntry #teamDeskMic,body #officialQuickMenu #fieldMic,
+  body #teamDeskEntry #teamDeskOpen,body #officialQuickMenu #fieldCommand,
   body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-mic] {
     display:flex;align-items:center;flex-direction:row;justify-content:center;gap:6px;
     background:#242429;color:white;border:1px solid #ff882a;box-shadow:0 0 0 1px #ff7b1d44,0 2px 12px #ff7b1d17;
@@ -267,17 +266,14 @@
   #fieldForm #fieldReview {background:#242429;color:white;min-height:48px}
   #fieldForm input {color:#202025;border:1px solid #c8c8d0;border-radius:12px}
   #fieldForm summary {cursor:pointer;padding:10px 0;min-height:44px}
-  #fieldForm details,#teamDesk details.voice-option {font-size:14px;color:#5f606a}
-  #fieldForm .voice-option button,#teamDesk .voice-option button {margin-bottom:8px;width:100%}
-  #fieldForm .voice-option small {font-size:13px}
+  #fieldForm details {font-size:14px;color:#5f606a}
   @media(max-width:370px){
-    body #teamDeskEntry #teamDeskMic,body #officialQuickMenu #fieldMic {padding:8px;font-size:15px}
-    #teamDeskEntry #teamDeskOpen .field-icon {display:none}
+    body #teamDeskEntry #teamDeskOpen,body #officialQuickMenu #fieldCommand {padding:8px;font-size:15px}
   }
 }
 
 @media screen {
-  body #teamDeskEntry:has(#teamDeskBoard){grid-template-columns:minmax(0,1fr) auto auto}
+  body #teamDeskEntry:has(#teamDeskBoard){grid-template-columns:minmax(0,1fr) auto}
   body #teamDeskEntry #teamDeskBoard,body #clubPublicBoard .cb-voice,body #fieldBoard #fieldBoardMic {
     font:700 16px/1.3 system-ui;min-height:48px;border-radius:14px;padding:10px 13px;
     background:#242429;color:white;border:1px solid #ff882a;cursor:pointer;white-space:nowrap
@@ -291,8 +287,17 @@
     background:#fff9f3;color:#252328;border:1px solid #ef873f;border-radius:12px;
     width:100%;min-height:48px;cursor:pointer;padding:10px;margin:0;touch-action:manipulation
   }
-  @media(max-width:399px){
-    body #teamDeskEntry:has(#teamDeskBoard){grid-template-columns:1fr 1fr}
-    body #teamDeskEntry #teamDeskBoard{grid-column:span 2}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-write] {
+    min-height:44px;padding:8px 12px;font:inherit;font-size:15px;line-height:1.4;font-weight:600;
+    color:#484850;background:#f4f4f6;border:1px solid #dedee4;border-radius:12px;
+    cursor:pointer;width:100%;touch-action:manipulation
   }
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor]:not([hidden]){
+    display:grid;gap:10px;grid-template-columns:minmax(0,1fr)
+  }
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [hidden]{display:none!important}
+  #fieldForm #fieldPlan{font-size:17px;font-weight:650;background:#f4f4f6;padding:12px;border-radius:12px}
+  #teamDeskEntry #teamDeskOpen strong {min-width:0;text-align:center}
+  #teamDeskEntry #teamDeskOpen strong small {color:#ffdfb8}
+  #teamDeskEntry #teamDeskBoard {min-width:78px}
 }

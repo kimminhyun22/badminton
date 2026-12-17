@@ -212,3 +212,47 @@ for(const restPass of [true,{officialHold:true}]){
   assert.equal(key(draw(s)[0]),key(first),'redraw exclusion must not leak into the next request');
 }
 console.log('PASS court fill, protected lineups, partner boundaries, reservations, waiting priority, holds and redraw.');
+
+// Two legal games can still leave a pronounced imbalance on the last court.
+// Check the actual operation-start path, not just the intermediate draw.
+{
+  const ratings=[5,6.5,4.5,5.5,4.5,5.5,4,5.5];
+  const s=roster(Array(8).fill(4),2);
+  s.players.forEach((p,i)=>p.skillRating=ratings[i]);
+  const games=start(s).event.active;
+  assert.equal(games.length,2);
+  verify(s,games);
+  for(const g of games){
+    const m=preparedPairing(s,g.t1Ids,g.t2Ids,{now});
+    assert.ok(m.adjustedLevelDiff<=0.03 && m.levelDiff<=0.5 && !m.flexible,
+      'same eight players can have two close games');
+  }
+  const locked=roster(Array(8).fill(4),3);
+  locked.players.forEach((p,i)=>p.skillRating=ratings[i]);
+  const announced={id:'first',serverGenerated:true,t1Ids:['p3','p4'],t2Ids:['p5','p6']};
+  locked.event.next.push({...announced});
+  assert.equal(draw(locked).length,1);
+  assert.deepEqual(locked.event.next[0],announced,'keep an existing first court even if rearranging it would improve balance');
+}
+{
+  const ratings=[4,4,4,4,3.25,3.25,4.75,4.75];
+  const make=courts=>{
+    const s=roster(Array(8).fill(4),courts);
+    s.players.forEach((p,i)=>p.skillRating=ratings[i]);
+    s.reservations=[0,1,2,3].map(i=>({id:'pair'+i,mode:'pair',team1:['p'+(2*i+1),'p'+(2*i+2)],createdAt:now-100+i}));
+    return s;
+  };
+  const s=make(2),live=start(s);
+  assert.equal(live.event.active.length,2,'choose compatible opponents for both requests before filling two empty courts');
+  verify(s,live.event.active);
+  assert.equal(live.reservations.length,0);
+  assert.deepEqual(live.event.active.flatMap(g=>[g.reservationId,g.partnerReservationId]).sort(),s.reservations.map(r=>r.id));
+  for(const g of live.event.active){
+    assert.deepEqual(g.t1Ids,g.autoHandoffReservation.team1);
+    assert.deepEqual(g.t2Ids,g.autoHandoffPartnerReservation.team1);
+  }
+  assert.equal(draw(make(1))[0].partnerReservationId,'pair1','one available court keeps the first compatible partner request');
+  const stopped=make(2);
+  stopped.players[7].status='rest';
+  assert.equal(draw(stopped)[0].partnerReservationId,'pair1','a resting player is unavailable for the second game');
+}
