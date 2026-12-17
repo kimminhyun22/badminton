@@ -20,6 +20,7 @@
 <link rel="icon" type="image/png" href="favicon-32.png?v=1.10.821">
 <link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.821">
 
+<link rel="stylesheet" href="css/team-desk.css?v=1.10.821">
 </head>
 <body class="km-member-page km-live-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
@@ -40,8 +41,28 @@
   <span id="appVersion">v1.10.821</span>
 </div>
 
+<dialog id="teamDesk" aria-labelledby="teamDeskTitle">
+  <div class="td-body">
+    <div class="td-head"><h2 id="teamDeskTitle">팀전 간편 지시</h2><button type="button" id="teamDeskClose">닫기</button></div>
+    <p id="teamDeskOwner"></p>
+    <button type="button" id="teamDeskPrompt">GPT · 피클 연결 문구 복사</button>
+    <textarea id="teamDeskCopy" aria-label="연결 문구 직접 복사" readonly hidden></textarea>
+    <p>GPT나 피클에 연결 문구를 붙여넣고 요청하세요. 답변의 링크를 열거나 한 줄을 여기에 붙여넣으세요. 직접 써도 됩니다.</p>
+    <input type="text" id="teamDeskInput" aria-label="팀전 지시 한 줄" placeholder="예) 7번 청팀 승" maxlength="1500" autocomplete="off" enterkeyhint="done">
+    <button type="button" id="teamDeskReview">내용 확인</button>
+    <div id="teamDeskPreview" aria-live="polite" hidden></div>
+    <button type="button" id="teamDeskApply" hidden>확인하고 적용</button>
+    <p id="teamDeskStatus" role="status"></p>
+    <details><summary>지시 예시와 사용 범위</summary>
+      코트 번호 대신 경기 번호를 씁니다.<br>7번 청팀 승 · 7번 홍팀 승 정정<br>
+      7번 김하늘 대신 이봄 교체<br>김하늘 지각 · 김하늘 도착<br>강산 홍팀 남 C 추가<br>
+      교체는 현재와 다음 라운드에서 즉시 반영됩니다. 지각이나 명단 추가만으로 대진이 바뀌지는 않습니다.
+    </details>
+  </div>
+</dialog>
 <script src="js/member-link-state.js?v=1.10.821"></script>
 <script src="functions/team-field-substitution.js?v=1.10.821"></script>
 <script src="js/live-view.js?v=1.10.821"></script>
+<script src="js/team-desk.js?v=1.10.821"></script>
 </body>
 </html>

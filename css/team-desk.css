@@ -1,0 +1,27 @@
+#teamDeskOpen{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;background:#165b49;color:white;border:0;border-radius:12px;padding:12px 14px;font:inherit;font-weight:700;line-height:1.4;min-height:48px;cursor:pointer;margin:12px 0 4px}
+#teamDeskOpen strong{font-size:16px}
+#teamDeskOpen span{font-size:14px;color:#e4faf2}
+#teamDesk{position:fixed;inset:0;margin:auto;padding:0;box-sizing:border-box;border:0;border-radius:20px;max-width:calc(100vw - 20px);width:440px;max-height:90vh;max-height:90dvh;color:#17332a;background:white;font:inherit;text-align:left;box-shadow:0 15px 65px #09251e40;overflow:auto;overscroll-behavior:contain}
+#teamDesk::backdrop{background:#08251c80}
+#teamDesk [hidden]{display:none!important}
+#teamDesk *{box-sizing:border-box;letter-spacing:normal;word-break:keep-all;overflow-wrap:anywhere}
+#teamDesk .td-body{padding:18px;display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#teamDesk .td-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#teamDesk :is(h2,p,small){margin:0;color:inherit;line-height:1.5}
+#teamDesk h2{font-size:20px;font-weight:800}
+#teamDesk :is(p,small){font-size:14px}
+#teamDesk button{font:inherit;font-size:16px;min-height:45px;cursor:pointer;border:1px solid #b6cdc4;color:#12533f;background:white;font-weight:700;padding:9px 12px;border-radius:10px}
+#teamDesk button:disabled{opacity:.55}
+#teamDesk button:focus-visible,#teamDesk input:focus-visible{outline:3px solid #1984a2}
+#teamDesk :is(#teamDeskReview,#teamDeskApply){width:100%;background:#165b49;border:1px solid #165b49;color:#fff}
+#teamDesk #teamDeskApply.warn{background:#984307;border-color:#984307}
+#teamDesk input,#teamDesk textarea{background:white;color:#132f26;padding:13px 11px;border-radius:10px;border:1px solid #97afa8;width:100%;font:inherit;font-size:16px;min-width:0}
+#teamDesk #teamDeskCopy{min-height:120px}
+#teamDesk #teamDeskOwner{font-size:14px;color:#45665d}
+#teamDesk #teamDeskPreview{padding:12px;background:#edf8f0;border-radius:12px;white-space:pre-line;font-size:16px;line-height:1.65}
+#teamDesk #teamDeskPreview.warn{background:#fff0df;color:#7d3909}
+#teamDesk #teamDeskStatus{font-weight:700;color:#135441}
+#teamDesk #teamDeskStatus:empty{display:none}
+#teamDesk #teamDeskStatus.error{color:#a23c16}
+#teamDesk details{font-size:14px;line-height:1.8;color:#375949}
+#teamDesk summary{cursor:pointer;padding:6px 0}

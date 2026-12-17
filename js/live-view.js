@@ -76,8 +76,11 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','
 
 const params=new URLSearchParams(location.search);
 const liveId=(params.get('id')||'').toUpperCase();
-const _viewerParamName=(params.get('viewer')||params.get('name')||'').trim();
-const _viewerParamMember=(params.get('member')||params.get('memberId')||'').trim();
+// A command link must never change the operator identity.
+const _commandFragment=new URLSearchParams(location.hash.slice(1));
+const _deskLink=_commandFragment.has('team')||_commandFragment.has('desk');
+const _viewerParamName=_deskLink?'':(params.get('viewer')||params.get('name')||'').trim();
+const _viewerParamMember=_deskLink?'':(params.get('member')||params.get('memberId')||'').trim();
 let liveDb=null;
 let _teamRosterSort=localStorage.getItem('kokmatch_live_roster_sort')||'name';
 let _teamRosterOpen=false;
@@ -1506,7 +1509,7 @@ function closeTeamResultPanel(){
   if(box)box.classList.remove('show');
 }
 /* 임원 명령 한 줄 보내기 — 교체·정정·미실시·이름·코트·되돌리기가 모두 이 길을 씁니다. */
-async function _sendTeamOfficialCommand(kind, command, okMessage){
+async function _sendTeamOfficialCommand(kind, command, okMessage, stillValid){
   const d=window._lastLiveData;
   const viewer=_viewerInfo(d);
   if(!viewer)return alert('내 이름을 먼저 선택해주세요.');
@@ -1516,6 +1519,7 @@ async function _sendTeamOfficialCommand(kind, command, okMessage){
     const callable=firebase.functions().httpsCallable('submitTeamOfficialRequest');
     const grantToken=await ensureTeamOfficialGrant(d);
     if(!grantToken)return alert(_teamGrantFailMessage());
+    if(stillValid&&(_teamGrantName!==viewer.n||!stillValid()))return false;
     const res=await callable({liveId,grantToken,command:{
       operationId:kind+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
       actorPlayerName:viewer.n||viewer.name||'',
