@@ -9567,7 +9567,15 @@ function _teamFlashNote(message){
   _teamFlashNote._t=setTimeout(()=>el.classList.remove('on'),2200);
 }
 let _teamShareReadyKey='',_teamSharePreparing=null;
+// A live board can exist without a sign-up sheet. Rendering the share control
+// must not assign a fresh RSVP id: the server still owns the original identity.
+function _teamDirectShareUrl(){
+  if(typeof _liveId==='undefined'||!_liveId||!currentMatches.length||
+     !(_liveOn||_liveMatchStartedAt)||_currentBracketRsvpId())return '';
+  return _liveUrl();
+}
 function _teamShareSnapshot(){
+  if(_teamDirectShareUrl())return null;
   if(currentMatches.length)_rsvpEnsureCurrentEventLink({silent:true,createIfMissing:true});
   if(!_rsvpSessionMembers().length||!_fbInit())return null;
   rsvpEnsureId();
@@ -9614,21 +9622,22 @@ async function rsvpCopyShareText(auto,channel){
   // 밴드 창을 제스처 안에서 먼저 연다 — 아래 await(게시) 뒤에는 팝업 차단에 걸린다
   const popup=channel==='band'?_teamOpenSharePopup():null;
   const failShare=(msg)=>{if(popup&&!popup.closed)popup.close();alert(msg);return false;};
-  if(currentMatches.length)_rsvpEnsureCurrentEventLink({silent:true,createIfMissing:true});
+  const direct=typeof _teamDirectShareUrl==='function'?_teamDirectShareUrl():'';
+  if(!direct&&currentMatches.length)_rsvpEnsureCurrentEventLink({silent:true,createIfMissing:true});
   if(!_rsvpSessionMembers().length){
     teamLiveOpenPlayers();
     return failShare('관리자가 오늘 팀전 참가자를 먼저 세팅해 주세요.');
   }
   if(!_fbInit())return failShare('팀전 링크 서버 연결에 실패했어요. 네트워크를 확인해 주세요.');
-  rsvpEnsureId();
-  const url=_rsvpUrl();
+  if(!direct)rsvpEnsureId();
+  const url=direct||_rsvpUrl();
   _rsvpApplyAutoTitle(false);
   const title=_rsvpTitle();
   // 카카오톡은 link 필드가 주소를 붙이므로 본문에는 넣지 않는다(넣으면 주소가 두 번 보인다)
   const body=`🏸 ${title}\n내 이름을 눌러 실중계에 들어가세요.`;
   const text=`${body}\n\n${url}`;
   // Acknowledged preparation lets Web Share run in the original click gesture.
-  if(_teamShareSnapshot()?.key!==_teamShareReadyKey){
+  if(!direct&&_teamShareSnapshot()?.key!==_teamShareReadyKey){
     if(!await _teamPrepareShareLink())return failShare('팀전 링크 저장에 실패했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.');
   }
   // 채널 버튼을 눌렀으면 그 앱의 공유가 바로 열린다 — 안내창은 띄우지 않는다
