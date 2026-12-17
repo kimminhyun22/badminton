@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>민턴LIVE · 청홍전 간편 지시 연습</title>
+<style>
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;color-scheme:light}
+body{--ink:#1c1c20;--muted:#5e606a;--line:#dedfe4;--light:#f4f4f7;--ring:#ff791e;--accent:#9f3e00;margin:0;background:#f6f6f8;color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+h1,h2,p{margin:0}
+main{max-width:980px;padding:clamp(14px,3vw,34px);margin:0 auto;padding-bottom:max(30px,env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:16px;font-weight:750;padding-block:4px 12px}
+header b{font-size:13px;font-weight:650;border-radius:22px;background:#fff1e6;color:var(--accent);padding:4px 12px}
+h1{font-weight:730;font-size:clamp(24px,3.5vw,32px);letter-spacing:-.03em}
+.caption{font-size:14px;line-height:1.5;color:var(--muted);margin:6px 0 0}
+.setup{margin:14px 0;padding:12px 15px;background:#ececf0;border-radius:14px;font-size:14px}
+.setup strong{font-weight:700}
+button,a{cursor:pointer;font:inherit;font-size:15px;font-weight:670;display:inline-flex;align-items:center;justify-content:center;min-width:0;min-height:46px;gap:7px;border-radius:12px;color:var(--ink);background:#fff;border:1px solid var(--line);padding:8px 12px;text-align:center;text-decoration:none;touch-action:manipulation}
+button:active,a:active{opacity:.85}
+:focus-visible{outline:3px solid #b84700;outline-offset:3px}
+nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:4px;border-radius:15px;background:#e9e9ed;margin:14px 0}
+nav button{font-size:15px;font-weight:600;padding:3px;min-height:44px;background:transparent;border:1px solid transparent;color:var(--muted)}
+nav button[aria-pressed=true]{background:#fff;color:var(--ink);border-color:var(--ring);box-shadow:0 0 10px #ff791e24}
+.panels{display:grid;grid-template-columns:1fr;gap:14px;align-items:start}
+article{background:white;min-width:0;border:1px solid var(--line);border-radius:22px;padding:clamp(15px,2.4vw,23px);box-shadow:0 4px 15px #191a2104;scroll-margin-top:12px}
+h2{font-weight:700;letter-spacing:-.02em;font-size:19px;line-height:1.4;display:flex;gap:8px;align-items:center}
+.step{flex:none;display:inline-grid;place-items:center;height:25px;width:25px;font-size:14px;color:white;background:#252529;border-radius:50%}
+.ask{margin:18px 0 0 auto;background:#efeff3;border-radius:18px 18px 4px 18px;padding:12px 15px;width:fit-content;max-width:94%}
+.answer{margin-top:20px;border-top:1px solid var(--line);padding-top:15px}
+.tag{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:13px;font-weight:650;margin:0 0 6px}
+svg{flex-shrink:0;width:19px;height:19px}
+#command{font-size:17px;line-height:1.55;font-weight:680}
+.main{width:100%;margin-top:15px;background:#242429;border-color:var(--ring);color:#fff;box-shadow:0 0 0 .5px var(--ring),0 0 13px #ff791e20;min-height:50px;font-size:16px}
+.main svg{color:#ff9c53}
+#open[aria-expanded=true]{background:#f6f6f8;border-color:var(--line);box-shadow:none;color:var(--ink)}
+#open[aria-expanded=true] svg{color:var(--ink)}
+.hint{font-size:14px;color:var(--muted);line-height:1.55;margin-top:12px}
+.screen{margin-top:13px;background:var(--light);padding:14px;border-radius:14px}
+.screen b{font-size:17px}
+.screen p{line-height:1.65;white-space:pre-line}
+#preview[data-warning=true]{background:#fff4e9;color:#703209}
+#preview{font-size:15px}
+#review,#result{outline:none}
+#result .screen{border-left:3px solid var(--ring)}
+#change{font-weight:700;font-size:17px}
+#before{font-size:14px;color:var(--muted);margin:14px 0 0}
+#again,#back{width:100%;margin-top:10px}
+#next{text-align:center}
+#empty{color:var(--muted)}
+#empty h2{color:var(--ink)}
+#empty p{margin-top:12px;line-height:1.65}
+footer{margin-top:16px;font-size:13px;color:var(--muted);padding:0 3px}
+@media(min-width:740px){.panels{grid-template-columns:repeat(2,minmax(0,1fr))}.setup{font-size:15px}#empty{background:transparent;border-style:dashed;box-shadow:none;min-height:230px}}
+@media(max-width:739px){#empty{display:none}}
+@media(max-width:370px){nav button{font-size:14px}body{font-size:15px}.setup{font-size:13px}.caption{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header>민턴LIVE <b>연습 전용</b></header>
+<h1>청홍전 간편 지시</h1>
+<p class="caption">가명으로 만든 AI 답변 예시입니다. GPT·피클에 전송되거나 실제 대진에 반영되지 않습니다.</p>
+<div class="setup"><strong>실전에서 처음 연결할 때</strong><br>공유 링크에서 임원 이름 선택 → <strong>간편 지시</strong> → <strong>GPT · 피클 연결 문구 복사</strong> → 원하는 AI 채팅에 붙여넣고 요청하세요.</div>
+<nav id="choices" aria-label="연습할 지시"></nav>
+<div class="panels">
+<article id="chat">
+<h2><span class="step">1</span>AI에게 이렇게 말하세요</h2>
+<p id="request" class="ask"></p>
+<div class="answer">
+<p class="tag"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8zM19 2v6m-3-3h6"/></svg> GPT · 피클 답변 예시</p>
+<p id="command"></p>
+<a id="open" class="main" href="#review" aria-controls="review" aria-expanded="false">지시 확인 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
+<p id="hint" class="hint"></p>
+</div>
+</article>
+<article id="empty">
+<h2><span class="step">2</span>임원이 직접 확인합니다</h2>
+<p><b>지시 확인</b>을 누르면 이곳에 변경 내용이 나타납니다. 적용을 누르기 전까지 대진은 그대로입니다.</p>
+<p>청홍전 · 2코트 · 1인 3게임 목표<br>경기 번호와 코트 번호를 구분하세요.</p>
+</article>
+<article id="review" hidden tabindex="-1" aria-labelledby="reviewTitle">
+<h2 id="reviewTitle"><span class="step">2</span>팀전 간편 지시</h2>
+<p class="caption">임원 확인 전 · 연습 대진</p>
+<div class="screen" id="preview"><p id="plan"></p></div>
+<button id="apply" class="main" type="button"></button>
+<button id="back" type="button">적용하지 않고 돌아가기</button>
+</article>
+<article id="result" hidden tabindex="-1" aria-labelledby="resultTitle">
+<h2 id="resultTitle"><span class="step">3</span>연습 대진에 적용했습니다</h2>
+<p id="before"></p>
+<div class="screen"><p id="change"></p></div>
+<p class="hint" id="detail"></p>
+<button id="next" type="button" class="main"></button>
+<button id="again" type="button">같은 예시 다시 연습</button>
+</article>
+</div>
+<footer>실전에서 링크가 열리지 않으면 답변 한 줄을 <b>간편 지시</b>에 붙여넣고 <b>내용 확인</b>을 누르세요.<br>각 예시는 독립적으로 시작합니다. 재편성은 청신입이 등록된 상태입니다.</footer>
+</main>
+<script>
+'use strict';
+const cases=[{"before":"3번 경기 청팀 · 청마루 · 청바다","result":"3번 경기 청팀 · 청가람 · 청바다","detail":"2라운드 1코트에서 청마루 대신 청가람이 뜁니다. 이 한 경기만 바뀌어 청마루는 2게임, 청가람은 4게임이 됩니다.","short":"교체","request":"다음 라운드 3번 경기에서 청마루 대신 청가람이 뛰게 해 줘.","line":"3번 청마루 대신 청가람 교체","hint":"경기 번호를 말하세요. 3번 경기는 1코트에서 열립니다.","preview":"2라운드 · 1코트 · 3번 경기\n청마루 → 청가람 교체\n교체 팀 전력 차  합계 0.00 · 파트너 보정 0.00","label":"확인하고 적용","warning":false},{"before":"청마루 · 출전 가능","result":"청마루 · 지각으로 일시 제외","detail":"3번 · 7번 · 11번 경기 배정은 그대로입니다. 도착하면 “청마루 도착”으로 복귀시킬 수 있습니다.","short":"지각","request":"청마루가 늦는대. 도착할 때까지 빼 줘.","line":"청마루 지각","hint":"선수의 상태만 바뀝니다. 빈자리는 별도로 교체하세요.","preview":"청마루 · 지각으로 일시 제외\n남은 경기 3번 · 7번 · 11번\n도착 전 필요한 자리만 교체하세요. 이후 경기는 그대로 둡니다.","label":"확인하고 적용","warning":false},{"before":"1라운드 · 청팀 1승 · 홍팀 0승","result":"2라운드 · 청팀 1승 · 홍팀 1승","detail":"2번 경기 결과가 홍팀 승리로 기록되어 1라운드가 끝났습니다.","short":"승패","request":"2번 경기는 홍팀이 이겼어. 결과를 넣어 줘.","line":"2번 홍팀 승","hint":"현재 라운드의 경기 결과를 입력합니다.","preview":"1라운드 · 2코트 · 2번 경기\n홍 팀 승 입력\n청다온 · 청라온 대 홍다온 · 홍라온","label":"확인하고 적용","warning":false},{"before":"참가자 16명","result":"참가자 17명 · 청신입 등록","detail":"청신입은 아직 0게임입니다. 참가자 추가를 마치면 출전 수를 맞추세요.","short":"추가","request":"청신입을 청팀으로 추가해 줘. 남자 C조야.","line":"청신입 청팀 남 C 추가","hint":"등록 후 출전 수를 맞추는 과정도 연습할 수 있습니다.","preview":"청신입 · 청 팀 명단 추가\n남 · C조 · 이번 팀전만 등록합니다. 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.","label":"확인하고 적용","warning":false},{"before":"17명 · 12경기 · 청신입 0게임","result":"17명 · 14경기 · 청신입 3게임","detail":"이 예시에서는 12명이 3게임, 5명이 4게임을 뜁니다. 1라운드가 늘어나 약 12분 더 걸립니다.","short":"재편성","request":"청신입도 들어왔으니 다들 세 게임씩 뛸 수 있게 맞춰 줘.","line":"전원 3게임 맞추기","hint":"복식은 네 명이 한 경기입니다. 추가로 뛸 선수와 종료 시간을 확인하세요.","preview":"출전 대상 17명 · 최소 3게임\n12 → 14경기 · 6 → 7라운드 · 약 12분 연장 필요\n청신입 0 → 3게임 (6번 · 10번 · 13번)\n추가 출전 청마루 4회, 홍가람 4회, 홍나래 4회, 홍바다 4회, 홍하늘 4회\n현재 라운드·기록·시작한 경기 유지\n변경 경기 최대 전력 차  합계 0.50 · 파트너 보정 0.33\n전체 연속 출전 3회 · 파트너 반복 0회\n6번 3R 2코트 · 청라온→청신입\n청나래·청신입 대 홍가람·홍다온\n10번 5R 2코트 · 청나래→청신입\n청신입·청다온 대 홍나래·홍다온\n13번 7R 1코트 · 신규\n청라온·청신입 대 홍가람·홍하늘\n14번 7R 2코트 · 신규\n청나래·청마루 대 홍나래·홍바다\n적용 후 한 번에 되돌릴 수 없습니다. 종료 가능 시간을 확인하세요.","label":"확인하고 대진 적용","warning":true}];
+const el=id=>document.getElementById(id);
+let idx=0;
+function show(section){
+ for(const id of ['empty','review','result'])el(id).hidden=id!==section;
+ el('open').setAttribute('aria-expanded',String(section==='review'));
+}
+function focusOn(id){
+ const target=el(id);
+ target.focus({preventScroll:true});
+ if(target.getBoundingClientRect().top<0||target.getBoundingClientRect().bottom>window.innerHeight)target.scrollIntoView({block:'start'});
+}
+function choose(i,move){
+ idx=i;
+ const c=cases[i];
+ Array.from(el('choices').children).forEach((btn,j)=>btn.setAttribute('aria-pressed',String(i===j)));
+ el('request').textContent=c.request;
+ el('command').textContent=c.line;
+ el('hint').textContent=c.hint;
+ el('plan').textContent=c.preview;
+ el('preview').dataset.warning=String(c.warning);
+ el('apply').textContent=c.label;
+ el('before').textContent='변경 전 · '+c.before;
+ el('change').textContent=c.result;
+ el('detail').textContent=c.detail;
+ el('next').textContent=i===3?'출전 수 맞추기 연습':cases[(i+1)%cases.length].short+' 연습하기';
+ show('empty');
+ if(move)focusOn('choices');
+}
+cases.forEach((c,i)=>{
+ const b=document.createElement('button');
+ b.type='button';b.textContent=c.short;
+ b.addEventListener('click',()=>choose(i,false));
+ el('choices').appendChild(b);
+});
+el('open').addEventListener('click',e=>{e.preventDefault();show('review');focusOn('review');});
+el('apply').addEventListener('click',()=>{if(el('review').hidden)return;show('result');focusOn('result');});
+el('back').addEventListener('click',()=>{show('empty');focusOn('open');});
+el('again').addEventListener('click',()=>choose(idx,true));
+el('next').addEventListener('click',()=>choose((idx+1)%cases.length,true));
+el('choices').tabIndex=-1;
+choose(0,false);
+</script>
+</body>
+</html>
