@@ -129,7 +129,7 @@
     font-size:15px;
   }
   body #teamDesk #teamDeskPreview, body #fieldForm #fieldPlan {font-size:16px;line-height:1.5}
-  body #fieldForm #fieldPlan button {
+  body #teamDesk #teamDeskPreview button, body #fieldForm #fieldPlan button {
     display:block;
     width:100%;
     min-height:46px;

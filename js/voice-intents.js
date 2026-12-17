@@ -181,7 +181,84 @@ function lateCover(text,names){
   if(names.some(n=>n&&[m[1],m[2]].some(q=>['이','가','은','는','을','를','로','님'].some(end=>plain(n)===q+end&&s.includes(q+end)))))return null;
   return {out:out[0],incoming:incoming[0]};
 }
-const api={interpret,number,lateCover};
+// Shared by both desks. Resolve words only. The caller must still bind the
+// target to the visible game, check authority and get explicit confirmation.
+function operation(text,mode,names=[]){
+  if(typeof text!=='string'||text.length>180||/[\r\n#@/:]/.test(text))return null;
+  const s=plain(text).replace(/[.!。]+$/,'').replace(/^(?:저기요|부탁인데|지금|자,)/,'')
+    .replace(/^(?:방금|아까|기존에)?예약(?:해둔|했던|한|해놓은)(?:거|것|걸|내용|게임|대진)(?:를|을)?(?=좀?취소)/,'예약')
+    .replace(/^첫번째코트/,'1코트').replace(/^두번째코트/,'2코트')
+    .replace(/^(?:일|한|첫)번(째)?코트/,'1코트')
+    .replace(/^(?:코트)([1-9]\d?)(?:번)?(?=경기|게임|종료|완료|끝)/,'$1코트');
+  if(!s)return null;
+  if(/(?:어떻게|언제|누가|누구|뭐야|알려|어느|가능|확인해)|[?？]|(?:됐|했|끝났|맞)(?:니|나|나요|어봐|는지|냐|을까)$/.test(s))return null;
+  const finish='(?:경기|게임|겜|시합)?(?:을|를)?(?:좀)?(?:종료(?:처리|됐어|됐어요)?|완료(?:처리)?|마무리|끝(?:났(?:어|어요|습니다|다|음)|내|내줘|내주세요)?)(?:해|해줘|해주세요|해주라|해줄래|해줄래요|시켜줘|부탁해|부탁해요|요)?';
+  const place='(?:제)?'+target+'(?:번(?:째)?)?코트(?:의|에서|는|은|에)?';
+  if(mode==='team'){
+    const won=s.match(new RegExp('^'+place+'(?:경기|게임)?(?:종료[,，]?)?(청|홍)(?:팀)?(?:이|가)?(?:승리?|이겼어|이겼어요|이김)(?:으로|로)?(?:종료|끝|처리)?(?:해줘|해주세요)?$'));
+    if(won)return {action:'winner',court:number(won[1],99),team:won[2]};
+  }
+  const end=s.match(new RegExp('^(?:지금|현재|진행중인)?(?:'+place+')?'+finish+'(하고다음(?:대진|경기|게임)(?:을|를)?(?:바로)?(?:입장|시작|투입|넣어)(?:해)?(?:줘|주세요)?)?$'));
+  if(end&&!end[1]&&!/^(?:현재|진행중인)?(?:경기|게임|겜|시합)/.test(s))fail('종료할 코트를 알려 주세요. 예) 2코트 종료');
+  if(end)return {action:'finish',court:end[1]?number(end[1],99):0,handoff:!!end[2]};
+  const cancel=s.match(/^(.*?)(?:예약(?:한대진|건|신청)?|파트너접수|파트너신청)(?:을|를|좀)?(?:좀)?(?:취소|해제|삭제|풀어|지워)(?:해|해줘|해주세요|해줄래|해줄래요|부탁해|부탁해요|줘|주세요|요)?$/);
+  if(cancel){
+    let what=cancel[1].replace(/^(?:기존에?잡(?:아둔|은|아놓은)|기존의?|기존에한|아까잡(?:은|아둔)|아까한|아까|지금있는|앞서한|방금한|방금|그|이)(?=$)/,'');
+    const rank=what.match(new RegExp('^(?:대기)?'+target+'(순위|번)(?:대진|경기|게임)?$'));
+    if(rank){
+      if(mode==='team'&&rank[2]!=='번'||mode==='daily'&&rank[2]!=='순위')fail(mode==='team'?'예약한 경기 번호를 입력하세요.':'대기 순위를 입력하세요. 예) 2순위 예약 취소');
+      return {action:'unbook',rank:number(rank[1],999),names:[]};
+    }
+    if(!what)return {action:'unbook',names:[]};
+    if(/전부|모두|전체|한꺼번|취소|말고|하지|아니|다음|제외|빼고|만$|그리고/.test(what))fail('취소할 예약 한 건을 지정하세요. “예약 취소”를 입력하면 선택할 수 있어요.');
+    // Only exact, unique members can narrow a destructive selection.
+    const found=[],aliases=new Map();
+    for(const name of names){
+      const full=plain(name);
+      if(!/^[가-힣a-z0-9]{2,20}$/.test(full))continue;
+      for(const key of /^[가-힣]{3}$/.test(full)?[full,full.slice(1)]:[full]){
+        if(what.includes(key))aliases.set(key,aliases.has(key)?null:name);
+      }
+    }
+    const keys=[...aliases.keys()].sort((a,b)=>b.length-a.length);
+    if(keys.length)what=what.replace(new RegExp(keys.join('|'),'g'),k=>{
+      if(!aliases.get(k))fail(identity);
+      found.push(aliases.get(k));
+      return '@';
+    });
+    if(found.length&&new Set(found).size===found.length&&/^@(?:님|선수)?(?:(?:이랑|랑|와|과|하고|대|vs|,|·)?@(?:님|선수)?){0,3}(?:의|둘|같은편|파트너)?$/.test(what))return {action:'unbook',names:found};
+    fail('예약한 선수의 이름을 확인하세요. “예약 취소”로 목록에서 고를 수 있어요.');
+  }
+  if(mode==='daily'){
+    const move=s.match(new RegExp('^(?:대기)?'+target+'순위(?:대진|경기|게임)?(?:를|을)?(?:한칸)?(앞으로|뒤로|위로|아래로|올려|내려|보류|일시정지|잠깐멈춰|재개|재시작|입장|투입)(?:옮겨|보내|이동)?(?:해)?(?:줘|주세요)?$'));
+    if(move)return {action:/앞|위|올려/.test(move[2])?'up':/뒤|아래|내려/.test(move[2])?'down':/재/.test(move[2])?'resume':/입장|투입/.test(move[2])?'enter':'hold',rank:number(move[1],99)};
+  }
+  // No partial execution of a compound, negative or deferred request.
+  if(/(?:예약|파트너접수).*(?:취소|해제|삭제|풀어|지워)|취소.*예약|코트.*(?:종료|끝내|끝났|마무리)|코트(?:경기|게임)?취소/.test(s))
+    fail('경기를 끝내려면 “2코트 종료”, 예약을 취소하려면 “예약 취소”처럼 한 가지씩 입력하세요. 변경된 내용은 없습니다.');
+  return null;
+}
+// A follow-up may select only one of the choices we just displayed.
+// It is never itself a confirmation and its index is not a court or match ID.
+function choiceIndex(text,rows){
+  if(!text||/[\r\n?？]/.test(text))return -1;
+  const s=plain(text).replace(/[.!。]+$/,'');
+  const index=s.replace(/^첫번째/,'1번째').match(new RegExp('^(?:목록)?'+target+'(?:번|번째|번째꺼|번째거|번째걸)(?:으로|로|선택|취소)?$'));
+  if(index){
+    const i=number(index[1],99)-1;
+    if(i>=rows.length)fail('목록 번호를 다시 확인하세요.');
+    return i;
+  }
+  if(!/^[가-힣a-z0-9]{2,20}(?:님)?(?:거|꺼|걸|선수|쪽|팀)?$/.test(s))return -1;
+  const hits=[];
+  rows.forEach(({names},i)=>{
+    if(names.some(n=>[plain(n),...(/^[가-힣]{3}$/.test(n)?[n.slice(1)]:[])].some(alias=>
+      ['','님','거','꺼','걸','님거','선수','쪽','팀'].some(t=>alias+t===s))))hits.push(i);
+  });
+  if(hits.length>1)fail('해당 선수가 속한 예약이 여러 건입니다. 목록 번호로 골라 주세요.');
+  return hits[0]??-1;
+}
+const api={interpret,number,lateCover,operation,choiceIndex};
 if(typeof module==='object'&&module.exports)module.exports=api;
 else root.VoiceIntents=api;
 })(typeof window==='undefined'?globalThis:window);

@@ -82,7 +82,7 @@ if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validD
 const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
 let connected=false,owner='',busy=false,lock,opening,openedScope;
-const lineup=()=>JSON.stringify([session.event.active,eventNextList()].map(a=>(a||[]).map(m=>[m.id,m.queueId,m.court,m.t1Ids,m.t2Ids])));
+const lineup=()=>JSON.stringify([session.event.active,eventNextList()].map(a=>(a||[]).map(m=>[m.id,m.queueId,m.court,m.startedAt,m.t1Ids,m.t2Ids,m.playerIds])));
 // An edited link may be reviewed like typed text, but never teaches the club.
 let fromLink=false,linkedDesk=false;
 let draft=new URLSearchParams(location.hash.slice(1)).get('desk');
@@ -149,6 +149,7 @@ const voiceNames=()=>{
 const reviewButton=el('fieldReview'),preview=el('fieldPlan');
 let redraw=null;
 function clearPreview(){
+  selection=null;
   redraw=null;
   preview.hidden=true;preview.textContent='';
   reviewButton.hidden=input.closest('[data-voice-editor]').hidden;
@@ -275,6 +276,141 @@ const voice=window.VoiceDesk?.mount({
     reviewButton.scrollIntoView({block:'nearest'});
   }
 });
+// Match the reservation that is on screen, not the first row in the queue.
+// A partner request that has already found opponents still belongs to the pair.
+function bookings(state){
+  const rows=[];
+  const pairs=officialPartnerReservations();
+  for(const r of pairs){
+    if(!r.id||!r.team1.every(Boolean)||new Set(r.team1).size!==2)continue;
+    const names=r.team1.map(id=>session.players.find(p=>p.id===id)?.name);
+    if(!names.every(Boolean))continue;
+    const index=state.next.findIndex(q=>q.reservationId===r.id||q.partnerReservationId===r.id);
+    rows.push({type:'pair',id:r.id,rank:index+1,names,label:names.join(' · ')+' 같은 편'+(index>=0?' · '+(index+1)+'순위':' · 상대 대기')});
+  }
+  state.next.forEach((q,i)=>{
+    if(q.partnerReservationId||pairs.some(r=>r.id===q.reservationId))return;
+    const match=q.reservationId&&session.reservations?.some(r=>r.id===q.reservationId&&r.mode==='match');
+    if(!match&&(!q.manualComposed||q.reservationId))return;
+    const names=[...(q.t1||[]),...(q.t2||[])];
+    if(names.length===4)rows.push({type:'queue',id:queueIdentity(q),rank:i+1,names,label:(i+1)+'순위 · '+teamNames(q)});
+  });
+  return rows;
+}
+function actionState(){
+  const state=officialTaskState();
+  if(!dialog.open||fromLink||!state||state.actor.id!==owner||!officialActor(owner)||
+    sessionExpired()||!online()||!validDesk(location,checkinId,window.clubCheckin)||
+    openedScope!==window.clubCheckin?.scope||(!isSampleMode()&&!officialServerReady()))
+    throw Error('현재 경기와 임원 연결을 확인하세요.');
+  if(state.blocked)throw Error(state.blocked);
+  if(opening!==lineup())throw Error('대진이 바뀌었습니다. 다시 열고 확인하세요.');
+  return state;
+}
+function choicesFor(request,state){
+  const {action,court,names,rank,handoff}=request;
+  if(action==='finish'){
+    if(handoff&&(!session.capabilities.officialAutoHandoffV1||session.event.finishMode||
+      !state.next.some(q=>!q.restPass&&officialQueueReadyForHandoff(q))))
+      throw Error('바로 입장할 다음 대진을 확인할 수 없어 경기를 종료하지 않았습니다.');
+    const matches=state.active.filter(m=>!m.completedAt&&!m.cancelledAt&&(!court||Number(m.court)===court));
+    if(!matches.length)throw Error((court?court+'코트에서 ':'')+'진행 중인 경기가 없습니다.');
+    if(new Set(matches.map(m=>Number(m.court))).size!==matches.length)throw Error('코트 배정이 겹칩니다. 현재 대진을 확인하세요.');
+    return matches.map(m=>({type:'finish',id:m.id,label:activeMatchLabel(m)}));
+  }
+  if(action==='unbook'){
+    if(openBookings!==bookingStamp())throw Error('예약이 바뀌었습니다. 다시 열고 확인하세요.');
+    const rows=bookings(state).filter(r=>(!rank||rank===r.rank)&&names.every(n=>r.names.includes(n)));
+    if(!rows.length)throw Error(rank||names.length?'조건에 맞는 예약이 없습니다. 진행 경기와 자동 대진은 유지합니다.':'취소할 예약이 없습니다. 진행 경기와 자동 대진은 유지합니다.');
+    return rows;
+  }
+  const q=state.next[rank-1];
+  if(!q)throw Error('현재 대기 순위를 확인하세요.');
+  return [{type:action,id:queueIdentity(q),rank,held:!!q.restPass,target:q.targetCourt,label:rank+'순위 · '+teamNames(q)}];
+}
+let selection=null,bookingList=null,openBookings='';
+function bookingStamp(){
+  return JSON.stringify([(session.reservations||[]).map(r=>[r.id,r.team1,r.team2,r.mode]),
+    eventNextList().map(q=>[q.reservationId,q.partnerReservationId,!!q.manualComposed])]);
+}
+async function runChoice(ticket,choice){
+  if(busy||selection!==ticket)return;
+  const {type,id,rank,label}=choice;
+  const check=()=>{
+    const state=actionState();
+    if(selection!==ticket||input.value!==ticket.text||!id||
+       JSON.stringify(choicesFor(ticket.request,state))!==ticket.signature)
+      throw Error('선택한 경기 또는 예약이 바뀌었습니다. 다시 확인하세요.');
+    const pending=officialRequests.some(r=>officialRequestPending(r)&&
+      (type==='finish'?r.matchId===id:type==='pair'?r.reservationId===id:r.queueId===id));
+    if(pending)throw Error('이미 처리 중입니다. 대진판을 확인하세요.');
+    if(type==='finish'){
+      const hits=state.active.filter(m=>m.id===id);
+      if(hits.length!==1||!officialFinishGuard)throw Error('진행 경기를 다시 확인하세요.');
+      officialFinishGuard.observe(checkinId,state.active);
+      const reason=officialFinishGuard.label(hits[0]);
+      if(reason)throw Error(reason+' · 현재 경기를 다시 확인하세요.');
+    }else if(type==='pair'){
+      if(session.capabilities.officialPartnerOpsV1!==true||officialPartnerReservations().filter(r=>r.id===id).length!==1)
+        throw Error('파트너 예약을 다시 확인하세요.');
+    }else{
+      const q=state.next[rank-1];
+      if(session.capabilities.officialQueueCardOpsV1!==true||!q||q.pendingYield||
+         state.next.filter(x=>queueIdentity(x)===id).length!==1||queueIdentity(q)!==id)
+        throw Error('현재 대기 대진을 확인하세요.');
+      if(type==='queue'&&!state.actor.isClubOfficial)throw Error('4인 예약 취소는 정식 클럽 임원만 할 수 있습니다.');
+      if((type==='hold'||type==='resume')&&(session.capabilities.officialQueueHoldV1!==true||!!q.restPass!==(type==='resume')))
+        throw Error('해당 순위의 보류 상태를 확인하세요.');
+      if(type==='enter'&&(q.restPass||q.cueState!=='free'||!q.targetCourt||!officialQueueReadyForHandoff(q)))
+        throw Error('지금 바로 입장할 수 있는 대진이 아닙니다.');
+      if(type==='up'&&rank===1||type==='down'&&rank===state.next.length)throw Error('더 이동할 수 없습니다.');
+    }
+  };
+  let sending=false;
+  try{
+    check();
+    const start=()=>{
+      check();
+      sending=true;showBusy(true);voice?.forget();dialog.close();
+    };
+    if(type==='finish')await sendOfficialCourtComplete(owner,id,undefined,start);
+    else if(type==='pair')await sendOfficialPartnerCancel(owner,id,start);
+    else if(type==='queue')await sendOfficialQueueDelete(owner,id,start);
+    else if(type==='hold')await sendOfficialQueueHold(owner,id,start);
+    else if(type==='enter')await sendOfficialQueueEnter(owner,id,start);
+    else{
+      const verb=type==='resume'?'다시 시작':type==='up'?'한 칸 앞으로 이동':'한 칸 뒤로 이동';
+      if(!confirm(label+'\n\n'+verb+'할까요?'))return;
+      start();
+      if(type==='resume')await sendOfficialQueueResume(owner,id);
+      else await sendOfficialQueueMove(owner,id,type==='up'?-1:1);
+    }
+  }catch(e){
+    if(dialog.open){clearPreview();el('fieldError').textContent=e.message;}
+    else toast('현황에서 처리 결과를 확인하세요.');
+  }finally{if(sending)showBusy(false);}
+}
+async function reviewAction(request){
+  clearPreview();
+  el('fieldError').textContent='';
+  const choices=choicesFor(request,actionState());
+  const ticket=selection={request,text:input.value,signature:JSON.stringify(choices)};
+  if(choices.length===1)return runChoice(ticket,choices[0]);
+  if(request.action==='unbook'){
+    bookingList={ticket,choices,at:Date.now()};
+    input.value=ticket.text='';
+  }
+  preview.textContent=request.action==='finish'?'종료할 코트를 선택하세요.':'취소할 예약 한 건을 선택하세요.';
+  for(const [index,choice] of choices.entries()){
+    const button=document.createElement('button');
+    button.type='button';button.textContent=(request.action==='unbook'?(index+1)+'. ':'')+choice.label;
+    button.onclick=()=>runChoice(ticket,choice);
+    preview.append(button);
+  }
+  preview.hidden=false;
+  preview.scrollIntoView?.({block:'nearest'});
+}
+
 function showBusy(value){
   busy=value;
   for(const b of [el('fieldCommand'),el('fieldBoardMic')]){
@@ -288,7 +424,7 @@ function openDesk(focus){
   if(busy)return;
   voice?.forget();voice?.cancel();
   const state=officialTaskState();if(!state)return;
-  fromLink=linkedDesk=false;owner=state.actor.id;opening=lineup();openedScope=window.clubCheckin?.scope;input.value='';
+  bookingList=null;fromLink=linkedDesk=false;owner=state.actor.id;opening=lineup();openBookings=bookingStamp();openedScope=window.clubCheckin?.scope;input.value='';
   el('fieldError').textContent=window.clubCheckin?.gameDate?window.clubCheckin.gameDate+' · '+session.arrivalClub+' · 이 게임에 적용합니다.':'';if(!dialog.open)dialog.showModal();
   dialog.querySelectorAll('details').forEach(node=>node.open=false);
   dialog.scrollTop=0;
@@ -324,6 +460,19 @@ el('fieldForm').onsubmit=async e=>{
     if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
     if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
     voice?.checkInput();
+    if(!fromLink&&!voice?.draft?.()){
+      const prior=bookingList;
+      bookingList=null;
+      if(prior&&Date.now()-prior.at<60000){
+        const i=window.VoiceIntents.choiceIndex(input.value,prior.choices);
+        if(i>=0){
+          selection=prior.ticket;selection.text=input.value;
+          return await runChoice(selection,prior.choices[i]);
+        }
+      }
+      const request=window.VoiceIntents?.operation?.(input.value,'daily',session.players.map(p=>p.name));
+      if(request)return await reviewAction(request);
+    }
     if(!fromLink&&!isSampleMode()&&voice?.route?.())return;
     if(!fromLink&&voice?.offerText())return;
     const rows=arrivalRows();

@@ -6,6 +6,11 @@ const common=typeof module==='object'&&module.exports;
 const expansion=common?require('./team-expand'):root.TeamExpand;
 const field=common?require('./team-field-substitution'):root.TeamFieldSubstitution;
 const fail=message=>{throw Error(message);};
+function describe({num,round,court,t1,t2}){
+  const place=round+'라운드 · '+court+'코트 · '+num+'번 경기';
+  const title='청팀 '+t1.join(' · ')+' 대 홍팀 '+t2.join(' · ');
+  return {place,title};
+}
 function plan(d,input){
   if(!Array.isArray(input)||input.length!==4||new Set(input).size!==4||
      !input.every(n=>typeof n==='string'&&n.trim()))fail('예약할 선수 네 명을 중복 없이 지정하세요.');
@@ -44,8 +49,7 @@ function plan(d,input){
   const key=expansion.fingerprint(['reserve',d.matchStartedAt,d.expansion?.revision||0,current,goal,courts,d.pointSystem,pins,
     all.map(x=>[x.n,x.p.id,x.i,x.value,grade(x.n),x.p.g||x.p.gender,x.out,x.special]),
     rows.map(m=>[m.num,m.round,m.court,m.t1,m.t2,!!m.voided,m.win||'',m.startAt||0,m.winAt||0]),match]);
-  const place=round+'라운드 · '+court+'코트 · '+num+'번 경기';
-  const title='청팀 '+t1.join(' · ')+' 대 홍팀 '+t2.join(' · ');
+  const {place,title}=describe(match);
   const counts=names.map(n=>players.get(n).games.length);
   const changes=new Set(counts).size===1?'네 명 모두 '+counts[0]+' → '+(counts[0]+1)+'게임':
     names.map((n,i)=>n+' '+counts[i]+'→'+(counts[i]+1)).join(' · ')+'게임';
@@ -57,8 +61,49 @@ function plan(d,input){
   if(balance.ratingsKnown)lines.push('보정 전력 차 '+balance.adjustedGap.toFixed(2)+'점'+(balance.allowed?'':' · 전력 차가 큽니다.'));
   lines.push('기존 경기는 유지하고 재조정 시 이 경기를 고정합니다.');
   return {command:{type:'team-official-reserve',names,expected:key},place,title,note:lines.join('\n'),
-    key,match,pins:[...pins,num],delayed:[...delayed]};
+    key,match,fixture:fixtureKey(match,names.map(n=>member(n).id)),pins:[...pins,num],delayed:[...delayed]};
 }
-const api={plan};
+// Automatic additions can also be pinned. A pin alone is never evidence that
+// the operator reserved this game. Match the actual reservation log, including
+// the original sides, and never infer a reservation after its log rotated out.
+function cancellations(d){
+  const e=d?.expansion;
+  if(!e||e.v!==1||e.matchStartedAt!==d.matchStartedAt||!Number.isSafeInteger(e.baseCount)||e.baseCount<1||
+     !Number.isSafeInteger(e.revision)||e.revision<1||!Number.isSafeInteger(e.revision+1)||!Number.isSafeInteger(e.at)||
+     !Array.isArray(e.locked)||!Array.isArray(d.officialLog)||
+     !Array.isArray(d.resultEdits||[])||!Array.isArray(d.substitutions||[])||d.paused)return [];
+  let checked;
+  try{checked=expansion.inspect(d,{reservation:true});}catch{return [];}
+  const {rows,current,players,pins}=checked;
+  const touched=new Set([...(d.resultEdits||[]),...(d.substitutions||[])].map(r=>Number(r?.matchNum)));
+  const options=[];
+  for(const num of pins){
+    const m=rows.find(row=>row.num===num);
+    if(!m||num<=e.baseCount||m.round<=current||m.win||m.winAt||m.startAt||m.startedAt||m.voided||m.reservationCancelledAt||
+       m.completedAt||m.cancelledAt||m.endedAt||m.status&&!['waiting','queued','scheduled','pending','대기'].includes(m.status)||
+       m.locked||m.event||m.fixed||m.isEvent||touched.has(num)||!Array.isArray(m.t1)||!Array.isArray(m.t2))continue;
+    const slot=m.round+'_'+m.court;
+    if(d.resultInputs?.[slot]||d.resultConflicts?.[slot])continue;
+    const names=[...m.t1,...m.t2];
+    if(names.some((n,i)=>typeof n!=='string'||players.get(n)?.i!==Math.floor(i/2)))continue;
+    const {place,title}=describe(m);
+    const entries=d.officialLog.filter(x=>x?.type==='reserve'&&x.label===place+' 예약 · '+title);
+    if(entries.length!==1)continue;
+    const r=entries[0];
+    if(!r.by||!Number.isSafeInteger(r.at)||r.at<d.matchStartedAt||r.at>e.at)continue;
+    const ids=names.map(n=>players.get(n).p.id);
+    // Newer log records also bind the member IDs. On an older board the
+    // original text is usable only with unambiguous name separators.
+    if(r.fixture!==undefined ? r.fixture!==fixtureKey(m,ids) : names.some(n=>/ · | 대 홍팀 /.test(n)))continue;
+    const expected=expansion.fingerprint(['cancel-reserve',d.matchStartedAt,e.revision,current,num,m.round,m.court,
+      names,ids,m.type,r.by,r.at]);
+    options.push({num,label:place+' · '+title,command:{type:'team-official-reserve-cancel',matchNum:num,names,expected}});
+  }
+  return options;
+}
+function fixtureKey(m,ids){
+  return expansion.fingerprint([m.num,m.round,m.court,m.type,m.t1,m.t2,ids]);
+}
+const api={plan,cancellations};
 if(common)module.exports=api;else root.TeamReserve=api;
 })(typeof globalThis==='object'?globalThis:this);

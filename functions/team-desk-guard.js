@@ -14,6 +14,7 @@ function effect(c){
     case 'team-official-result':return c.win?'win:'+num+':'+c.win:'';
     case 'team-official-roster':return c.action==='add'?'add:'+norm(c.playerName):'';
     case 'team-official-expand':return 'expand';
+    case 'team-official-reserve-cancel':return Number.isSafeInteger(c.matchNum)&&num>0?'cancel-reserve:'+num:'';
     case 'team-official-reserve': {
       if(!Array.isArray(c.names)||c.names.length!==4||!c.names.every(n=>typeof n==='string'&&n.length<=80))return '';
       // RTDB keys must fit in 768 bytes. Ignore pair order and team order.
