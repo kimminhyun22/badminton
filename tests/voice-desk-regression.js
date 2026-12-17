@@ -89,7 +89,8 @@ function finish(text){
 desk.start();finish('청마루 지각');a.equal(reviews,1);desk.checkInput();
 token='operator:two';a.throws(()=>desk.checkInput(),/바뀌/);
 desk.start();finish('청마루 지각하지 마');win.events.pagehide();a.throws(()=>desk.checkInput(),/고치거나/);
-input.events.input();desk.checkInput();
+input.events.input();a.throws(()=>desk.checkInput(),/고치거나/);
+input.value='청마루 지각';input.events.input();desk.checkInput();
 desk.start();token='operator:three';desk.check();finish('청마루 도착');a.equal(reviews,1);a(recognition.aborted);
 const field=require('../js/field-desk');
 a.throws(()=>field.plan('청마루 도착',{actor:{id:'op'}},[{id:'old',name:'청마루'}],[{name:'청마루',kind:'roster',candidateKey:'new'}]),/동명이인/);

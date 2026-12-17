@@ -82,14 +82,24 @@ function scopeChanged(code){
   a.equal(f.calls.length+f.reviewed.length,0);a.equal(f.input.value,'');
 }
 async function recovery(){
+  const silent=setup();silent.desk.start();silent.timers.get(7000)();
+  a(!silent.desk.listening());a.match(silent.notice.textContent,/말소리/);
+  const stalled=setup();stalled.desk.start();
+  stalled.mic().onresult({results:[{isFinal:false,0:{transcript:ask}}]});
+  a(!stalled.timers.has(7000));stalled.timers.get(3000)();a(!stalled.desk.listening());
+  a.equal(stalled.input.value,ask);a.equal(stalled.calls.length,0);
+  const late=setup();late.type(ask);a(late.desk.ask(ask));late.timers.get(20000)();
+  a(!late.desk.listening());a(!late.calls[0].valid());a.match(late.notice.textContent,/시간/);
+  a(late.desk.ask(ask));await late.done();a.equal(late.reviewed.length,0);
+  await late.done({},1);a.deepEqual(late.reviewed,[line]);
   const f=interrupted(source);
   await f.done({usage:{tier:'fast'}});a.deepEqual(f.reviewed,[line]);a.match(f.notice.textContent,/GPT 제안 · Fast/);
-  for(const end of ['network','nomatch','timeout','late','partial']){
+  for(const end of ['network','nomatch','timeout','late','partial','aborted','audio-capture']){
     const x=setup({mode:'team'});x.desk.start();
     const phrase='청마루가 3번 경기는 힘들겠대. 청가람이 대신 출전할 수 있게 좀 바꿔 줄래';
     const rec=x.mic();
     rec.onresult({results:[{isFinal:end==='late',0:{transcript:phrase}}]});
-    if(end==='network')rec.onerror({error:end});
+    if(['network','aborted','audio-capture'].includes(end))rec.onerror({error:end});
     if(end==='nomatch')rec.onnomatch();
     if(end==='timeout')x.timers.get(20000)();
     if(end==='late')x.timers.get(3000)();
@@ -121,7 +131,8 @@ async function check(){
   const f=setup();f.speak('청마루랑 청가람 같은 편으로 예약해 줘');a.deepEqual(f.reviewed,[line]);a(!f.calls.length);
   f.speak(ask);a.equal(f.calls.length,1);a(f.calls[0].valid());a(f.desk.listening());
   a(!f.desk.ask(ask));a.throws(()=>f.desk.checkInput());a.equal(f.reviewed.length,1);
-  await f.done();a.equal(f.calls.length,1);a.deepEqual(f.reviewed,[line,line]);a.match(f.notice.textContent,/GPT 제안/);
+  f.type(ask);a(f.desk.listening());a(f.calls[0].valid());
+  await f.done();f.type(line);a(f.desk.preservesInput());a.equal(f.calls.length,1);a.deepEqual(f.reviewed,[line,line]);a.match(f.notice.textContent,/GPT 제안/);
   f.desk.checkInput();f.scope('two');a.throws(()=>f.desk.checkInput(),/바뀌/);
   for(const t of ['https://example.test/?desk=청마루','청마루 010 0000 0000','청마루 휴식하지 마','청마루 도착하면 투입 부탁','청마루 @example.test','청마루 인증번호 확인','아무개 휴식']){
     const stop=setup();stop.speak(t);a.equal(stop.calls.length,0,t);

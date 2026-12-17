@@ -171,7 +171,7 @@ const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
 const root=document.getElementById('content');
 if(!root||!dialog)return;
 let queued=null,owner='',snapshot=null,busy=false,rosterKey='',sourceRev=0;
-let fromLink=false,follow=null,followReadyAt=0;
+let fromLink=false,follow=null,followReadyAt=0,lastSwap=null;
 const changeBox=document.createElement('section');
 changeBox.id='teamDeskChanges';
 changeBox.hidden=true;
@@ -225,6 +225,7 @@ function operator(){
 function status(msg,error=false){
   el('Status').textContent=msg;
   el('Status').classList.toggle('error',error);
+  if(error)el('Status').scrollIntoView?.({block:'nearest'});
 }
 function clear(msg=''){
   snapshot=null;
@@ -233,6 +234,7 @@ function clear(msg=''){
   status(msg,!!msg);
 }
 function reset(){
+  lastSwap=null;
   voice?.cancel();
   voice?.setWriting(false);
   sourceRev=0;
@@ -244,6 +246,54 @@ function reset(){
   el('Locks').value='';
   clear();
   input.value='';
+}
+function deskContext({d,people}){
+  return {d,people,matches:d.matches||[],rounds:_swappableRounds(d),
+    late:_lateOn,options:(m,n)=>_substituteCandidates(d,m,n),started:m=>_isMatchUnderway(d,m),label:t=>liveTeamLabel(d,t)};
+}
+function voiceScope(){
+  const op=operator();
+  return op&&op.id===owner&&navigator.onLine!==false&&
+    JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.d.matches,op.d.late,
+      op.people.map(p=>[p.n,p.id,p.team,p.skillRating]),el('Locks').value]);
+}
+// Resolve only a directed substitution. A court number is never a match
+// number. Only reuse a pending, locally reviewed proposal on this exact board.
+function swapChoices(text,token){
+  if(fromLink||busy||!token)return [];
+  const op=operator(),s=key(text).replace(/[.!。]$/,'');
+  if(!op||op.id!==owner||/코트|라운드|하지|나중|금지|오면|취소|내일|아직|않|빼지|말아/.test(s))return [];
+  let out,incoming,num;
+  if(lastSwap&&lastSwap.token===token&&Date.now()-lastSwap.time<60000){
+    const prev=lastSwap.cmd;
+    const correction=s.match(/^(?:아니|그럼|그러면|다시|대신)?([가-힣]{2,4}?)(?:님)?(?:으로|로)(?:교체|바꿔|변경|넣어)?(?:해)?(?:줘|주세요)?$/);
+    const next=s.match(/^(?:아니|그럼|그러면)?([1-9][0-9]{0,2})번(?:경기)?(?:으로|로)(?:바꿔|변경)?(?:해)?(?:줘|주세요)?$/);
+    if(next||correction){
+      out=prev.outName;
+      num=next?+next[1]:prev.matchNum;
+      incoming=next?prev.inName:player(op.people,correction[1]).n;
+    }
+  }
+  if(!out){
+    if(/[0-9]|번|말고|아니|첫|다음|이번/.test(s)||!/교체|바꿔|대신|빼고|자리에/.test(s))return [];
+    let cmd;
+    try{cmd=parse(window.VoiceIntents.interpret('1번 경기 '+text,'team',op.people.map(p=>p.n)));}catch{return [];}
+    if(cmd.kind!=='sub')return [];
+    out=cmd.out;incoming=cmd.in;
+  }
+  const ctx=deskContext(op),choices=[];
+  for(const m of openGames(ctx.matches,out)){
+    if(num&&num!==Number(m.num))continue;
+    const sentence=m.num+'번 '+out+' 대신 '+incoming+' 교체';
+    try{
+      const proposal=plan(sentence,ctx);
+      if(guard.check(op.d,{...proposal.command,desk:{start:op.start,rev:sourceRev}}))continue;
+      choices.push({line:proposal.place+' · '+proposal.title,sentence,target:true,
+        question:num?'직전 교체안을 이렇게 바꿀까요?':'교체할 경기를 선택하세요.'});
+    }catch{/* Unavailable on this court or in this round. */}
+  }
+  if(!choices.length)bad('지금 '+out+' 님 대신 '+incoming+' 님이 들어갈 수 있는 경기가 없습니다. 출전 현황을 확인하세요.');
+  return choices;
 }
 function build(){
   const op=operator();
@@ -274,8 +324,7 @@ function build(){
   }
   const suggestion=voice?.draft();
   const locked=[...new Set([...el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),...(suggestion?.locks||[])])];
-  const proposed=plan(line,{d,people,locked,matches:d.matches||[],rounds:_swappableRounds(d),
-    late:_lateOn,options:(m,n)=>_substituteCandidates(d,m,n),started:m=>_isMatchUnderway(d,m),label:t=>liveTeamLabel(d,t)});
+  const proposed=plan(line,{...deskContext(op),locked});
   const command=proposed.command;
   if(suggestion?.followGoal){
     proposed.followGoal=suggestion.followGoal;
@@ -287,19 +336,24 @@ function build(){
   if(command.type==='team-official-substitute')command.desk.outAbsent=proposed.excluded;
   const conflict=guard.check(d,command);
   if(conflict)bad(conflict);
-  return {owner,line,plan:proposed};
+  return {owner,line,entered:input.value,plan:proposed};
 }
 function valid(last){
   try{return !!last&&last===snapshot&&JSON.stringify(last)===JSON.stringify(build());}
   catch(_){return false;}
 }
 function review(manual=false){
-  if(busy||voice?.listening())return;
+  if(busy)return;
+  if(voice?.listening()){voice.reveal();return;}
+  if(manual)input.blur();
   if(manual&&voice?.reviewRecovered())return;
   clear();
+  if(manual&&!fromLink&&voice?.offerText())return;
   try{
     snapshot=build();
     const p=snapshot.plan;
+    lastSwap=!fromLink&&p.command.type==='team-official-substitute'?
+      {cmd:p.command,token:voiceScope(),time:Date.now()}:null;
     preview.textContent=[p.place,p.title,p.note,p.command.action==='add'?'이름 철자와 급수를 확인하세요.':''].filter(Boolean).join('\n');
     preview.classList.toggle('warn',!!p.warning);
     apply.classList.toggle('warn',!!p.warning);
@@ -397,12 +451,7 @@ function showChanges(op){
 }
 const voice=window.VoiceDesk?.mount({
   dialog,input,mode:'team',timing:timed?clockEvent:undefined,
-  scope(){
-    const op=operator();
-    return op&&op.id===owner&&navigator.onLine!==false&&
-      JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.d.matches,op.d.late,
-        op.people.map(p=>[p.n,p.id,p.team,p.skillRating]),el('Locks').value]);
-  },
+  scope:voiceScope,context:swapChoices,
   names:()=>operator()?.people.map(p=>p.n)||[],
   async cloud(text,valid){
     const op=operator();
@@ -579,8 +628,14 @@ function receive(){
   try{history.replaceState(history.state,'',location.pathname+'?id='+encodeURIComponent(liveId));}catch(_){}
   refresh();
 }
-input.oninput=()=>{trace=null;fromLink=false;follow=null;sourceRev=0;clear();};
-document.addEventListener('visibilitychange',()=>{if(document.hidden)follow=null;});
+input.oninput=()=>{
+  if(voice?.preservesInput()||snapshot&&input.value===snapshot.entered)return;
+  trace=null;follow=null;
+  if(fromLink){sourceRev=0;fromLink=false;}
+  clear();
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){lastSwap=null;follow=null;}});
+window.addEventListener('pagehide',()=>{lastSwap=null;});
 el('Locks').oninput=()=>{follow=null;voice?.check();clear();};
 el('Expand').onclick=()=>{
   follow=null;voice?.cancel();
@@ -590,7 +645,11 @@ el('Expand').onclick=()=>{
   input.value='출전 수 맞추기';
   review();
 };
-input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!e.repeat)review(true);}};
+input.onkeydown=e=>{
+  if(e.key!=='Enter')return;
+  if(e.isComposing){status('입력을 마친 뒤 ‘내용 확인’을 누르세요.');return;}
+  e.preventDefault();if(!e.repeat)review(true);
+};
 el('Review').onclick=()=>review(true);
 el('Close').onclick=()=>dialog.close();
 dialog.oncancel=e=>{if(busy)e.preventDefault();};
@@ -614,7 +673,7 @@ apply.onclick=async()=>{
     if(owner!==last.owner)return;
     clear();
     if(ok){
-      voice?.cancel();sourceRev=0;input.value='';
+      lastSwap=null;voice?.cancel();sourceRev=guard.revision(operator()?.d||{});input.value='';
       if(last.plan.followGoal&&!document.hidden){
         follow={owner,person:last.plan.command.playerName,goal:last.plan.followGoal,keep:last.plan.keep,until:Date.now()+12000};
         status('등록 완료 · 명단 반영 후 대진을 제안합니다. 표시되지 않으면 출전 수 맞추기를 누르세요.');

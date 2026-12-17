@@ -181,17 +181,24 @@ el('fieldBoardMic').onclick=()=>{
   openDesk(true);
 };
 dialog.addEventListener('close',()=>{if(!dialog.open)input.value='';});
-input.addEventListener('input',()=>{clearPreview();fromLink=false;el('fieldError').textContent='';});
+input.addEventListener('input',()=>{if(voice?.preservesInput())return;clearPreview();fromLink=false;el('fieldError').textContent='';});
 input.addEventListener('keydown',e=>{
-  if(e.key==='Enter'&&(e.isComposing||e.repeat||voice?.listening()))e.preventDefault();
+  if(e.key==='Enter'&&(e.isComposing||e.repeat||voice?.listening())){
+    e.preventDefault();
+    if(voice?.listening())voice.reveal();
+    else if(e.isComposing)el('fieldError').textContent='입력을 마친 뒤 ‘대상 확인’을 누르세요.';
+  }
 });
 el('fieldForm').onsubmit=async e=>{
-  e.preventDefault();if(busy||!dialog.open||voice?.listening())return;
+  e.preventDefault();if(busy||!dialog.open)return;
+  if(voice?.listening()){voice.reveal();return;}
+  input.blur();
   try{
     if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
     if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
     if(voice?.reviewRecovered())return;
     voice?.checkInput();
+    if(!fromLink&&voice?.offerText())return;
     const rows=arrivalRows();
     let cmd;
     try{cmd=plan(input.value,officialTaskState(),session.players,rows);}
@@ -240,7 +247,7 @@ el('fieldForm').onsubmit=async e=>{
     else run=()=>sendOfficialArrival(actor,key);
     function cmdNames(){return parse(input.value).names.join(' · ');}
     busy=true;dialog.close();await run();
-  }catch(err){if(dialog.open)el('fieldError').textContent=err.message;else toast('현황에서 처리 결과를 확인하세요.');}
+  }catch(err){if(dialog.open){el('fieldError').textContent=err.message;el('fieldError').scrollIntoView?.({block:'nearest'});}else toast('현황에서 처리 결과를 확인하세요.');}
   finally{busy=false;}
 };
 window.fieldDeskConnection=v=>{connected=v;refresh();};
