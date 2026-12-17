@@ -86,17 +86,29 @@ assert.strictEqual(
 assert.strictEqual(ownershipSandbox.check('foreign'),'mismatch','비정상 원격 세션 값을 새 링크로 덮어쓰면 안 됩니다.');
 assert.strictEqual(ownershipSandbox.check(null),'missing','서버 세션이 없으면 새 세션을 만들 수 있어야 합니다.');
 
-const safeRemoveSandbox={};
+const safeRemoveSandbox={setTimeout,clearTimeout};
 vm.createContext(safeRemoveSandbox);
 vm.runInContext(`
 let now=100;
 let root=null;
-let transactionCount=0;
+let transactionCount=0,subscribed=null,deny=false,replaceOnWrite=null;
 function _dailyNow(){return now;}
 const _fbDb={
   ref(){
     return {
+      on(event,fn,cancel){
+        if(subscribed)throw Error('leaked subscription');
+        subscribed=fn;
+        if(deny)cancel(Error('denied'));
+        else fn({val:()=>root});
+      },
+      off(event,fn){
+        if(fn!==subscribed||event!=='value')throw Error('wrong listener');
+        subscribed=null;
+      },
       transaction(handler){
+        if(replaceOnWrite)root=replaceOnWrite;
+        if(!subscribed)return Promise.resolve({committed:handler(null)!==undefined});
         transactionCount++;
         const next=handler(root===null?null:JSON.parse(JSON.stringify(root)));
         if(next===undefined)return Promise.resolve({committed:false,snapshot:{val:()=>root}});
@@ -111,6 +123,9 @@ this.api={
   set(value){root=JSON.parse(JSON.stringify(value));},
   remove:(identity,expired,publishId)=>_dailyRemoveOwnedCheckin('live/checkin_'+identity.id,identity,expired,publishId),
   root:()=>root===null?null:JSON.parse(JSON.stringify(root)),
+  live:()=>!!subscribed,
+  deny:value=>{deny=value;},
+  race:value=>{replaceOnWrite=value;},
   count:()=>transactionCount
 };
 `,safeRemoveSandbox);
@@ -313,6 +328,21 @@ this.api={
   safeRemoveSandbox.api.set({session:{serverSessionId:'DOWNED',expiresAt:200,clientPublishId:'newer-write',officialInvite:{tokenHash:'owned-hash'}}});
   assert.strictEqual(await safeRemoveSandbox.api.remove({id:'DOWNED',hash:'owned-hash'},false,'stale-write'),false,'더 최신 게시 표식이 있는 세션을 이전 트랜잭션 정리로 삭제하면 안 됩니다.');
 
+  const remove=safeRemoveSandbox.api,owned={id:'DOWNED',hash:'owned-hash'};
+  remove.set(activeRoot);
+  remove.deny(true);
+  assert.strictEqual(await remove.remove(owned,false),false);
+  assert.strictEqual(remove.live(),false,'failed reads release the root listener');
+  remove.deny(false);
+  remove.race({session:{...activeRoot.session,officialInvite:{tokenHash:'other'}}});
+  assert.strictEqual(await remove.remove(owned,false),false,'ownership changed during read');
+  assert.strictEqual(remove.root().session.officialInvite.tokenHash,'other');
+  assert.strictEqual(remove.live(),false);
+  remove.race(null);
+  remove.set(activeRoot);
+  assert.strictEqual(await remove.remove(owned,false),true,'cold root cache must not abort an owned link closure');
+  assert.strictEqual(remove.root(),null);
+  assert.strictEqual(remove.live(),false);
   const oldCapability=capabilitySandbox.api.ensure();
   capabilitySandbox.api.rotate();
   const newCapability=capabilitySandbox.api.ensure();

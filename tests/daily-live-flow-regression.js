@@ -175,7 +175,13 @@ const localStorage={
 const _fbDb={ref(){ return {remove:async()=>{ calls.push('remove'); }}; }};
 function _dailyCheckinPath(){ return 'live/checkin_'+_dailyCheckinId; }
 function _dailyIdentitySnapshot(){ return {id:_dailyCheckinId,hash:_dailyOfficialInviteHash}; }
-async function _dailyRemoveOwnedCheckin(){ calls.push('remove');return true; }
+let removeOK=false;
+function _dailyIdentityCurrent(s){return s.id===_dailyCheckinId&&s.hash===_dailyOfficialInviteHash;}
+function alert(){calls.push('alert');}
+function _dailyStartOperatorHeartbeat(){calls.push('restart');}
+function dailyStartCheckinListener(){_dailyCheckinListening=true;}
+async function _dailyReadCheckinOwnership(){return {status:'owned'};}
+async function _dailyRemoveOwnedCheckin(){calls.push('remove');return removeOK;}
 function _dailyStopCheckinListener(){ _dailyCheckinListening=false;_dailyCheckinListeningPath='';calls.push('listener-stop'); }
 function _dailyClearAdminGrant(){ calls.push('grant-clear'); }
 function dailySave(){ calls.push('save'); }
@@ -195,11 +201,25 @@ this.api={dailyStopCheckinLink,state:()=>({
 })};
 `;
 
-const sandbox = {};
+const sandbox = {setTimeout,clearTimeout};
 vm.createContext(sandbox);
 vm.runInContext(code, sandbox);
 
 (async () => {
+  await sandbox.api.dailyStopCheckinLink();
+  const failed=sandbox.api.state();
+  assert.equal(failed.id,'DTEST123','failed closure remains retryable');
+  assert.equal(failed.values.daily_checkin,'DTEST123');
+  assert.equal(failed.players[0].isTemporaryOfficial,true);
+  assert(failed.calls.includes('alert')&&!failed.calls.includes('grant-clear'));
+  assert(failed.listening);
+  const switched={};
+  vm.createContext(switched);
+  vm.runInContext(code,switched);
+  vm.runInContext("_dailyRemoveOwnedCheckin=async()=>{_dailyCheckinId='DNEW';return true;}",switched);
+  await switched.api.dailyStopCheckinLink();
+  assert.equal(switched.api.state().id,'DNEW','a different link must survive a late result');
+  vm.runInContext('removeOK=true;',sandbox);
   await sandbox.api.dailyStopCheckinLink();
   const state = sandbox.api.state();
   assert.strictEqual(state.id, null, '종료한 링크 ID는 메모리에서 제거되어야 합니다.');

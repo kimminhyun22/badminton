@@ -7908,7 +7908,15 @@ function _dailyCheckinExpired(){
 }
 function _dailyRemoveOwnedCheckin(path,identity,requireExpired,expectedPublishId){
   if(!_fbDb||!path||!identity?.id||!identity.hash)return Promise.resolve(false);
-  return _fbDb.ref(path).transaction(root=>{
+  // The SDK starts a transaction from its cache. Child listeners do not
+  // populate the parent, so pin the full value until the transaction settles.
+  const ref=_fbDb.ref(path);
+  let listener,timer;
+  return new Promise((resolve,reject)=>{
+    listener=()=>resolve();
+    timer=setTimeout(()=>reject(new Error('link read timed out')),10000);
+    ref.on('value',listener,reject);
+  }).then(()=>ref.transaction(root=>{
     const session=root&&typeof root==='object'?root.session:null;
     if(!session||typeof session!=='object')return;
     if(
@@ -7919,7 +7927,10 @@ function _dailyRemoveOwnedCheckin(path,identity,requireExpired,expectedPublishId
     const remoteExpiresAt=Math.max(0,Number(session.expiresAt||0));
     if(requireExpired&&(!remoteExpiresAt||_dailyNow()<remoteExpiresAt))return;
     return null;
-  },undefined,false).then(result=>!!result?.committed).catch(()=>false);
+  },undefined,false)).then(result=>!!result?.committed).catch(()=>false).finally(()=>{
+    clearTimeout(timer);
+    ref.off('value',listener);
+  });
 }
 function _dailyExpireCheckinLink(silent){
   if(!_dailyCheckinId)return false;
@@ -10493,12 +10504,35 @@ function dailyIgnoreCheckinRequest(key){
   dailyRenderCheckinRequests();
 }
 async function dailyStopCheckinLink(){
-  if(!_dailyCheckinId)return;
+  if(!_dailyCheckinId||dailyStopCheckinLink.pending)return;
   if(!confirm('민턴LIVE 회원 링크를 종료할까요?\n이미 보낸 링크에서는 더 이상 명단을 볼 수 없습니다.'))return;
-  const path=_dailyCheckinPath();
-  if(typeof _dailyStopOperatorHeartbeat==='function')_dailyStopOperatorHeartbeat();
-  _dailyStopCheckinListener();
-  if(_dailyCheckinOwnershipVerified)await _dailyRemoveOwnedCheckin(path,_dailyIdentitySnapshot(),false);
+  const path=_dailyCheckinPath(),identity=_dailyIdentitySnapshot();
+  dailyStopCheckinLink.pending=true;
+  try{
+    if(typeof _dailyStopOperatorHeartbeat==='function')_dailyStopOperatorHeartbeat();
+    _dailyStopCheckinListener();
+    const removed=_dailyCheckinOwnershipVerified&&await _dailyRemoveOwnedCheckin(path,identity,false);
+    if(!_dailyIdentityCurrent(identity))return;
+    if(!removed){
+      let timeout;
+      const {status}=await Promise.race([
+        _fbDb?_dailyReadCheckinOwnership():{status:'unknown'},
+        new Promise(resolve=>{timeout=setTimeout(()=>resolve({status:'unknown'}),5000);})
+      ]).finally(()=>clearTimeout(timeout));
+      if(!_dailyIdentityCurrent(identity))return;
+      if(status!=='missing'){
+        if(status==='owned'){
+          _dailyCheckinOwnershipVerified=true;
+          dailyStartCheckinListener();
+          _dailyStartOperatorHeartbeat();
+        }
+        alert('회원 링크 종료를 확인하지 못했습니다. 연결 상태와 운영 권한을 확인한 뒤 다시 시도해 주세요.');
+        return;
+      }
+    }
+  }finally{
+    dailyStopCheckinLink.pending=false;
+  }
   _dailyClearAdminGrant();
   localStorage.removeItem(DAILY_CHECKIN_KEY);
   localStorage.removeItem(DAILY_CHECKIN_CREATED_KEY);
