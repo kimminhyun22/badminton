@@ -248,3 +248,227 @@
     body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor]:focus-within {outline:2px solid Highlight}
   }
 }
+
+/* One keyboard entry per operator surface, inside its original permission gate.
+   A modal board lives in the top layer and must carry its own fixed control. */
+@media screen {
+  body.km-member-page {
+    --dock-edge:max(12px,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
+    --dock-base:calc(10px + env(safe-area-inset-bottom,0px));
+    --dock-space:calc(74px + env(safe-area-inset-bottom,0px));
+  }
+  html:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand) {
+    scroll-padding-bottom:calc(78px + env(safe-area-inset-bottom,0px));
+  }
+  body.km-member-page:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand) {
+    padding-bottom:var(--dock-space)!important;
+  }
+  body.km-member-page:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand)::after,
+  body #fieldBoard[open]::after,body #clubPublicBoard[open]:has(.cb-voice)::after {
+    content:"";
+    position:fixed;
+    inset:auto 0 0;
+    height:var(--dock-space);
+    background:var(--ui-bg);
+    border-top:1px solid var(--ui-line);
+    z-index:64;
+  }
+  body #fieldBoard[open]::after,body #clubPublicBoard[open]:has(.cb-voice)::after {
+    z-index:0;
+    background:#18181c;
+    border-color:#34343a;
+  }
+  body #clubPublicBoard:has(.cb-voice) header {z-index:1}
+  body #fieldBoard,body #clubPublicBoard:has(.cb-voice) {
+    padding-bottom:var(--dock-space);
+    scroll-padding-bottom:var(--dock-space);
+  }
+  body #fieldBoard {background:#18181c;color:#fafafa;overscroll-behavior:contain}
+  body #fieldBoard header {gap:8px}
+  body #fieldBoard header button {min-height:46px;background:#f5f5f7;color:#202025}
+  body #fieldBoard header button:last-child {background:#343439;color:#fff}
+  body #fieldBoard h2,body #fieldBoard span:first-child {color:#fafafa}
+  body #fieldBoard h2:first-of-type {color:#ffa45f}
+  body #fieldBoard>div>div {border-color:#39393f;grid-template-columns:20% minmax(0,1fr) 6% minmax(0,1fr)}
+  body #fieldBoard :is(#fieldNow,#fieldNext) {padding-inline:.3em;border-radius:15px}
+  body #fieldBoard #fieldNext {background:#212125}
+  body #fieldBoard #fieldNow {border:1px solid var(--accent)}
+  body #fieldBoard>div>div:last-child {border-bottom:0}
+  body #officialQuickMenu #fieldOpen {
+    grid-column:1/-1;
+    justify-content:center;
+    font-size:16px;
+    font-weight:650;
+    min-height:46px;
+    border:1px solid var(--ui-line);
+    background:white;
+  }
+  body #officialQuickMenu .voice-entry,body .team-official-overview-head #teamDeskEntry {display:contents}
+  body:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand) :is(button,[role=button],summary) {scroll-margin-block:8px}
+  body:has(#teamDeskOpen) :is(#teamRoster,#fullBracket,#mvpBoard) {scroll-margin-top:80px}
+  body:has(#officialQuickMenu:not([hidden])) #toast.show {bottom:var(--dock-space)}
+  body.km-member-page :is(#teamDeskEntry #teamDeskOpen,#officialQuickMenu #fieldCommand,#fieldBoard #fieldBoardMic,#clubPublicBoard .cb-voice) {
+    position:fixed;
+    z-index:65;
+    inset:auto var(--dock-edge) var(--dock-base);
+    display:flex;
+    align-items:center;
+    justify-content:flex-start;
+    flex-direction:row;
+    gap:9px;
+    box-sizing:border-box;
+    width:calc(100% - 2 * var(--dock-edge));
+    max-width:580px;
+    min-width:0;
+    min-height:52px;
+    margin:0 auto;
+    padding:9px 15px;
+    border:1px solid #ff882a;
+    border-radius:19px;
+    color:#fff;
+    background:#242429;
+    box-shadow:0 0 0 1px #ff7b1d38,0 4px 18px #15151e30,0 0 12px #ff7b1d1c;
+    font:700 16px/1.3 var(--field-font);
+    white-space:nowrap;
+    text-align:left;
+    cursor:pointer;
+    touch-action:manipulation;
+    transform:none;
+  }
+  body #officialQuickMenu #fieldCommand:enabled:is(:hover,:active) {background:#303036;color:#fff}
+  body.km-member-page :is(#fieldBoardMic,.cb-voice)::before {content:"✧";color:#ff9b53;font-size:23px}
+  body.km-member-page :is(#teamDeskOpen,#fieldCommand,#fieldBoardMic,.cb-voice)::after {
+    content:"예) 1코트 청승";
+    min-width:0;
+    padding-left:12px;
+    border-left:1px solid #57575e;
+    font-size:14px;
+    font-weight:450;
+    color:#dddde3;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  body.km-checkin-page :is(#fieldCommand,#fieldBoardMic)::after {content:"예) 다음 대진 알려줘"}
+  body #teamDeskOpen:has(small:not([hidden]))::after,
+  body [aria-busy=true]:is(#fieldCommand,#fieldBoardMic)::after {display:none}
+  body #teamDeskEntry #teamDeskOpen strong {display:flex;align-items:center;gap:9px;min-width:0}
+  body #teamDeskEntry #teamDeskOpen small:not([hidden]) {margin:0;line-height:1.25;word-break:keep-all;text-align:left}
+  body #teamDeskTrial:not([hidden]) {flex:1 0 100%;font-size:13px}
+  body:has(dialog[open],.team-sub-panel.show,.complete-picker-backdrop:not(.hidden)) :is(#teamDeskOpen,#fieldCommand,#liveScrollTop),
+  body:has(#teamDesk[open],#fieldDialog[open]) :is(#fieldBoardMic,.cb-voice) {visibility:hidden}
+  body:has(#teamDeskOpen) #liveScrollTop.show {
+    bottom:var(--dock-base);
+    right:max(var(--dock-edge),calc(50% - 290px));
+    background:#fff;
+    color:#242429;
+    border:1px solid var(--ui-line);
+    border-radius:17px;
+  }
+  body:has(#liveScrollTop.show) #teamDeskEntry #teamDeskOpen {
+    right:calc(var(--dock-edge) + 60px);
+    width:calc(100% - 2 * var(--dock-edge) - 60px);
+    max-width:520px;
+  }
+  body .team-official-overview-head {align-items:center;flex-wrap:wrap;gap:7px}
+  body .team-official-overview-head>div:first-child {margin-right:auto}
+  body .team-mvp-link,body .team-official-overview-head #teamDeskEntry #teamDeskBoard {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:5px;
+    font:650 15px/1.2 var(--field-font);
+    background:#fff;
+    color:var(--ui-ink);
+    border:1px solid var(--ui-line);
+    cursor:pointer;
+    min-height:44px;
+    min-width:64px;
+    padding:7px 11px;
+    border-radius:13px;
+  }
+  body .team-official-jump.team-quick {grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+  body .team-official-jump.team-quick button {
+    min-width:0;
+    min-height:62px;
+    padding:5px;
+    gap:8px;
+    flex-direction:row;
+    justify-content:flex-start;
+    text-align:left;
+    border:1px solid transparent;
+    background:transparent;
+    white-space:normal;
+  }
+  body .team-quick button:disabled {opacity:.63;cursor:default}
+  body .team-quick .field-icon {box-sizing:content-box;width:21px;height:21px;padding:8px;background:#fff;border-radius:12px}
+  body .team-quick span {display:grid;gap:3px;min-width:0;word-break:keep-all;overflow-wrap:anywhere}
+  body .team-quick b {font-size:15px;line-height:1.3;font-weight:750}
+  body .team-quick small {font-size:12px;line-height:1.35;color:var(--ui-muted);font-weight:500}
+  body .team-quick button:enabled:is(:active,:hover),body .team-mvp-link:active {border-color:var(--accent);background:var(--accent-soft)}
+  body #teamSwapPicker {
+    box-sizing:border-box;
+    width:min(520px,calc(100vw - 20px));
+    max-width:none;
+    max-height:84dvh;
+    margin:auto;
+    padding:0 16px 15px;
+    border:0;
+    border-radius:21px;
+    background:#fff;
+    color:var(--ui-ink);
+    overscroll-behavior:contain;
+  }
+  #teamSwapPicker::backdrop {background:#16162266}
+  #teamSwapPicker header {position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;background:#fff;padding:8px 0;border-bottom:1px solid var(--ui-line)}
+  #teamSwapPicker h2 {margin:0;font-size:19px}
+  #teamSwapPicker button {min-height:46px;min-width:44px;border:0;border-radius:12px;background:var(--ui-soft);color:inherit;font:650 16px/1.3 var(--field-font);cursor:pointer}
+  #teamSwapPicker header button {font-size:24px;background:#fff}
+  #teamSwapPicker section {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #teamSwapPicker h3 {grid-column:1/-1;font-size:15px;margin:16px 0 3px}
+  #teamSwapPicker section div {display:grid;grid-template-rows:1fr 1fr;gap:5px}
+  #teamSwapPicker section button {white-space:normal;overflow-wrap:anywhere;padding:6px}
+  #teamSwapPicker .t1 button {background:var(--ui-blue-soft);color:var(--ui-blue)}
+  #teamSwapPicker .t2 button {background:var(--ui-red-soft);color:var(--ui-red)}
+  #teamSwapPicker section button:is(:active,:focus-visible) {box-shadow:inset 0 0 0 2px var(--accent)}
+}
+@media screen and (max-width:599px) {
+  body #clubPublicBoard:has(.cb-voice) header,body #fieldBoard header {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto auto;
+    gap:2px 7px;
+    align-items:center;
+  }
+  body #clubPublicBoard:has(.cb-voice) header strong,body #fieldBoard header strong {font-size:16px}
+  body #clubPublicBoard:has(.cb-voice) header span,body #fieldBoard #fieldStatus {
+    grid-row:2;
+    grid-column:1;
+    font-size:13px;
+    color:#d7d7dd;
+  }
+  body #clubPublicBoard:has(.cb-voice) header button:not(.cb-voice),body #fieldBoard header button:not(#fieldBoardMic) {
+    grid-row:1/3;
+    min-width:46px;
+    padding:8px;
+  }
+}
+@media screen and (max-width:375px) {
+  body.km-live-page .team-official-overview {padding:10px}
+  body .team-official-jump.team-quick button {padding:3px 1px;gap:5px}
+  body .team-quick .field-icon {padding:5px}
+  body .team-quick b {font-size:14px}
+  body.km-member-page :is(#teamDeskEntry #teamDeskOpen,#officialQuickMenu #fieldCommand) {padding-inline:10px;gap:7px}
+}
+@media screen and (min-width:700px) {
+  body.km-member-page {--dock-space:calc(78px + env(safe-area-inset-bottom,0px))}
+  body .team-official-overview-grid {grid-template-columns:repeat(5,minmax(0,1fr))}
+  body .team-official-overview-grid .team-official-overview-stat:nth-child(n) {grid-column:auto}
+  body .team-official-jump.team-quick:has(button:nth-child(4)) {grid-template-columns:repeat(4,minmax(0,1fr))}
+  body .team-quick b {font-size:18px}
+  body .team-quick small {font-size:14px}
+  body .team-official-jump.team-quick button {min-height:74px}
+  body.km-member-page :is(#teamDeskEntry #teamDeskOpen,#officialQuickMenu #fieldCommand,#fieldBoard #fieldBoardMic,#clubPublicBoard .cb-voice) {
+    min-height:56px;font-size:18px;padding-inline:20px;gap:12px;
+  }
+  body #teamDeskEntry #teamDeskOpen strong {font-size:18px}
+  body.km-member-page :is(#teamDeskOpen,#fieldCommand,#fieldBoardMic,.cb-voice)::after {font-size:16px}
+}

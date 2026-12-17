@@ -116,6 +116,7 @@ const content=document.getElementById('content');
 function showLiveUnavailable(reason){
   _latestLiveData=null;
   window._lastLiveData=null;
+  _syncTeamSwapPicker(null);
   closeTeamSubstitutePanel();
   closeTeamResultPanel();
   KokMemberLink.show(reason,'경기');
@@ -1124,11 +1125,10 @@ function buildTeamOfficialOverview(d){
     <div class="team-official-overview-detail-head"><b>${esc(selected.label)} ${detailMembers.length}명</b><button type="button" onclick="setTeamOfficialOverviewFilter('${selected.key}')" aria-label="${esc(selected.label)} 명단 닫기">×</button></div>
     <div class="team-official-overview-list">${detailMembers.length?detailMembers.map(player=>`<span class="team-official-overview-player"><b>${esc(player.n)}</b><small>${esc(_teamOfficialOverviewMemberMeta(player,data,d,selected.key))}</small></span>`).join(''):'<span class="team-official-overview-player"><b>해당 선수 없음</b></span>'}</div>
   </div>`:'';
-  // 진행 상황은 바로 아래 점수판이 말합니다. 여기서 또 말하면 두 줄이 같은
-  // 것을 서로 다른 단위(경기/라운드)로 말해 오히려 헷갈렸습니다.
-  const progress=data.totalMatches?'임원 운영':'대진 준비';
   return `<section class="team-official-overview" aria-label="팀전 운영 현황">
-    <div class="team-official-overview-head"><div><b>운영 현황</b><span>${esc(progress)}</span></div><em>${esc(_viewerRoleText(viewer))}</em></div>
+    <div class="team-official-overview-head"><div><b>운영 현황</b><span>${esc(_viewerRoleText(viewer))}</span></div>
+      <button type="button" class="team-mvp-link" onclick="jumpToLiveSection('mvp')"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a5 5 0 0 0 5 5m11-6h4v1a5 5 0 0 1-5 5m-5 3v6m-4 1h8"/></svg>MVP</button>
+    </div>
     <div class="team-official-overview-grid">${cards.map(card=>`<button type="button" class="team-official-overview-stat ${card.cls||''} ${_teamOfficialOverviewFilter===card.key?'active':''}" onclick="setTeamOfficialOverviewFilter('${card.key}')" aria-pressed="${_teamOfficialOverviewFilter===card.key?'true':'false'}" aria-label="${card.label} ${card.value}명 명단 보기"><b>${card.value}</b><span>${card.label}</span></button>`).join('')}</div>
     ${_officialPaceHtml(d)}
     ${_resultAlertHtml(d)}
@@ -1256,18 +1256,26 @@ function _officialJumpHtml(d){
   if(!_canFixResult(d))return '';
   const roster=_usesFixedTeams(d)?'팀 명단':'명단';
   const icon=path=>'<svg class="field-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
-  const cells=[
-    '<button type="button" onclick="jumpToLiveSection(\'mvp\')">'+icon('M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a5 5 0 0 0 5 5m11-6h4v1a5 5 0 0 1-5 5m-5 3v6m-4 1h8')+' MVP</button>',
-    '<button type="button" onclick="jumpToLiveSection(\'roster\')">'+icon('M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0m12-3a4 4 0 0 1 0 7m1 3a6 6 0 0 1 4 6')+' '+esc(roster)+'</button>',
-    // 「지금 경기」는 뺐습니다 — 운영 현황 바로 아래가 이미 지금 경기라
-    // 스스로에게 가는 버튼이었습니다(운영자 2026-08-12).
-    '<button type="button" onclick="jumpToLiveSection(\'bracket\')">'+icon('M3 4h18v16H3zM3 9h18M3 14h18M9 9v11')+' 전체 대진표</button>'
-  ];
+  const live=_teamQuickActive(d);
+  const cells=[];
+  const tool=(key,title,hint,path,action,attrs='')=>cells.push(
+    '<button type="button" data-team-tool="'+key+'" onclick="'+action+'" '+attrs+'>'
+    +icon(path)+'<span><b>'+esc(title)+'</b><small>'+esc(hint)+'</small></span></button>');
+  if(live){
+    const ready=_teamSwapMatches(d).length>0;
+    tool('replace','선수 교체',ready?'지금·다음 경기':'교체할 경기 없음','M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4',
+      'openTeamSwapPicker()','aria-haspopup="dialog"'+(ready?'':' disabled'));
+    tool('add','선수 추가','당일 합류','M14 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M11.5 7a3.5 3.5 0 1 0-7 0 3.5 3.5 0 0 0 7 0M19 7v8m-4-4h8',
+      'addTeamPlayer()','aria-haspopup="dialog"');
+  }
+  tool('roster',roster,'제외·복귀','M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0m12-3a4 4 0 0 1 0 7m1 3a6 6 0 0 1 4 6',
+    'jumpToLiveSection(\'roster\')');
+  tool('bracket','전체 대진표','라운드별 보기','M3 4h18v16H3zM3 9h18M3 14h18M9 9v11',
+    'jumpToLiveSection(\'bracket\')');
   // 「승패·미실시」 칸은 없앴습니다 — 승패는 이제 **경기 카드에서 바로** 누르고,
   // 다시 누르면 지워집니다(운영자 2026-08-12). 시트는 서로 다르게 입력된 경기를
   // 모아 보여 줄 때만 붉은 알림을 통해 열립니다.
-  // 이동(위 줄)과 처리(아래 줄)를 갈라 둡니다. 한 격자에 섞으면 처리 버튼이
-  // 셋째 칸 옆에 혼자 남아 줄이 어중간하게 비었습니다.
+  // 되돌리기와 마무리는 해당하는 시점에만 바로가기 아래에 표시합니다.
   const acts=[];
   const last=_lastOfficialAction(d);
   if(last){
@@ -1288,7 +1296,7 @@ function _officialJumpHtml(d){
   }else if(done||onLastRound){
     acts.push('<button type="button" class="act" onclick="finishTeamLive()">'+icon('M5 21V4c5-5 9 5 15 0v10c-6 5-10-5-15 0')+' 팀전 마무리</button>');
   }
-  return '<div class="team-official-jump">'+cells.join('')+'</div>'
+  return '<nav class="team-official-jump team-quick" aria-label="현장 운영 메뉴">'+cells.join('')+'</nav>'
     +(acts.length?'<div class="team-official-jump acts">'+acts.join('')+'</div>':'');
 }
 /**
@@ -1340,8 +1348,73 @@ function jumpToLiveSection(key){
                 ()=>el.scrollIntoView());
 }
 
-/* 버튼이 아니라 **안내 한 줄**입니다. 누를 곳은 대진표의 이름이니,
-   여기에 또 버튼을 두면 진입점이 둘이 됩니다. 메울 자리가 있을 때만 나옵니다. */
+// The shortcut only selects a seat. The existing substitution panel owns the change.
+function _teamQuickActive(d){
+  const start=Number(d?.matchStartedAt||d?.createdAt);
+  const end=Number(d?.expiresAt)||(start&&start+48*3600000);
+  return !!d&&_usesFixedTeams(d)&&!_liveFinished(d)&&(!end||Date.now()<end)&&_canSubstitute(d);
+}
+function _teamSwapMatches(d){
+  if(!_teamQuickActive(d))return [];
+  return (d.matches||[]).filter(m=>m&&Number(m.num)>0&&Array.isArray(m.t1)&&Array.isArray(m.t2)&&_replaceableInMatch(d,m))
+    .sort((a,b)=>a.round-b.round||a.court-b.court||a.num-b.num);
+}
+function _teamSwapKey(d,rows){
+  const v=_viewerInfo(d);
+  const seats=rows.map(m=>[m.num,m.round,m.court,m.t1,m.t2,[...(m.t1||[]),...(m.t2||[])].map(_lateOn)]);
+  return JSON.stringify([d.matchStartedAt||d.createdAt,v?.id||v?.memberId,v?.n,seats]);
+}
+function openTeamSwapPicker(){
+  const d=window._lastLiveData,rows=_teamSwapMatches(d);
+  if(!rows.length||document.getElementById('teamSwapPicker'))return;
+  const picker=document.createElement('dialog');
+  picker.id='teamSwapPicker';
+  picker.setAttribute('aria-labelledby','teamSwapTitle');
+  picker.dataset.key=_teamSwapKey(d,rows);
+  picker.innerHTML='<header><h2 id="teamSwapTitle">교체할 선수 선택</h2><button type="button" aria-label="닫기">×</button></header><div class="swap-games"></div>';
+  picker.querySelector('button').onclick=()=>picker.close();
+  picker.onclose=()=>picker.remove();
+  const list=picker.querySelector('.swap-games');
+  for(const m of rows){
+    const game=document.createElement('section');
+    const title=document.createElement('h3');
+    title.textContent=m.round+'라운드 · '+m.court+'코트 · '+m.num+'번 경기';
+    game.append(title);
+    for(const side of ['t1','t2']){
+      const pair=document.createElement('div');
+      pair.className=side;
+      for(const name of m[side]||[]){
+        if(!name)continue;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=name+(_lateOn(name)?' · 제외':'');
+        button.onclick=()=>{
+          const current=window._lastLiveData;
+          picker.close();
+          if(!current||picker.dataset.key!==_teamSwapKey(current,_teamSwapMatches(current)))return;
+          openTeamSubstitutePanel(m.num,name);
+        };
+        pair.append(button);
+      }
+      game.append(pair);
+    }
+    list.append(game);
+  }
+  document.body.appendChild(picker);
+  picker.showModal();
+}
+function _syncTeamSwapPicker(d){
+  const picker=document.getElementById('teamSwapPicker');
+  if(picker?.open&&(!d||picker.dataset.key!==_teamSwapKey(d,_teamSwapMatches(d))))picker.close();
+  const sheet=document.getElementById('teamSubstitutePanel');
+  if(sheet?.classList.contains('show')&&sheet.dataset.quickKey){
+    const match=_matchByNum(d,sheet.dataset.num);
+    if(!_teamQuickActive(d)||!_replaceableInMatch(d,match)||sheet.dataset.quickKey!==_teamSwapKey(d,[match]))closeTeamSubstitutePanel();
+  }
+  const add=document.getElementById('fieldRosterDialog');
+  if(add?.open&&add.dataset.quickOwner&&(!_teamQuickActive(d)||add.dataset.quickOwner!==_teamSwapKey(d,[])))add.close();
+}
+
 function _substituteHintHtml(d){
   if(!_canSubstitute(d))return '';
   const pending=_pendingSubstitutions(d);
@@ -1402,7 +1475,7 @@ function openTeamSubstitutePanel(matchNum,outName){
   const match=_matchByNum(d,matchNum);
   const name=String(outName||'');
   if(!match||!name)return alert('교체할 선수를 다시 눌러주세요.');
-  if(match.win)return alert('이미 결과가 입력된 경기입니다.');
+  if(!_replaceableInMatch(d,match,name)||![...(match.t1||[]),...(match.t2||[])].includes(name))return alert('교체할 선수와 경기를 다시 확인해 주세요.');
   const box=document.getElementById('teamSubstitutePanel')||(()=>{
     const el=document.createElement('div');
     el.id='teamSubstitutePanel';
@@ -1412,6 +1485,8 @@ function openTeamSubstitutePanel(matchNum,outName){
   })();
   const cands=_substituteCandidates(d,match,name);
   box.dataset.lineup=JSON.stringify([match.t1,match.t2]);
+  box.dataset.num=String(match.num);
+  box.dataset.quickKey=_usesFixedTeams(d)?_teamSwapKey(d,[match]):'';
   box.innerHTML=`<div class="team-sub-card">
     <div class="team-sub-head"><b>${esc(name)} 대신 넣기</b>
       <button type="button" onclick="closeTeamSubstitutePanel()" aria-label="닫기">✕</button></div>
@@ -1582,10 +1657,12 @@ async function finishTeamLive(){
 function addTeamPlayer(){
   const d=window._lastLiveData;
   if(!_canFixResult(d))return alert('단장·부단장·클럽 임원·운영진만 처리할 수 있어요.');
+  if(_usesFixedTeams(d)&&!_teamQuickActive(d))return;
   if(document.getElementById('fieldRosterDialog'))return;
   const dialog=document.createElement('dialog');
   const auto=!!(d.expansionSupport===1&&_usesFixedTeams(d)&&window.TeamExpand);
   dialog.id='fieldRosterDialog';
+  if(_usesFixedTeams(d))dialog.dataset.quickOwner=_teamSwapKey(d,[]);
   dialog.className='team-roster-dialog';
   dialog.setAttribute('aria-labelledby','fieldRosterTitle');
   dialog.innerHTML=`<form class="team-roster-form">
@@ -1608,6 +1685,8 @@ function addTeamPlayer(){
   form.onsubmit=async e=>{
     e.preventDefault();
     if(save.disabled)return;
+    const current=window._lastLiveData;
+    if(dialog.dataset.quickOwner&&(!_teamQuickActive(current)||dialog.dataset.quickOwner!==_teamSwapKey(current,[])))return dialog.close();
     const playerName=form.elements.playerName.value.trim();
     const level=Number(form.elements.level.value),gender=form.elements.gender.value;
     const ageGroup=form.elements.ageGroup?.value||'';
@@ -2011,7 +2090,7 @@ async function submitTeamSubstitute(matchNum,outName,inName){
     return alert('경기 구성이 바뀌었습니다. 대진표에서 선수를 다시 선택해 주세요.');
   }
   const candidate=_substituteCandidates(d,match,outName).find(c=>c.name===inName);
-  if(!candidate||match.voided||match.win){
+  if(!candidate||match.voided||match.win||(_usesFixedTeams(d)&&(!_teamQuickActive(d)||!_replaceableInMatch(d,match)))){
     closeTeamSubstitutePanel();
     return alert('교체 가능한 선수가 바뀌었습니다. 대진표를 다시 확인해 주세요.');
   }
@@ -2409,7 +2488,7 @@ function buildTeamRosterCard(d){
         +'<div class="team-att-summary"><b>제외</b> · <b>뒷풀이</b> 확인</div>'
         +'<div class="team-roster-tools">'+sortBtn('name','가나다')+sortBtn('gender','성별')+sortBtn('late','제외')+sortBtn('role','역할')+sortBtn('level','급수')
           // 갑자기 한 명 더 왔을 때 — 명단을 보는 그 자리에서 바로. 임원에게만.
-          +(canOperate?'<button type="button" class="team-roster-sort add" onclick="addTeamPlayer()">＋ 선수 추가</button>':'')
+          +(canOperate&&(!_usesFixedTeams(d)||_teamQuickActive(d))?'<button type="button" class="team-roster-sort add" onclick="addTeamPlayer()">＋ 선수 추가</button>':'')
         +'</div>'
         +'<div class="team-roster-columns '+(showTeam?'':'single')+'">'
           +(showTeam
@@ -2430,9 +2509,7 @@ function _isImminentMatch(m){
   return elapsed>=12*60*1000 && elapsed<=30*60*1000;
 }
 
-/* 대진표의 이름이 곧 교체 버튼입니다 (운영자 2026-08-14 "대진표의 지각자를
-   눌러서 선수교체하는 방식으로 처리해"). 별도 알림 버튼으로 한 번 더 들어가지
-   않습니다 — 진입점은 한 곳 [[dashboard-first-admin-ui]]. */
+/* 대진표에서 이름을 직접 누르거나 상단에서 고르면 같은 교체 시트를 연다. */
 /* 미리 손댈 수 있는 라운드 = **지금 라운드 + 다음 라운드** (운영자 2026-08-14
    "당장 코트에 투입하는 경우뿐 아니라 다음 대진에서도 미리 처리할 수 있어야 해").
    그 뒤 라운드까지 열지는 않습니다 — 지각자는 오고 있는 사람이라, 먼 경기를 미리
@@ -2458,6 +2535,7 @@ function _swappableRounds(d){
  */
 function _replaceableInMatch(d,m,name){
   if(!m||_settled(m))return false;
+  if(Number(d?.finishedAt))return false;
   if(!_canSubstitute(d))return false;
   return _swappableRounds(d).includes(Number(m.round));
 }
@@ -2683,6 +2761,7 @@ function render(d){
   window._lastLiveData=d;
   window._liveLate=_lateMapFromData(d);
   window._liveParty=d.party||{};
+  _syncTeamSwapPicker(d);
   /* **본인 이름을 찾기 전에는 아무것도 보여 주지 않습니다** (운영자 2026-08-12
      "본인 이름을 검색하지 않으면 볼 수 없게 해야 할 것 같아").
      링크는 단톡방에 돌아다닙니다. 이름 하나만 고르면 되는 가벼운 문턱이지만,

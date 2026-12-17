@@ -684,6 +684,7 @@ function refresh(){
     b.type='button';
     b.setAttribute('aria-haspopup','dialog');
     b.id='teamDeskOpen';
+    b.setAttribute('aria-label','AI 지시');
     b.setAttribute('aria-controls','teamDesk');
     b.innerHTML='<svg class="desk-symbol" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8ZM19 2v6m-3-3h6"/></svg><strong>AI 지시<small hidden></small></strong>';
     b.onclick=()=>open(operator());
@@ -701,7 +702,7 @@ function refresh(){
       note.id='teamDeskTrial';note.hidden=true;
       entry.append(note);
     }
-    head.after(entry);
+    head.append(entry);
     displayStage();
   }
   paintBoard(op);

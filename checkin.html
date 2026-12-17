@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="desk-release" content="field20">
 <meta name="theme-color" content="#f6f6f8">
 <meta name="color-scheme" content="only light">
 <title>민턴LIVE 내 경기</title>
@@ -3118,13 +3119,13 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <button type="button" data-official-tool="reserve" aria-haspopup="dialog" onclick="openOfficialTask('reserve')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 2v5m8-5v5M4 10h16m-8 3v5m-2.5-2.5h5"/></svg></span><span class="official-quick-copy"><b>대진 예약</b><small>2명 예약 · 4명 편성</small></span></button>
     <button type="button" data-official-tool="order" aria-haspopup="dialog" onclick="openOfficialTask('order')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16m-3-3 3 3 3-3M12 6h8m-8 6h6m-6 6h4"/></svg></span><span class="official-quick-copy"><b>대진 순서 변경</b><small>대기 순위 앞뒤로</small></span></button>
     <button type="button" data-official-tool="status" aria-haspopup="dialog" onclick="openOfficialTask('status')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 10l2 2 3-4"/></svg></span><span class="official-quick-copy"><b>선수 상태</b><small>휴식·복귀·종료</small></span></button>
-    <button id="fieldOpen" style="grid-column:span 2">대진판 · 다음 대진 호명</button>
-    <div class="voice-entry" style="grid-column:span 2"><button id="fieldCommand" type="button" aria-haspopup="dialog"><svg class="desk-symbol" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8ZM19 2v6m-3-3h6"/></svg>AI 지시</button></div>
+    <button id="fieldOpen" type="button" aria-haspopup="dialog" aria-controls="fieldBoard">대진판 · 다음 대진 호명</button>
+    <div class="voice-entry"><button id="fieldCommand" aria-label="AI 지시" aria-controls="fieldDialog" type="button" aria-haspopup="dialog"><svg class="desk-symbol" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8ZM19 2v6m-3-3h6"/></svg>AI 지시</button></div>
   </nav>
   <section class="panel event-panel hidden" id="eventPanel"></section>
 </main>
 <dialog id="fieldBoard" aria-label="현장 대진판">
-<header><strong>민턴 LIVE</strong><span id="fieldStatus"></span><button id="fieldCall">다음 호명</button><button type="button" id="fieldBoardMic" aria-haspopup="dialog">AI 지시</button><button onclick="this.closest('dialog').close()">닫기</button></header>
+<header><strong>민턴 LIVE</strong><span id="fieldStatus"></span><button id="fieldCall">다음 호명</button><button type="button" id="fieldBoardMic" aria-label="AI 지시" aria-controls="fieldDialog" aria-haspopup="dialog">AI 지시</button><button onclick="this.closest('dialog').close()">닫기</button></header>
 <h2>지금 경기 중</h2><div id="fieldNow"></div>
 <h2>다음 대진</h2><div id="fieldNext"></div>
 </dialog>
