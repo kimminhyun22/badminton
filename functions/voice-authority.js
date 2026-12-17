@@ -4,7 +4,7 @@
 // the external call. Only the existing desks may submit an approved command.
 const {createHash}=require('node:crypto');
 const {canonicalJson,verifyOfficialGrant}=require('./daily-official-engine');
-const {isOfficial}=require('./team-official-engine');
+const {isOfficial,attendanceKey,isSettled}=require('./team-official-engine');
 const club=require('./daily-club-game');
 
 const rows=value=>Array.isArray(value)?value.filter(Boolean):[];
@@ -13,12 +13,54 @@ const hash=value=>createHash('sha256').update(canonicalJson(value)).digest('hex'
 function deny(){
   throw Object.assign(Error('게임 또는 임원 권한이 바뀌었습니다. 오늘 경기에서 본인 이름을 다시 확인하세요.'),{code:'permission-denied'});
 }
+// Use roster positions internally. No UID, name, pass or free text is copied
+// into the board. Only positions explicitly named in this request get P labels.
+function board(mode,players,names,state){
+  const positions=new Map(),status=[];
+  const team=mode==='team';
+  players.forEach((p,i)=>{
+    const key=team?normalized(names[i]):p.id!=null?String(p.id):'';
+    if(key)positions.set(key,positions.has(key)?-1:i);
+    if(team){
+      const k=attendanceKey(names[i]);
+      const out=state.late&&typeof state.late==='object'?!!state.late[k]:
+        (state.seeded||state.attendanceMode==='rsvp')&&!state.attendance?.[k];
+      status.push(out?'away':'');
+    }else status.push(['playing','wait','rest','planned','invited'].includes(p.status)?p.status:'');
+  });
+  const index=values=>values.map(v=>positions.get(team?normalized(v):String(v))).filter(i=>i>=0);
+  const num=x=>Number.isSafeInteger(x)&&x>0&&x<=512?x:0;
+  if(team){
+    const matches=rows(state.matches);
+    const open=matches.filter(m=>!isSettled(m)).map(m=>num(m.round)).filter(Boolean);
+    const round=num(state.round)||(open.length?Math.min(...open):0);
+    const slots=matches.map(m=>({
+      match:num(m.num),round:num(m.round),court:num(m.court),
+      state:m.voided?'void':m.win?'finished':m.startAt&&(!state.round||m.round===round)?'playing':'scheduled',
+      players:index([...rows(m.t1),...rows(m.t2)])
+    }));
+    return {round,goal:num(state.goal),slots,status};
+  }
+  const ids=m=>index([...rows(m.t1Ids),...rows(m.t2Ids)]);
+  const slots=state.active.map(m=>({court:num(m.court),state:'playing',players:ids(m)}));
+  // Match eventNextList() in checkin.html. Hidden auto draws do not take
+  // a visible queue position, but manual draws and rest passes do.
+  const limit=Math.max(0,parseInt(state.courts,10)||parseInt(state.nextTarget,10)||state.next.length);
+  let auto=0,rank=0;
+  for(const m of state.next){
+    if(!m.manualComposed&&!m.restPass&&auto++>=limit&&!(m.redrawKeptAtTarget>0&&limit>=m.redrawKeptAtTarget))continue;
+    slots.push({queue:++rank,state:m.restPass?'held':m.reservationId?'reserved':'queued',players:ids(m)});
+  }
+  return {slots,status};
+}
 function result(data,key,actor,players,state){
   if(!actor||data.actorId!==undefined&&data.actorId!==actor)deny();
-  const names=players.map(p=>typeof p==='string'?p:p.n||p.name).filter(n=>typeof n==='string'&&n.trim());
+  const name=p=>typeof p==='string'?p:p.n||p.name;
+  const roster=players.filter(p=>typeof name(p)==='string'&&name(p).trim());
+  const names=roster.map(name);
   // Do not de-duplicate names. Ambiguous instructions must be refused.
   if(!names.length)deny();
-  return {key,actor,revision:hash({key,state}),names};
+  return {key,actor,revision:hash({key,state}),names,board:board(data.mode,roster,names,state)};
 }
 async function signedSession(db,data,secret,now,team){
   const {gameId,grantToken}=data;
@@ -53,7 +95,7 @@ function teamContext(data,{room:d,c,g},now){
       !(id&&rows(d.officials?.temporaryOperators).some(r=>String(r.memberId||r.id||'')===id&&normalized(r.name)===normalized(g.nm))))deny();
   return result(data,'team:'+data.gameId+':'+start,id||hash(g.nm),people,{
     members,officials:d.officials,matches:d.matches,round:d.currentRound,late:d.late,attendance:d.attendance,
-    substitutions:d.substitutions,history:d.deskHistory,bracket:d.bracketKey,expansion:d.expansion,
+    seeded:!!d.attendanceSeeded,attendanceMode:d.attendanceMode,substitutions:d.substitutions,history:d.deskHistory,bracket:d.bracketKey,expansion:d.expansion,
     inputs:d.resultInputs,conflicts:d.resultConflicts,courts:d.courts,goal:d.gamesPerPlayer,point:d.pointSystem
   });
 }
@@ -80,7 +122,7 @@ function dailyContext(data,s,actor,now){
   const key=['daily',data.gameId,s.createdAt||0,s.rolloverAt||0].join(':');
   return result(data,key,actor,[...players,...roster],{
     revision:s.serverRevision,last:s.serverLastRequestId,started:s.matchStartedAt,players,roster,primary,
-    reservations:s.reservations,active:fixtures(active),next:fixtures(next),completed:event.completed,
+    nextTarget:event.nextTarget,reservations:s.reservations,active:fixtures(active),next:fixtures(next),completed:event.completed,
     operation:event.operationStartedAt,pause:event.pauseRevision,finish:event.finishMode,courts:event.courts,
     operating:event.operatingCourtIds,point:event.pointSystem,capabilities:s.capabilities
   });

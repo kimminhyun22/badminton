@@ -196,7 +196,7 @@ const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
 const root=document.getElementById('content');
 if(!root||!dialog)return;
 let queued=null,owner='',snapshot=null,busy=false,rosterKey='',sourceRev=0;
-let fromLink=false,follow=null,followReadyAt=0,lastSwap=null;
+let fromLink=false,follow=null,followReadyAt=0;
 const changeBox=document.createElement('section');
 changeBox.id='teamDeskChanges';
 changeBox.hidden=true;
@@ -259,7 +259,7 @@ function clear(msg=''){
   status(msg,!!msg);
 }
 function reset(){
-  lastSwap=null;
+  voice?.forget();
   voice?.cancel();
   voice?.setWriting(false);
   sourceRev=0;
@@ -279,12 +279,12 @@ function deskContext({d,people}){
 function voiceScope(){
   const op=operator();
   return op&&op.id===owner&&navigator.onLine!==false&&
-    JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.d.matches,op.d.late,
+    JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.d.matches,op.d.late,op.d.attendance,op.d.officials,
       op.people.map(p=>[p.n,p.id,p.team,p.skillRating]),el('Locks').value]);
 }
 // Resolve only a directed substitution. A court number is never a match
 // number. Only reuse a pending, locally reviewed proposal on this exact board.
-function swapChoices(text,token){
+function swapChoices(text,token,prior=[]){
   if(fromLink||busy||!token)return [];
   const op=operator(),s=key(text).replace(/[.!。]$/,'');
   if(!op||op.id!==owner||/코트|라운드|하지|나중|금지|오면|취소|내일|아직|않|빼지|말아/.test(s))return [];
@@ -293,8 +293,9 @@ function swapChoices(text,token){
     if(lineup.length)return lineup;
   }
   let out,incoming,num;
-  if(lastSwap&&lastSwap.token===token&&Date.now()-lastSwap.time<60000){
-    const prev=lastSwap.cmd;
+  const history=prior.at(-1);
+  if(history?.kind==='swap'){
+    const prev={outName:history.names[0],inName:history.names[1],matchNum:history.number};
     const correction=s.match(/^(?:아니|그럼|그러면|다시|대신)?([가-힣]{2,4}?)(?:님)?(?:으로|로)(?:교체|바꿔|변경|넣어)?(?:해)?(?:줘|주세요)?$/);
     const next=s.match(/^(?:아니|그럼|그러면)?([1-9][0-9]{0,2})번(?:경기)?(?:으로|로)(?:바꿔|변경)?(?:해)?(?:줘|주세요)?$/);
     if(next||correction){
@@ -381,8 +382,16 @@ function review(manual=false){
   try{
     snapshot=build();
     const p=snapshot.plan;
-    lastSwap=!fromLink&&p.command.type==='team-official-substitute'?
-      {cmd:p.command,token:voiceScope(),time:Date.now()}:null;
+    if(!fromLink&&!/^https?:/i.test(snapshot.entered.trim())){
+      const cmd=parse(snapshot.line);
+      if(cmd.kind==='sub')voice?.remember('swap',[p.command.outName,p.command.inName],cmd.num);
+      else if(cmd.kind==='late'){
+        const type=({휴식:'rest',복귀:'resume',도착:'arrival',조퇴:'leave',불참:'absent',취소:'absent','당일 취소':'absent','참가 취소':'absent'})[cmd.reason]||'late';
+        voice?.remember(type,[cmd.person]);
+      }else if(cmd.kind==='win'&&!cmd.fix)voice?.remember(cmd.win==='t1'?'blue':'red',[],cmd.num);
+      else if(cmd.kind==='expand')voice?.remember('expand');
+      else voice?.forget();
+    }else voice?.forget();
     preview.textContent=[p.place,p.title,p.note,p.command.action==='add'?'이름 철자와 급수를 확인하세요.':''].filter(Boolean).join('\n');
     preview.classList.toggle('warn',!!p.warning);
     apply.classList.toggle('warn',!!p.warning);
@@ -482,7 +491,7 @@ const voice=window.VoiceDesk?.mount({
   dialog,input,mode:'team',timing:timed?clockEvent:undefined,
   scope:voiceScope,context:swapChoices,
   names:()=>operator()?.people.map(p=>p.n)||[],
-  async cloud(text,valid){
+  async cloud(text,valid,prior){
     const op=operator();
     const blocked=message=>({blocked:true,message});
     if(fromLink||!op||op.id!==owner||!valid()||busy)return blocked('현재 임원과 경기 상태를 확인하세요.');
@@ -493,7 +502,7 @@ const voice=window.VoiceDesk?.mount({
     if(!grantToken||!valid()||_teamGrantName!==op.v.n)return blocked('GPT 전송 전 임원 권한을 확인하지 못했어요. 다시 로그인해 주세요.');
     const ask=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
     if(timed)clockEvent('stage','서버에 해석 요청');
-    return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text})).data;
+    return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text,...(prior?.length?{prior}:{})})).data;
   },
   validate({line,locks,followGoal}){
     const op=operator(),cmd=parse(line);
@@ -663,8 +672,7 @@ input.oninput=()=>{
   if(fromLink){sourceRev=0;fromLink=false;}
   clear();
 };
-document.addEventListener('visibilitychange',()=>{if(document.hidden){lastSwap=null;follow=null;}});
-window.addEventListener('pagehide',()=>{lastSwap=null;});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)follow=null;});
 el('Locks').oninput=()=>{follow=null;voice?.check();clear();};
 el('Expand').onclick=()=>{
   follow=null;voice?.cancel();
@@ -702,7 +710,7 @@ apply.onclick=async()=>{
     if(owner!==last.owner)return;
     clear();
     if(ok){
-      lastSwap=null;voice?.cancel();sourceRev=guard.revision(operator()?.d||{});input.value='';
+      voice?.forget();voice?.cancel();sourceRev=guard.revision(operator()?.d||{});input.value='';
       if(last.plan.followGoal&&!document.hidden){
         follow={owner,person:last.plan.command.playerName,goal:last.plan.followGoal,keep:last.plan.keep,until:Date.now()+12000};
         status('등록 완료 · 명단 반영 후 대진을 제안합니다. 표시되지 않으면 출전 수 맞추기를 누르세요.');

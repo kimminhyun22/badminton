@@ -68,7 +68,7 @@ for(const team of [true,false])test((team?'team':'daily')+' requires the live si
   const {call,state,clientId,grantToken,payload}=claimed(team);
   const original=structuredClone(state);
   const granted=await call({names:['사칭'],action:'command'});
-  assert.deepEqual(Object.keys(granted).sort(),['actor','key','names','revision']);
+  assert.deepEqual(Object.keys(granted).sort(),['actor','board','key','names','revision']);
   assert.equal(granted.actor,'official_1');
   assert.deepEqual(granted.names,team?['연습장','연습가','연습나','연습나']:['연습장','연습가','연습나','연습다','연습나']);
   assert.deepEqual(original,state);
@@ -223,4 +223,31 @@ test('claim nonce, role and club scope mutations are detected',async()=>{
     const broken=mutation(fragment,'false');
     await assert.rejects(denied(fixture.call({},now,broken)),assert.AssertionError);
   }
+});
+
+test('verified board tracks current round, late status, visible queue ranks and no identities',async()=>{
+  const t=claimed(true),f=claimed(false);
+  const get=async(fixture,fn=authorize)=>JSON.parse(JSON.stringify((await fixture.call({board:{slots:['fake']}},now,fn)).board));
+  t.state.gamesPerPlayer=3;
+  t.state.late={[encodeURIComponent('연습가')]:{name:'연습가'}};
+  t.state.matches[0].startAt=now;
+  t.state.matches.push({...t.state.matches[0],num:2,round:2,id:'do-not-leak'});
+  const team=await get(t);
+  assert.deepEqual(team.slots,[{match:1,round:1,court:1,state:'playing',players:[0,1]},
+    {match:2,round:2,court:1,state:'scheduled',players:[0,1]}]);
+  assert.equal(team.goal,3);assert.equal(team.status[1],'away');
+  assert.doesNotMatch(JSON.stringify(team),/연습|do-not-leak|official_/);
+  const e=f.state.session.event;
+  e.courts=1;
+  e.active[0].t1Ids=['official_1','p3'];
+  e.next=[{t2Ids:['p2']},{t1Ids:['p3']},{t1Ids:['p2'],manualComposed:true,reservationId:'secret'},
+    {restPass:true,t1Ids:['p3']}];
+  const daily=await get(f);
+  assert.deepEqual(daily.slots,[{court:1,state:'playing',players:[0,2]},{queue:1,state:'queued',players:[1]},
+    {queue:2,state:'reserved',players:[1]},{queue:3,state:'held',players:[2]}]);
+  assert.doesNotMatch(JSON.stringify(daily),/연습|secret|p3|official_/);
+  const badRound=mutation('!state.round||m.round===round','true');
+  assert.notDeepEqual((await get(t,badRound)).slots,team.slots);
+  const badRank=mutation('auto++>=limit','false');
+  assert.notDeepEqual((await get(f,badRank)).slots,daily.slots);
 });

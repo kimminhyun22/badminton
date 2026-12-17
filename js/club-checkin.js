@@ -406,11 +406,11 @@
     auth=authApi.getAuth(app);
     const fn=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'dailyClubGame',{timeout:10000});
     call=async data=>(await fn(data)).data;
-    page.interpret=async text=>{
+    page.interpret=async (text,prior)=>{
       if(!canOperate()||sendingKey||navigator.onLine===false)return null;
       const id=authority,scope=page.scope,actorId=page.actor.id;
       const ask=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'interpretVoiceDesk',{timeout:18000});
-      const result=await ask({mode:'daily',gameId,scope,actorId,text,...(staff?{staffPass:staff}:pass?{dayPass:pass}:{})});
+      const result=await ask({mode:'daily',gameId,scope,actorId,text,...(prior?.length?{prior}:{}),...(staff?{staffPass:staff}:pass?{dayPass:pass}:{})});
       if(id!==authority||!canOperate()||scope!==page.scope||actorId!==page.actor.id)return null;
       return result.data;
     };

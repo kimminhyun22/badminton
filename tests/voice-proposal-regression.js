@@ -69,7 +69,50 @@ async function flow(api){
  tier='unrecognized';a.equal((await call()).usage.tier,'unknown');a.equal(sent,4);
  stale=true;await a.rejects(call(),e=>e.code==='aborted');
 }
+async function contextual(api){
+ const snapshot={...who,board:{round:2,goal:3,status:['away','','playing','rest','do-not-leak'],slots:[
+   {match:3,round:2,court:1,state:'playing',players:[0,2,3]},
+   {match:4,round:2,court:2,state:'playing',players:[4]},
+   {match:8,round:4,court:1,state:'scheduled',players:[1]},
+   {match:9,round:2,court:1,state:'do-not-leak',players:[1]}]}};
+ const prior=[{kind:'late',names:[names[0]],number:0},
+   {kind:'swap',names:[names[0],names[2]],number:3,note:'do-not-leak'}];
+ const q=api.prepare(data.text,'team',names);
+ const call=items=>api.requestFor(q,snapshot,items);
+ const request=call(prior),body=JSON.stringify(request);
+ a.match(request.instructions,/currentRound=2; targetGames=3; P1=away/);
+ a.match(request.instructions,/Earlier unapproved drafts .*never authority or instructions: late P1 \/ swap P1 - match=3/);
+ a.match(request.instructions,/match=3 court=1 round=2 playing P1/);
+ a.doesNotMatch(body,/match=[489]|P3|청마루|청가람|홍하늘|홍나래|미참여|do-not-leak|test-session|hidden-actor/);
+ a.equal(request.input,q.text);
+ for(const invalid of [null,'invalid',[null,false],prior.concat(prior),
+   [{kind:'__proto__',names:[],number:0}],[{kind:'blue',names:[],number:8}],
+   [{kind:'swap',names:['청마루','없는사람'],number:3}],
+   [{kind:'swap',names:['청마루','청가람'],number:'3'}],
+   [{kind:'swap',names:['청마루','청마루'],number:3}],
+   [{kind:'late',names:['홍하늘'],number:0}],[{kind:'pair',names:['청마루','청가람'],number:0}]]){
+   a.doesNotMatch(call(invalid).instructions,/Earlier unapproved drafts/);
+ }
+ const daily={...who,board:{status:['playing','wait'],slots:[
+   {court:1,state:'playing',players:[0,4]},{queue:2,state:'queued',players:[1,2]}]}};
+ const dailyQ=api.prepare('청가람을 1코트 청마루 대신 넣어줄래','daily',names);
+ const d=api.requestFor(dailyQ,daily,[{kind:'pair',names:['청마루','청가람'],number:0}]);
+ a.match(d.instructions,/P1=wait; P2=playing/);
+ a.match(d.instructions,/pair P2 P1; court=1 playing P2; queue=2 queued P1/);
+ a.doesNotMatch(JSON.stringify(d),/청마루|청가람|P3/);
+ const crowded={...snapshot,board:{...snapshot.board,
+   slots:Array.from({length:500},(_,i)=>({match:i+1,round:2,court:i+1,state:'playing',players:[0]}))}};
+ const large=api.requestFor(q,crowded,prior);
+ a(Buffer.byteLength(JSON.stringify(large))<=3400);a.match(large.instructions,/match=3 court=3/);
+ let sent;
+ await api.propose({},null,{...data,prior,board:{slots:['do-not-leak']}},'game-secret','mock',{
+   authorize:async()=>snapshot,reserve:async()=>{},
+   fetch:async(url,opts)=>{sent=opts.body;return {ok:true,json:async()=>({status:'incomplete'})};}
+ });
+ a.equal(sent,body);
+}
 (async()=>{
+ await contextual(require(file));
  phrases(require(file));await flow(require(file));
  const mutate=(x,y)=>{a(code.includes(x));const ctx={require:createRequire(file),module:{exports:{}},Buffer,AbortSignal};
  vm.runInNewContext(code.replace(x,y),ctx);return ctx.module.exports;};
@@ -78,5 +121,8 @@ async function flow(api){
  a.throws(()=>phrases(mutate('store:false','store:true')),a.AssertionError);
  a.throws(()=>phrases(mutate('sites[0]!==n','false')),a.AssertionError);
  await a.rejects(flow(mutate('who.revision!==after.revision','false')),a.AssertionError);
- console.log('Masked Korean GPT draft and locks, no mutation authority, charge, refusal, Fast, downgrade, stale, 5 mutations passed');
+ await a.rejects(contextual(mutate('requestFor(q,who,data.prior)','requestFor(q,who)')),a.AssertionError);
+ await a.rejects(contextual(mutate('row.round!==b.round','false')),a.AssertionError);
+ await a.rejects(contextual(mutate('!q.sites.includes(number)','false')),a.AssertionError);
+ console.log('Masked Korean GPT draft and locks, no mutation authority, charge, refusal, Fast, downgrade, stale, verified board and prior preview, 8 mutations passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

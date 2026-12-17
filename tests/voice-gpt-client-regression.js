@@ -18,10 +18,10 @@ function setup({mode='daily',people=names,code=source}={}){
     contains(x){return this===x;}
   }
   const doc=new Element(),input=new Element(),dialog=new Element(),mic=new Element(),notice=new Element(),label=new Element(),win=new Element();
-  let session='one',rec;
+  let session='one',rec,time=10;
   const calls=[],reviewed=[];
   const timers=new Map();
-  const ctx=vm.createContext({document:doc,setTimeout(fn,ms){timers.set(ms,fn);return ms;},clearTimeout(id){timers.delete(id);},
+  const ctx=vm.createContext({Date:{now:()=>time},document:doc,setTimeout(fn,ms){timers.set(ms,fn);return ms;},clearTimeout(id){timers.delete(id);},
     addEventListener:(k,f)=>win.addEventListener(k,f),SpeechRecognition:class{
       constructor(){rec=this;}
       start(){this.onstart();}
@@ -29,7 +29,7 @@ function setup({mode='daily',people=names,code=source}={}){
     }});
   for(const s of [read('voice-intents'),read('voice-model'),code])vm.runInContext(s,ctx);
   const desk=ctx.VoiceDesk.mount({mode,dialog,input,scope:()=>session,names:()=>people,reset(){},
-    cloud:(text,valid)=>new Promise((resolve,reject)=>calls.push({valid,resolve,reject,text})),
+    cloud:(text,valid,prior)=>new Promise((resolve,reject)=>calls.push({valid,resolve,reject,text,prior})),
     validate({line}){
       const p=parse[mode](line);
       return p.names||[p.person,p.out,p.in].filter(Boolean);
@@ -42,7 +42,7 @@ function setup({mode='daily',people=names,code=source}={}){
   }
   function type(text){input.value=text;input.dispatch('input');}
   function done(extra={},i=0){calls[i].resolve({ok:true,line,...extra});return tick();}
-  return {desk,doc,win,dialog,input,notice,calls,reviewed,speak,type,done,scope:s=>session=s,mic:()=>rec,timers};
+  return {desk,doc,win,dialog,input,notice,calls,reviewed,speak,type,done,scope:s=>session=s,advance:ms=>time+=ms,mic:()=>rec,timers};
 }
 async function changed(code){
   const f=setup({code});
@@ -127,6 +127,19 @@ async function recovery(){
   }
 }
 async function check(){
+  for(const expected of [0,1,3]){
+    const h=setup();
+    for(const name of names.slice(1))h.desk.remember('late',[name]);
+    h.advance(20000);
+    h.desk.remember('pair',names.slice(0,2));
+    h.desk.remember('pair',names.slice(0,2));
+    h.advance([60000,40000,0,39999][expected]);
+    h.speak(ask);
+    a.equal(h.calls[0].prior.length,expected);
+    if(expected)a.deepEqual([...h.calls[0].prior.at(-1).names],names.slice(0,2));
+    h.scope('other');h.desk.check();await h.done();a.equal(h.reviewed.length,0);
+    h.scope('one');h.speak(ask);a.equal(h.calls[1].prior.length,0);
+  }
   await recovery();
   const f=setup();f.speak('청마루랑 청가람 같은 편으로 예약해 줘');a.deepEqual(f.reviewed,[line]);a(!f.calls.length);
   f.speak(ask);a.equal(f.calls.length,1);a(f.calls[0].valid());a(f.desk.listening());

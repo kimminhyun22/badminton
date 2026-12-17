@@ -3067,10 +3067,10 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 .official-task-actions button{flex:1 1 68px;overflow-wrap:anywhere}
 @media(min-width:600px){.official-quick-menu{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.834">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.834">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.834">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.834">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.835">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.835">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.835">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.835">
 <style>
 #fieldBoard{box-sizing:border-box;margin:0;border:0;max-width:none;max-height:none;width:100vw;height:100dvh;background:#092622;color:white;padding:clamp(10px,2vw,30px);font:600 clamp(16px,2.45vw,44px)/1.25 system-ui}
 #fieldBoard header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -3081,12 +3081,12 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 #fieldBoard span:first-child{color:#94eeca;font-size:.85em;text-align:left}
 #fieldBoard span:nth-child(3){opacity:.6;font-size:.65em}
 #fieldNext{background:#123e36}
-</style><link rel="stylesheet" href="css/field-ui.css?v=1.10.834">
+</style><link rel="stylesheet" href="css/field-ui.css?v=1.10.835">
 </head>
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.834" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.835" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
     <span class="km-member-state" id="memberPageState">확인 중</span>
   </div>
 </header>
@@ -3095,7 +3095,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <div class="eyebrow">오늘 운동</div>
     <h1 id="pageTitle">내 경기 확인</h1>
     <p class="sub" id="sessionSub">명단을 불러오는 중입니다.</p>
-    <span class="version-chip" id="appVersion">v1.10.834</span>
+    <span class="version-chip" id="appVersion">v1.10.835</span>
     <div class="vote-summary hidden" id="voteSummary"></div>
     <div class="last-sent hidden" id="lastSent"></div>
   </section>
@@ -3142,8 +3142,8 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <p id="fieldPlan" hidden></p>
 <p id="fieldError" role="alert" style="color:#aa3122"></p>
 <button type="submit" id="fieldReview" hidden>대상 확인</button>
-<small class="voice-disclosure">복잡한 지시는 인식된 이름을 번호로 바꿔 GPT에 보냅니다. 녹음은 저장하지 않습니다.</small>
-<details><summary>지시 예시와 사용 범위</summary>
+<small class="voice-disclosure">복잡한 지시는 선수 이름을 번호로 바꿔 관련 대진과 최근 제안을 GPT에 보냅니다. 녹음은 저장하지 않습니다.</small>
+<details><summary>지시 예시와 사용 범위</summary>예약 확인 중 “이봄 말고 한동욱으로 바꿔 줘”처럼 이어서 말할 수 있어요.<br>
 <p>실제로 도착한 선수만 참가 등록하세요. 코트는 진행 중인 경기, 순위는 대기 중인 경기입니다.</p>
 <p style="line-height:1.9">김하늘 도착 · 김하늘 휴식 · 김하늘 복귀<br>김하늘 이봄 예약<br>김하늘 이봄 대 강산 정별 예약<br>2코트 김하늘 대신 이봄 교체<br>1순위 김하늘 대신 이봄 교체</p>
 </details>
@@ -3215,15 +3215,15 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="functions/daily-wait-priority.js?v=1.10.834"></script>
-<script src="functions/daily-lineup-history.js?v=1.10.834"></script>
-<script src="functions/daily-court-finish-guard.js?v=1.10.834"></script>
-<script src="js/member-link-state.js?v=1.10.834"></script>
-<script src="js/voice-intents.js?v=1.10.834"></script>
-<script src="js/voice-model.js?v=1.10.834"></script>
-<script src="js/voice-desk.js?v=1.10.834"></script>
-<script src="js/field-desk.js?v=1.10.834"></script>
-<script src="js/court-recommendation.js?v=1.10.834"></script>
+<script src="functions/daily-wait-priority.js?v=1.10.835"></script>
+<script src="functions/daily-lineup-history.js?v=1.10.835"></script>
+<script src="functions/daily-court-finish-guard.js?v=1.10.835"></script>
+<script src="js/member-link-state.js?v=1.10.835"></script>
+<script src="js/voice-intents.js?v=1.10.835"></script>
+<script src="js/voice-model.js?v=1.10.835"></script>
+<script src="js/voice-desk.js?v=1.10.835"></script>
+<script src="js/field-desk.js?v=1.10.835"></script>
+<script src="js/court-recommendation.js?v=1.10.835"></script>
 <script>
 const FB_CONFIG={
   apiKey:"AIzaSyAo2AfN_ekzelCe17x1s6CVqCet0Hsq4II",
@@ -3235,7 +3235,7 @@ const FB_CONFIG={
   appId:"1:57349245242:web:6c0ac6f4cc131b44192803"
 };
 let db=null,checkinId='',session=null,query='',sendingKey='',statusRequests=[],reservationRequests=[],officialRequests=[],partyResponses={},operatorState=null,eventTimer=null,completePickerQueueId='',identityLookupOpen=false,officialOverviewFilter='',officialGrantToken='',officialGrantPlayerId='',pendingOfficialInvite='',claimingOfficial=false,officialClaimPromise=null,officialClaimPlayerId='',officialGrantError='';
-const APP_VERSION='1.10.834';
+const APP_VERSION='1.10.835';
 const LAST_COMPLETE_KEY='kokmatch_last_court_complete';
 const COMPLETE_UNDO_MS=45000;
 const OFFICIAL_OPERATION_TTL_MS=30*60*1000;
@@ -8189,7 +8189,7 @@ function boot(){
     globalThis.clubCheckin={gameId:clubId,scope:'',gameDate:'',actor:null};
     KokMemberLink.waitForData('운동');
     const script=document.createElement('script');
-    script.src='js/club-checkin.js?v=1.10.834';
+    script.src='js/club-checkin.js?v=1.10.835';
     script.onerror=()=>KokMemberLink.show('connection','운동');
     document.head.append(script);
     return;

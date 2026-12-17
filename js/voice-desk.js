@@ -237,6 +237,62 @@ function missingName(text,alts,mode,roster){
   }
   return [...candidates.values()];
 }
+// Resolve a short reference locally. Only an explicitly selected, complete
+// sentence goes back through the normal interpreter and approval checks.
+function continuation(text,prior,roster){
+  const prev=prior.at(-1);
+  const raw=compact(text).replace(/[.!。]$/,'');
+  if(!prev||!raw||raw.length>180||!/^[가-힣0-9a-z,.]+$/.test(raw)||
+     /내일|모레|아직|나중|아닌|하지|말아|취소|금지|빼지|오면|안왔|거든|않|말자|안돼|그리고/.test(raw))return '';
+  const s=raw.replace(/^(?:아니|그럼|그러면|아까|방금|아니야)[,.]?/,'');
+  const {kind,names,number}=prev;
+  const swap=['swap','court','queue'].includes(kind);
+  const rebuild=list=>{
+    if(new Set(list).size!==list.length)return '';
+    if(kind==='pair')return list.join(' ')+' 예약';
+    if(kind==='doubles')return list.slice(0,2).join(' ')+' 대 '+list.slice(2).join(' ')+' 예약';
+    if(swap)return number+({swap:'번',court:'코트',queue:'순위'})[kind]+' '+list[0]+' 대신 '+list[1]+' 교체';
+    return '';
+  };
+  const resolve=name=>{
+    const hits=roster.filter(n=>compact(n)===name);
+    return hits.length===1?hits[0]:'';
+  };
+  if(/^(?:처음|첫번째|맨처음|그전|이전)(?:제안|안|조합|대로|걸로)(?:으로|로)?(?:돌려|해|바꿔)?(?:줘|주세요)?$/.test(s)){
+    const other=/^(처음|첫번째|맨처음)/.test(s)?prior[0]:prior.at(-2);
+    if(!other||other.kind!==kind||other.number!==number)return '';
+    return rebuild(other.names);
+  }
+  // A specific name overrides exactly one member of the last lineup.
+  const replace=s.match(/^(?:그중에?|거기서)?([가-힣a-z0-9]{2,20}?)(?:님)?(?:말고|빼고|대신)([가-힣a-z0-9]{2,20}?)(?:님)?(?:으로|로)?(?:바꿔|변경|교체|넣어|예약|해)?(?:해)?(?:줘|주세요)?$/);
+  if(replace&&names.length>=2&&(!swap||s.includes('말고'))){
+    const old=resolve(replace[1]),next=resolve(replace[2]);
+    if(old&&next&&old!==next&&names.includes(old))return rebuild(names.map(n=>n===old?next:n));
+  }
+  if(swap&&kind!=='swap'){
+    const next=s.match(/^([가-힣a-z0-9]{2,20}?)(?:님)?(?:으로|로)(?:바꿔|변경|교체|넣어)?(?:해)?(?:줘|주세요)?$/);
+    if(next&&resolve(next[1]))return rebuild([names[0],resolve(next[1])]);
+  }
+  if(names.length===1){
+    const pronoun=s.match(/^(?:그사람|그분|그선수|그친구|같은사람|같은선수)(.*)$/);
+    if(pronoun&&pronoun[1]&&/지각|휴식|도착|복귀|대신|교체|바꿔|예약|같은편|같은팀|출전|쉬게|늦|파트너/.test(pronoun[1])){
+      return names[0]+' '+pronoun[1];
+    }
+    if(/^대신[가-힣a-z0-9]+(?:넣어|교체|투입|바꿔)(?:해)?(?:줘|주세요)?$/.test(s))return names[0]+' '+s;
+  }
+  if(kind==='pair'){
+    const opponents=s.match(/^(?:상대(?:편|팀)?(?:은|는|으로)?|그둘상대로|그두사람상대로)([가-힣a-z0-9]{2,20}?)(?:와|과|이랑|랑|하고)([가-힣a-z0-9]{2,20}?)(?:으로|로)?(?:예약|잡아|넣어|해)?(?:해)?(?:줘|주세요)?$/);
+    if(opponents){
+      const pair=opponents.slice(1).map(resolve);
+      if(pair.every(Boolean)&&new Set([...names,...pair]).size===4)return names.join(' ')+' 대 '+pair.join(' ')+' 예약';
+    }
+  }
+  if(kind==='swap'&&/^(?:그경기|그게임|같은경기|같은게임)(?:에|에서|는)?/.test(s)&&/대신|교체|바꿔|넣어/.test(s)){
+    const rest=s.replace(/^(?:그경기|그게임|같은경기|같은게임)(?:에서|에|는)?/,'');
+    if(!/[0-9]|번|코트|라운드/.test(rest))return number+'번 경기 '+rest;
+  }
+  return '';
+}
 function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWriting,timing,context}){
   const btn=dialog.querySelector('[data-voice-mic]'),info=dialog.querySelector('[data-voice-status]');
   const label=btn.querySelector('span');
@@ -282,6 +338,22 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     tell('');
   };
   const available=()=>dialog.open&&!document.hidden&&scope();
+  let history=[];
+  function forget(){history=[];}
+  function recent(token){
+    const now=Date.now();
+    history=history.filter(h=>token&&h.token===token&&now>=h.time&&now-h.time<60000);
+    return history.map(h=>h.item);
+  }
+  function remember(kind,list=[],number=0){
+    const token=available();
+    const roster=names();
+    if(!token||!kind||list.length>4||list.some(n=>!n||roster.filter(r=>r===n).length!==1))return forget();
+    const item={kind,names:[...list],number};
+    const prev=recent(token).at(-1);
+    if(JSON.stringify(prev)===JSON.stringify(item))return;
+    history=[...history.slice(-2),{item,token,time:Date.now()}];
+  }
   function translate(text){
     const res=decode(text,mode,names());
     stage('기기 해석 · GPT 미사용');
@@ -351,7 +423,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     const stale='경기 상태가 바뀌었습니다. 다시 말씀하세요.';
     (async()=>{
       let reply;
-      try{reply=await cloud(text,valid);}
+      try{reply=await cloud(text,valid,recent(token));}
       catch(e){
         if(pending===ticket){stage('GPT 응답 실패');decline(valid()?unavailable(e):stale,valid()&&/deadline-exceeded|unavailable/.test(e?.code||''));}
         return;
@@ -406,10 +478,25 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
   }
   function offer(text,alts,token,chosen,typed){
     const roster=names();
-    let options=chosen?[]:voiceOptions(text,alts,mode,roster);
+    const prior=recent(token);
+    const follow=!chosen&&continuation(text,prior,roster);
+    if(!chosen&&!follow&&/^(?:아니야|아니|그럼|그러면|아까|방금)?[,.]?(?:그사람|그분|그선수|그친구|같은사람|같은선수|그경기|그게임|같은경기|같은게임)/.test(compact(text))){
+      decline('어느 선수나 경기인지 이름이나 번호를 넣어 다시 알려주세요.');return true;
+    }
+    let options=[];
+    if(follow&&follow.length<=180&&canAsk(follow,mode,roster)){
+      try{
+        options=context?.(follow,token,prior)||[];
+        if(!options.length){
+          let line=follow;
+          try{line=decode(follow,mode,roster).line;}catch{}
+          options=[{line,sentence:follow,target:true,question:'앞서 확인한 내용과 이어서 볼까요?'}];
+        }
+      }catch(e){decline(e.message);return true;}
+    }else if(!chosen)options=voiceOptions(text,alts,mode,roster);
     // Typed names with an exact command are intentional. Do not introduce
     // alternatives merely because two correctly spelled players sound alike.
-    if(typed&&options.length){
+    if(typed&&!follow&&options.length){
       try{decode(text,mode,roster);return false;}catch{}
     }
     if(!chosen&&!options.length&&canAsk(text,mode,roster)){
@@ -424,15 +511,15 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
       if(!options){decline('비슷한 이름이 여러 명입니다. 입력칸에서 이름을 확인해 주세요.');return true;}
     }
     if(!options.length&&context&&(canAsk(text,mode,roster)||/^(?:아니|그럼|그러면)?[1-9][0-9]{0,2}번(?:경기)?(?:으로|로)/.test(compact(text)))){
-      try{options=context(text,token)||[];}catch(e){decline(e.message);return true;}
+      try{options=context(text,token,prior)||[];}catch(e){decline(e.message);return true;}
     }
     if(options.length){
       input.blur();
       if(!picker?.replaceChildren||options.length>5){decline('이름과 경기 번호를 넣어 다시 말씀하거나 직접 입력하세요.');return true;}
-      const task={token,text};
+      const task={token,text,previous:prior.at(-1)};
       picking=task;
       const {target,question}=options[0];
-      stage((question?'교체 내용':target?'선수':'지시')+' 선택 대기 · GPT 미전송');
+      stage((question?'제안':target?'선수':'지시')+' 선택 대기 · GPT 미전송');
       tell((typed?'입력':'들은 말')+' · “'+text+'”\n'+(question||(target?'‘'+target+'’에 해당하는 선수를 선택하세요.':'맞는 내용을 선택하세요.')));
       picker.hidden=false;
       for(const {line,sentence,target} of options){
@@ -440,7 +527,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
         choice.type='button';choice.textContent=line;
         choice.onclick=()=>{
           if(picking!==task)return;
-          if(available()!==token||input.value!==text){decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');return;}
+          if(available()!==token||input.value!==text||task.previous!==recent(token).at(-1)){decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');return;}
           dismissChoices();
           if(target){hear(sentence,[],token,true,typed);return;}
           try{
@@ -520,7 +607,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     setWriting(opening,true);
   });
   input.addEventListener('input',()=>{if(!preservesInput())cancel();});
-  dialog.addEventListener('close',()=>{if(!dialog.open)cancel();});
+  dialog.addEventListener('close',()=>{if(!dialog.open){forget();cancel();}});
   dialog.addEventListener('cancel',cancel);
   // Tapping the transcript or surrounding text must not cancel recognition.
   dialog.addEventListener('click',e=>{
@@ -528,19 +615,21 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
        e.target.closest?.('button,input,select,a,textarea'))cancel();
   },true);
   function hide(){
+    forget();
     if(active){cancel();tell('화면이 전환돼 듣기를 멈췄어요. 다시 말씀하세요.');stage('화면 전환 · 듣기 취소');}
     if(unfinished){unfinished=null;input.value='';stage('화면 전환 · GPT 미전송');tell('화면이 전환됐습니다. 다시 말씀하세요.');}
     if(picking||pending||spoken?.draft){decline('화면이 전환됐습니다. 다시 말씀하세요.');reset();}
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
   root.addEventListener('pagehide',hide);
-  return {start,cancel,setWriting,translate,ask,reviewRecovered,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
+  return {start,cancel,forget,remember,setWriting,translate,ask,reviewRecovered,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
     if(unfinished)throw Error('먼저 인식된 문장을 확인하세요.');
     if(picking)throw Error('먼저 인식된 내용을 선택하세요.');
     if(pending)throw Error('GPT가 요청을 확인하고 있습니다.');
     if(spoken&&(input.value!==spoken.line||available()!==spoken.token))throw Error('대진 또는 선수 상태가 바뀌었습니다. 다시 말씀하세요.');
     if(refused&&refused===input.value)throw Error('이름과 요청을 고치거나 다시 말씀하세요.');
   },check(){
+    if(history.length)recent(available());
     if(unfinished&&available()!==unfinished.token){
       stage('경기 또는 권한 변경 · GPT 미전송');
       input.value='';decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
@@ -550,6 +639,6 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     if(pending&&available()!==pending.token)decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
   },listening:()=>!!(active||pending)};
 }
-const api={listen,mount,decode,failure,voiceOptions};
+const api={listen,mount,decode,failure,voiceOptions,continuation};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.VoiceDesk=api;
 })(typeof globalThis==='object'?globalThis:this);

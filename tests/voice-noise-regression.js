@@ -178,3 +178,32 @@ test('separated Korean syllables for games per player need a choice and an expli
     const f=setup(code,'team');f.say(s);assert.equal(f.choices.children.length+f.drafts.length,0,s);
   }
 });
+test('follow-ups keep roles and require a separate proposal, only on this board',()=>{
+  const {continuation}=require('../js/voice-desk');
+  const swap={kind:'swap',names:['김하늘','이민수'],number:3};
+  const pair={kind:'pair',names:['김하늘','이민수'],number:0};
+  const another={...pair,names:['김하늘','박지영']};
+  const next=(s,prev)=>continuation(s,prev,people);
+  assert.equal(next('이민수 말고 박지영으로 바꿔줘',[swap]),'3번 김하늘 대신 박지영 교체');
+  assert.equal(next('김하늘 대신 박지영 넣어줘',[swap]),'');
+  assert.equal(next('그럼 이민수 말고 박지영으로 바꿔 줘',[pair]),'김하늘 박지영 예약');
+  assert.equal(next('상대는 박지영이랑 박지연으로 해줘',[pair]),'김하늘 이민수 대 박지영 박지연 예약');
+  assert.equal(next('처음 제안으로 돌려줘',[pair,another]),'김하늘 이민수 예약');
+  for(const s of ['박지영 말고 박지연으로','이민수 말고 김하늘로','이민수 말고 박지영으로 바꾸지 마',
+    '그 사람 대신 박지영 넣어줘','이민수 말고 박지영으로 내일','이민수 말고 아무개로','상대는 박지영이랑 김하늘로'])
+    assert.equal(next(s,[pair]),'',s);
+  const run=script=>{
+    const f=setup(script);f.desk.remember('pair',pair.names);
+    f.say('그럼 이민수 말고 박지영으로 바꿔 줘');
+    assert.equal(f.drafts.length+f.requests.length,0);
+    assert.equal(f.choices.children[0]?.textContent,'김하늘 박지영 예약');
+    const b=f.choices.children[0];f.stale();f.desk.check();b.onclick();
+    assert.equal(f.requests.length+f.drafts.length,0);
+  };
+  run(code);
+  assert.throws(()=>run(code.replace('const prior=recent(token);','const prior=[];')),assert.AssertionError);
+  for(const hide of [f=>{f.doc.hidden=true;f.doc.handlers.visibilitychange();f.doc.hidden=false;},f=>f.desk.forget(),f=>f.stale()]){
+    const f=setup();f.desk.remember('pair',pair.names);f.desk.remember('pair',another.names);hide(f);f.say('처음 제안으로 돌려줘');
+    assert.equal(f.requests.length+f.drafts.length+f.choices.children.length,0);
+  }
+});
