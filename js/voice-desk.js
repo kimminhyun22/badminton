@@ -15,9 +15,30 @@ function decode(text,mode,names){
 // Only an officer's fresh plain-language request may leave the desk.
 // Do not forward another app's URL, pass, pasted JSON or a sensitive identifier.
 const compact=s=>s.normalize('NFC').replace(/\s+/g,'').toLowerCase();
-function canAsk(text,mode,names){
+// Route questions before the local winner parser. A question can never
+// become a command, including on timeout, rejection or a malformed response.
+function taskFor(text,mode,roster){
+  if(typeof text!=='string'||/^(?:https?:|#)/i.test(text.trim()))return '';
+  const s=compact(text),polite=/(?:해줄래|해줄수있어|줘도될까|해주실래요|부탁해|해줘|해주세요|줄래|줄수있어)[?？]+$/.test(s);
+  if(/누구|누가|어느|어디|몇|얼마|알려|보여|현황|상황|스코어|점수|전적|최다출전|최소출전|가장적게|제일적게|제일많이|가장많이|이기고있|어떻게됐|남았|남은사람|뛰었|뛴사람|뛰는사람|어때|궁금|확인해|(?:승리했|이겼|왔|졌|맞|끝났)(?:니|나요|나|냐|을까|는지)/.test(s)||
+    !polite&&/[?？]/.test(s)||/^(?:지금|현재|다음|청홍|팀별)*(?:점수|승수|전적|순위|경기|대진|게임|지각자|코트|출전횟수)(?:은|는|요)?$/.test(s))return 'question';
+  if(/재조정|재편성|재생성|다시(?:짜|편성|만들|배정|맞|조정|뽑)|출전수맞|추가대진|(?:게임|경기|겜|판)(?:씩)?(?:맞|채|보장)|(?:전원|다들|다같이|모두).*(?:게임|경기|겜|판)|(?:대기|순위|대진).*(?:새로|섞|재배정)/.test(s))return 'complex';
+  const count=roster.filter(n=>n&&s.includes(compact(n))).length;
+  if(count>=4||/예약|파트너|같은편|같은팀|한팀|상대편|한조|붙여|복식|조합|같이뛰|같이뛸/.test(s)){
+    // A direct replacement or a simple free-play pair needs no cloud call.
+    if(count===2&&/대신|교체/.test(s)&&!/(?:그리고|다음|연속|추가|유지|고정|[0-9]시)/.test(s))return '';
+    if(mode==='daily'&&count===2&&!/코트|순위|그리고|다음|유지|상대|한번|같이뛸|붙여|[0-9]시/.test(s)){
+      try{if(decode(text,mode,roster).line.endsWith(' 예약'))return '';}catch{}
+    }
+    return 'complex';
+  }
+  return '';
+}
+function canAsk(text,mode,names,task){
   if(typeof text!=='string'||text.length>180||!/^[가-힣a-zA-Z0-9 .,!，。·?？~]+$/.test(text))return false;
   const s=compact(text);
+  const question=task==='question',complex=task==='complex';
+  if(question)return !!s&&!/(?:https?|www\.|\.[a-z]{2,}|[0-9]{6}|[a-z0-9]{14,}|전화|비밀|주민|계좌|인증|토큰|병원|수술|부상|진단|질환|주소|이메일)/.test(s);
   if(!s||/(?:https?|www\.|\.[a-z]{2,}|[0-9]{6}|[a-z0-9]{14,}|전화번호|비밀번호|주민번호|계좌|인증번호|토큰|병원|수술|부상|진단|질환|하지마|하지말|안왔|금지|취소하지|도착하면|오거든|오면|내일|모레)/.test(s))return false;
   if(mode==='team'&&/코트/.test(s)&&!/(?:대진|경기수|게임수|게임씩|고정|유지|이벤트)/.test(s))return false;
   if(mode==='daily'&&/늦|지각/.test(s)&&!/등록|도착했|왔어/.test(s))return false;
@@ -33,10 +54,10 @@ function canAsk(text,mode,names){
     }
     mentioned.add(k);
   }
-  if(!mentioned.size&&!(mode==='team'&&/추가|등록|신규|게임|경기|대진|출전|승|이겼/.test(s)))return false;
+  if(!mentioned.size&&!complex&&!(mode==='team'&&/추가|등록|신규|게임|경기|대진|출전|승|이겼/.test(s)))return false;
   if(/(?:그리고|한뒤|한후|해주고)/.test(s)){
     const replan=mode==='team'&&/추가|등록|고정|유지|이벤트/.test(s)&&/맞춰|재편성|재조정|다시짜/.test(s);
-    const pair=mode==='daily'&&mentioned.size===4&&!/교체|도착|등록|휴식|지각|복귀|취소/.test(s);
+    const pair=(mode==='daily'||complex)&&mentioned.size===4&&!/교체|도착|등록|휴식|지각|복귀|취소/.test(s);
     if(!replan&&!pair)return false;
   }
   return true;
@@ -199,7 +220,7 @@ function continuation(text,prior,roster){
   const rebuild=list=>{
     if(new Set(list).size!==list.length)return '';
     if(kind==='pair')return list.join(' ')+' 예약';
-    if(kind==='doubles')return list.slice(0,2).join(' ')+' 대 '+list.slice(2).join(' ')+' 예약';
+    if(kind==='doubles'||kind==='reserve')return list.slice(0,2).join(' ')+' 대 '+list.slice(2).join(' ')+' 예약';
     if(swap)return number+({swap:'번',court:'코트',queue:'순위'})[kind]+' '+list[0]+' 대신 '+list[1]+' 교체';
     return '';
   };
@@ -359,14 +380,38 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     const kind=Object.keys(forms).find(k=>forms[k]===line);
     return kind&&tickets[kind]?{hash,kind,ticket:tickets[kind]}:null;
   }
-  function ask(text){
+  function route(){
+    if(pending||picking||spoken)return false;
+    if(refused&&input.value===refused){reveal();return true;}
+    const source=input.value,roster=names(),task=taskFor(source,mode,roster);
+    if(!task)return false;
+    if(task==='complex'&&/(?:^|[?&])sample(?:=|&|$)/.test(root.location?.search||''))return false;
+    // Expand a unique short name before masking it. A follow-up must still
+    // refer to the last proposal of this same official and the same board.
+    const previous=recent(available()),short=informalNames(source,roster);
+    if(short?.error||short?.choices){decline('같은 이름이 있어요. 성과 이름을 모두 입력하세요.');return true;}
+    let text=short?.sentence||source;
+    if(task==='complex'){
+      const follow=continuation(text,previous,roster);
+      if(follow)text=follow;
+    }
+    if(/^(?:그사람|그분|그선수|그친구|같은사람|같은선수)/.test(compact(text))){
+      const last=previous.at(-1);
+      if(last?.names.length!==1){decline('선수 이름을 넣어 다시 알려 주세요.');return true;}
+      text=compact(text).replace(/^(?:그사람|그분|그선수|그친구|같은사람|같은선수)/,last.names[0]+' ');
+    }
+    if(text!==source)input.value=text;
+    if(!ask(text,task))decline('이름과 조건을 다시 확인해 주세요. 경기 정보는 바뀌지 않았습니다.');
+    return true;
+  }
+  function ask(text,task='command'){
     if(!cloud||!validate||pending||picking||refused||spoken)return false;
     if(typeof text!=='string'||/[\r\n]/.test(text))return false;
     text=cleanText(text);
-    if(!canAsk(text,mode,names())){stage('지시 확인 필요 · GPT 미전송');return false;}
+    if(!canAsk(text,mode,names(),task)){stage('지시 확인 필요 · GPT 미전송');return false;}
     const token=available();
     if(!token)return false;
-    const ticket={token,value:input.value,previous:text!==input.value?recent(token).at(-1):null};
+    const ticket={token,value:input.value,previous:task==='command'&&text!==input.value?recent(token).at(-1):null};
     edit=null;pending=ticket;
     input.blur();
     // Include grant lookup in the deadline. Ignore any subsequent reply.
@@ -383,7 +428,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     const stale='경기 상태가 바뀌었습니다. 다시 입력하세요.';
     (async()=>{
       let reply;
-      try{reply=await cloud(text,valid,recent(token).filter(p=>p.kind!=='attendance'));}
+      try{reply=await cloud(text,valid,task==='question'?[]:recent(token).filter(p=>p.kind!=='attendance'),task);}
       catch(e){
         if(pending===ticket){stage('GPT 응답 실패');decline(valid()?unavailable(e):stale,valid()&&/deadline-exceeded|unavailable/.test(e?.code||''));}
         return;
@@ -392,6 +437,15 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
       clearTimeout(ticket.timer);
       if(!valid()||ticket.previous&&ticket.previous!==recent(token).at(-1))return decline(stale);
       pending=null;
+      if(task==='question'||reply?.answer!==undefined){
+        if(task!=='question'||!reply?.ok||reply.line||reply.selectSlot||typeof reply.answer!=='string'||!reply.answer.trim()||reply.answer.length>600)
+          return decline(reply?.message||'질문에 답할 수 없습니다. 경기나 선수 한 명을 지정해 보세요.');
+        const tier=reply.usage?.tier,label=tier==='fast'?'GPT Fast':tier==='default'?'GPT 표준':'GPT';
+        timing?.('response',tier);stage(label+' · 경기 조회');
+        tell(label+' · 조회 시점 기준\n'+reply.answer);
+        input.value='';reveal();
+        return;
+      }
       const proof=reply?.edit;
       if(!ticket.previous&&reply?.ok&&proof?.tickets&&Array.isArray(proof.players)&&
         proof.players.every(n=>names().filter(x=>x===n).length===1&&compact(text).includes(compact(n)))){
@@ -620,7 +674,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
       return who.names[0];
     }
   }
-  return {cancel,forget,remember,correction,nextCommand,setWriting,translate,ask,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
+  return {cancel,forget,remember,correction,nextCommand,setWriting,translate,ask,route,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
     if(picking)throw Error('먼저 제안된 내용을 선택하세요.');
     if(pending)throw Error('GPT가 요청을 확인하고 있습니다.');
     if(spoken&&(input.value!==spoken.line||available()!==spoken.token))throw Error('대진 또는 선수 상태가 바뀌었습니다. 다시 입력하세요.');
@@ -633,6 +687,6 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     if(pending&&available()!==pending.token)decline('경기 상태가 바뀌었습니다. 다시 입력하세요.');
   },listening:()=>!!pending};
 }
-const api={mount,decode,voiceOptions,continuation,informalNames};
+const api={mount,decode,taskFor,voiceOptions,continuation,informalNames};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.VoiceDesk=api;
 })(typeof globalThis==='object'?globalThis:this);

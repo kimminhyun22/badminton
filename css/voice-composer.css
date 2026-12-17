@@ -129,6 +129,22 @@
     font-size:15px;
   }
   body #teamDesk #teamDeskPreview, body #fieldForm #fieldPlan {font-size:16px;line-height:1.5}
+  body #fieldForm #fieldPlan button {
+    display:block;
+    width:100%;
+    min-height:46px;
+    height:auto;
+    margin-top:8px;
+    padding:10px;
+    border:1px solid #ffad70;
+    border-radius:12px;
+    background:#fff;
+    color:#252528;
+    font-size:15px;
+    line-height:1.4;
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
   body #teamDesk #teamDeskChanges {font-size:15px;border-color:#dedee4}
   #teamDeskChanges select {max-width:100%}
   body #fieldDialog #fieldError {font-size:14px}

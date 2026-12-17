@@ -2,6 +2,7 @@
 (function(){
 'use strict';
 const expand=typeof module==='object'&&module.exports?require('../functions/team-expand'):window.TeamExpand;
+const reserve=typeof module==='object'&&module.exports?require('../functions/team-reserve'):window.TeamReserve;
 const guard=typeof module==='object'&&module.exports?require('../functions/team-desk-guard'):window.TeamDeskGuard;
 const bad=msg=>{throw Error(msg);};
 const key=s=>String(s||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
@@ -16,6 +17,7 @@ function parse(value){
     return {kind:'late',person:m[1],late:!['도착','복귀'].includes(m[2]),reason:m[2]};
   if((m=match(num+name+'(?: 대신| →) '+name+'(?:으로|로)? (?:교체|교체 예약|예약)')))
     return {kind:'sub',num:+m[1],out:m[2],in:m[3]};
+  if((m=match(name+' '+name+' 대 '+name+' '+name+' 예약')))return {kind:'reserve',names:m.slice(1)};
   if((m=match(num+'(청|홍)(?: *팀)? *(?:승리|승)(?: *(정정))?')))
     return {kind:'win',num:+m[1],win:m[2]==='청'?'t1':'t2',fix:!!m[3]};
   if((m=match('(?:전원 *)?([1-9][0-9]?) *게임 *맞추기')))return {kind:'expand',goal:+m[1]};
@@ -23,7 +25,7 @@ function parse(value){
   if((m=match(name+' (?:(청|홍)(?: *팀)? )?(남|여)(?:성)? (?:(20대|30대|40대|50대|60대[+]?) )?([sSaAbBcCdDeE]|초심)(?:조|급)? (?:추가|신규 등록|등록)')))
     return {kind:'add',person:m[1],team:m[2]?(m[2]==='청'?'blue':'red'):'',gender:m[3]==='남'?'M':'F',
       ...(m[4]?{ageGroup:m[4]==='60대'?'60대+':m[4]}:{}),grade:m[5]==='초심'?'E':m[5].toUpperCase()};
-  if(line.includes('예약'))bad('청홍전은 새 조를 예약하지 않습니다. 다음 경기의 번호와 교체할 두 사람을 알려 주세요.');
+  if(line.includes('예약'))bad('청팀 두 명과 홍팀 두 명을 편별로 지정하거나 경기 번호와 교체할 두 사람을 입력하세요.');
   bad('아래 예시처럼 한 줄로 입력하세요. 코트 번호 대신 경기 번호를 써 주세요.');
 }
 function invitation(origin,id,start,rev=0){
@@ -83,6 +85,10 @@ function plan(line,ctx){
   const cmd=parse(line),{people,matches,rounds,late,options,started,label}=ctx;
   const target=q=>player(people,q);
   const identity=p=>[p.n,p.id||p.memberId||'',p.team];
+  if(cmd.kind==='reserve'){
+    if(!reserve||!ctx.d)bad('최신 팀전 링크에서 다시 열어 주세요.');
+    return reserve.plan(ctx.d,cmd.names.map(n=>target(n).n));
+  }
   if(cmd.kind==='expand'){
     if(!expand||!ctx.d)bad('최신 팀전 링크에서 다시 열어 주세요.');
     if(cmd.goal&&cmd.goal!==Number(ctx.d.gamesPerPlayer))bad('이 대회의 목표는 1인 '+ctx.d.gamesPerPlayer+'게임입니다.');
@@ -422,6 +428,7 @@ function review(manual=false){
   if(manual&&!fromLink){
     const op=operator();
     if(!op||op.id!==owner)return;
+    if(voice?.route?.())return;
     try{
       const result=window.CourtResult?.resolve(input.value,{matches:op.d.matches,currentRound:Number(op.d.currentRound)||_teamOfficialOverviewData(op.d).currentRound,names:op.people.map(p=>p.n)});
       if(result){input.value=result;voice?.cancel();}
@@ -439,6 +446,7 @@ function review(manual=false){
         voice?.remember(type,[cmd.person]);
       }else if(cmd.kind==='win'&&!cmd.fix)voice?.remember(cmd.win==='t1'?'blue':'red',[],cmd.num);
       else if(cmd.kind==='expand')voice?.remember('expand');
+      else if(cmd.kind==='reserve')voice?.remember('reserve',cmd.names);
       else voice?.forget();
     }else voice?.forget();
     preview.textContent=[p.place,p.title,p.note,p.command.action==='add'?'이름 철자와 급수를 확인하세요.':''].filter(Boolean).join('\n');
@@ -548,7 +556,7 @@ const voice=window.VoiceDesk?.mount({
     return [...b.active,...b.next].map(m=>[m.court+'코트 · '+m.num+'번 '+(m.done?'종료':m.round===currentRound?'현재':'다음'),m]);
   },
   names:()=>operator()?.people.map(p=>p.n)||[],
-  async cloud(text,valid,prior){
+  async cloud(text,valid,prior,task){
     const op=operator();
     const blocked=message=>({blocked:true,message});
     if(fromLink||!op||op.id!==owner||!valid()||busy)return blocked('현재 임원과 경기 상태를 확인하세요.');
@@ -559,7 +567,7 @@ const voice=window.VoiceDesk?.mount({
     if(!grantToken||!valid()||_teamGrantName!==op.v.n)return blocked('GPT 전송 전 임원 권한을 확인하지 못했어요. 다시 로그인해 주세요.');
     const ask=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
     if(timed)clockEvent('stage','서버에 해석 요청');
-    return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text,...(!linkedDesk?{learning:true}:{}),...(prior?.length?{prior}:{})})).data;
+    return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text,...(task?{task}:{}),...(!linkedDesk?{learning:true}:{}),...(prior?.length?{prior}:{})})).data;
   },
   validate({line,locks,followGoal}){
     const op=operator(),cmd=parse(line);
@@ -567,7 +575,7 @@ const voice=window.VoiceDesk?.mount({
       bad('현재 대회의 출전 목표와 추가 인원을 확인하세요.');
     if(locks.length&&((cmd.kind!=='expand'&&!followGoal)||!locks.every(n=>op.d.matches.some(m=>m.num===n))))
       bad('고정할 경기 번호를 확인하세요.');
-    return [cmd.person,cmd.out,cmd.in].filter(Boolean);
+    return cmd.names||[cmd.person,cmd.out,cmd.in].filter(Boolean);
   },
   reset(){clear();follow=null;fromLink=false;sourceRev=guard.revision(operator().d);},
   review

@@ -52,7 +52,9 @@ function fingerprint(data){
   }
   return (a>>>0).toString(36)+'-'+(b>>>0).toString(36);
 }
-function plan(d,{locked=[]}={}){
+// Both a manual reservation and an automatic redraw must be safe to adopt
+// on the administrator's board. Only a redraw requires a player shortage.
+function inspect(d,{locked=[],reservation=false}={}){
   if(d.expansionSupport!==1||d.matchMode!=='team')fail('관리자에서 최신 팀전으로 게시한 뒤 사용할 수 있습니다.');
   const rows=d.matches,current=d.currentRound,courts=d.courts;
   if(!Number.isSafeInteger(d.matchStartedAt)||d.matchStartedAt<1||d.finishedAt||d.endedAt||!Number.isSafeInteger(current)||current<1||
@@ -60,7 +62,7 @@ function plan(d,{locked=[]}={}){
   const {players,active,goal,short,away}=summary(d);
   if(!Number.isSafeInteger(goal)||goal<1||goal>12||!Number.isSafeInteger(courts)||courts<1||courts>32||players.size>160||rows.length>512)
     fail('경기 수와 코트 설정을 확인하세요.');
-  if(!short.length)fail('이미 출전 가능한 전원이 목표 경기 수를 채웠습니다.');
+  if(!reservation&&!short.length)fail('이미 출전 가능한 전원이 목표 경기 수를 채웠습니다.');
   const all=[...players.values()];
   if(new Set(all.map(x=>x.n.normalize('NFC').replace(/\s+/g,'').toLowerCase())).size!==players.size||
     all.some(x=>!Number.isFinite(x.value)))fail('이름 또는 실력 점수를 확인해 주세요.');
@@ -93,6 +95,10 @@ function plan(d,{locked=[]}={}){
        sides.some((k,i)=>m[k].some(n=>players.get(n)?.out||players.get(n)?.i!==i)))fixed.push(m.num);
     else editable.push(m);
   }
+  return {rows,current,courts,players,active,goal,short,away,all,occupied,pins,last,delayed,fixed,editable,reserved};
+}
+function plan(d,{locked=[]}={}){
+  const {rows,current,courts,players,active,goal,short,away,all,occupied,pins,last,delayed,fixed,editable,reserved}=inspect(d,{locked});
   const groups=sides.map((k,i)=>active.filter(x=>x.i===i));
   const pool=groups.map(team=>team.filter(x=>!x.special||x.games.length<goal));
   const deficits=groups.map(team=>team.reduce((v,x)=>v+Math.max(0,goal-x.games.length),0));
@@ -290,6 +296,6 @@ function plan(d,{locked=[]}={}){
     best.modified.map(m=>[m.num,m.round,m.court,m.t1,m.t2])]);
   return {...best,key,goal,last,lower,reserved,pins,delayed:[...delayed],away:away.map(x=>x.n)};
 }
-const api={summary,plan,rating,recommend};
+const api={summary,plan,rating,recommend,inspect,fingerprint};
 if(common)module.exports=api;else root.TeamExpand=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

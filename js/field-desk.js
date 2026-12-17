@@ -5,6 +5,7 @@ function parse(text){
   const name='([가-힣A-Za-z0-9]{2,20})';
   const match=pattern=>line.match(new RegExp('^'+pattern+'$'));
   let m;
+  if((m=match('(?:([1-9][0-9]?)순위 )?대기 대진 다시 짜기')))return {kind:'regenerate',num:Number(m[1]||0),names:[]};
   if((m=match(name+' (도착|지각 등록|참가 등록|휴식|복귀)')))return {kind:m[2],names:[m[1]]};
   if((m=match(name+'(?:와|과)? '+name+' (?:같은 편 |파트너 )?예약')))return {kind:'예약',names:m.slice(1)};
   if((m=match(name+' '+name+' (?:대|vs) '+name+' '+name+' 예약')))return {kind:'편성',names:m.slice(1)};
@@ -21,6 +22,25 @@ function one(list,name){
 function plan(text,state,players,arrivals){
   if(!state||state.blocked)throw Error(state?.blocked||'운영진 권한과 운동 상태를 확인하세요.');
   const cmd=parse(text),{kind,names,num}=cmd;
+  if(kind==='regenerate'){
+    if(!state.actor.isClubOfficial)throw Error('대기 대진은 정식 클럽 임원만 다시 짤 수 있어요.');
+    const choices=[];
+    state.next.forEach((q,i)=>{
+      const rank=i+1;
+      if(num&&num!==rank)return;
+      const id=String(q.queueId||q.id||'');
+      if(!id||q.reservationId||q.partnerReservationId||q.manualComposed||q.locked||q.fixed||q.pinned||
+        q.restPass||q.profileKeptLineup||q.notifiedAt||q.yieldedAt||q.pendingYield||q.expected)return;
+      const ids=[...(q.t1Ids||[]),...(q.t2Ids||[])];
+      if(q.t1Ids?.length!==2||q.t2Ids?.length!==2||new Set(ids).size!==4||
+         q.playerIds?.length!==4||!ids.every(p=>p&&q.playerIds.includes(p))||
+         state.next.filter(row=>String(row.queueId||row.id||'')===id).length!==1)return;
+      choices.push({rank,id,q});
+    });
+    if(num>state.next.length)throw Error('현재 대기 순위를 확인하세요.');
+    if(!choices.length)throw Error('다시 짤 자동 대진이 없습니다. 예약·고정·보류된 경기는 유지합니다.');
+    return {kind,actor:state.actor.id,choices};
+  }
   const arrival=['도착','지각 등록','참가 등록'].includes(kind);
   if(new Set(names).size!==names.length)throw Error('서로 다른 선수를 지정하세요.');
   const people=names.map(n=>one(arrival?arrivals:players,n));
@@ -127,9 +147,58 @@ const voiceNames=()=>{
   return [...session.players,...arrivalRows().filter(c=>!c.playerId||!seen.has(String(c.playerId)))].map(p=>p.name);
 };
 const reviewButton=el('fieldReview'),preview=el('fieldPlan');
+let redraw=null;
 function clearPreview(){
+  redraw=null;
   preview.hidden=true;preview.textContent='';
   reviewButton.hidden=input.closest('[data-voice-editor]').hidden;
+}
+// A redraw is a request for one alternative. Only the server can compute it.
+// Keep the confirmed queue identity and both teams, never just a moving rank.
+function redrawState(){
+  const state=officialTaskState();
+  if(!dialog.open||fromLink||!online()||sessionExpired()||!state||state.actor.id!==owner||
+    !officialActor(owner)?.isClubOfficial||!validDesk(location,checkinId,window.clubCheckin)||
+    openedScope!==window.clubCheckin?.scope)throw Error('현재 경기와 임원 권한을 다시 확인하세요.');
+  if(isSampleMode()||!officialServerReady()||session.capabilities?.officialQueueCardOpsV1!==true)
+    throw Error('실시간 임원 연결에서 대기 대진을 다시 짤 수 있습니다.');
+  if(session.event.finishMode)throw Error('마무리 중에는 대기 대진을 다시 짤 수 없습니다.');
+  if(opening!==lineup())throw Error('대진이 바뀌었습니다. 닫고 새 대진에서 다시 확인하세요.');
+  const {choices}=plan(input.value,state);
+  const signature=JSON.stringify([owner,input.value,session.serverRevision,session.updatedAt,choices.map(({id,rank})=>[id,rank])]);
+  return {signature,choices};
+}
+function previewRedraw(){
+  const view=redrawState();
+  redraw=view;
+  preview.textContent='다시 짤 대기 경기 하나를 선택하세요. 예약·고정·보류 경기는 유지하고 대안이 없으면 그대로 둡니다.';
+  for(const {rank,id,q} of view.choices){
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=rank+'순위 · '+teamNames(q);
+    button.onclick=async()=>{
+      if(busy||redraw!==view)return;
+      let sending=false;
+      const verify=()=>{
+        voice?.checkInput();
+        if(redraw!==view||view.signature!==redrawState().signature||
+          officialRequests.some(r=>r.queueId===id&&officialRequestPending(r)))
+          throw Error('대기 대진이 바뀌었습니다. 다시 확인하세요.');
+      };
+      try{
+        verify();
+        await sendOfficialQueueRegenerate(owner,id,{rank,beforeSend(){
+          verify();
+          sending=true;showBusy(true);voice?.forget();dialog.close();
+        }});
+      }catch(error){
+        if(redraw===view){clearPreview();el('fieldError').textContent=error.message;}
+      }finally{if(sending)showBusy(false);}
+    };
+    preview.append(button);
+  }
+  preview.hidden=false;
+  preview.scrollIntoView?.({block:'nearest'});
 }
 // The same player can be on court and in the queue. Let the operator
 // choose between real, replaceable slots rather than guessing the location.
@@ -184,13 +253,13 @@ const voice=window.VoiceDesk?.mount({
       openedScope===window.clubCheckin?.scope&&validDesk(location,checkinId,window.clubCheckin)&&
       JSON.stringify([checkinId,openedScope,owner,session.serverRevision,lineup(),session.players.map(p=>[p.id,p.name,p.status]),arrivalRows().map(p=>[p.candidateKey,p.playerId,p.name])]);
   },
-  async cloud(text,valid,prior){
+  async cloud(text,valid,prior,task){
     if(isSampleMode())return {blocked:true,message:'연습에서는 기기에서만 해석합니다.'};
     if(fromLink||!valid()||!officialServerReady()||!officialActor(owner))return {blocked:true,message:'현재 게임의 연결과 임원 권한을 확인하세요.'};
-    if(window.clubCheckin)return window.clubCheckin.interpret(text,prior,!linkedDesk);
+    if(window.clubCheckin)return window.clubCheckin.interpret(text,prior,!linkedDesk,task);
     if(!/^D[A-Z2-9]{7}$/.test(checkinId)||!officialGrantToken)return {blocked:true,message:'GPT 전송 전 임원 권한을 확인하지 못했어요. 다시 로그인해 주세요.'};
     const call=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
-    return (await call({mode:'daily',gameId:checkinId,actorId:owner,grantToken:officialGrantToken,text,...(prior?.length?{prior}:{}),...(!linkedDesk?{learning:true}:{})})).data;
+    return (await call({mode:'daily',gameId:checkinId,actorId:owner,grantToken:officialGrantToken,text,...(task?{task}:{}),...(prior?.length?{prior}:{}),...(!linkedDesk?{learning:true}:{})})).data;
   },
   validate({line,locks,followGoal}){
     if(locks.length||followGoal)throw Error('자유운동에서 지원하지 않는 지시입니다.');
@@ -198,7 +267,8 @@ const voice=window.VoiceDesk?.mount({
   },
   reset(){fromLink=false;el('fieldError').textContent='';clearPreview();},
   review(){
-    plan(input.value,officialTaskState(),session.players,arrivalRows());
+    const cmd=plan(input.value,officialTaskState(),session.players,arrivalRows());
+    if(cmd.kind==='regenerate')return previewRedraw();
     rememberDraft();
     preview.textContent=input.value;
     preview.hidden=false;reviewButton.hidden=false;
@@ -237,7 +307,7 @@ el('fieldBoardMic').onclick=()=>{
   if(!board.open||dialog.open||busy||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
   openDesk(true);
 };
-dialog.addEventListener('close',()=>{if(!dialog.open)input.value='';});
+dialog.addEventListener('close',()=>{if(!dialog.open){input.value='';clearPreview();}});
 input.addEventListener('input',()=>{if(voice?.preservesInput())return;clearPreview();fromLink=false;el('fieldError').textContent='';});
 input.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&(e.isComposing||e.keyCode===229||e.repeat||voice?.listening())){
@@ -254,6 +324,7 @@ el('fieldForm').onsubmit=async e=>{
     if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
     if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
     voice?.checkInput();
+    if(!fromLink&&!isSampleMode()&&voice?.route?.())return;
     if(!fromLink&&voice?.offerText())return;
     const rows=arrivalRows();
     let cmd;
@@ -276,6 +347,7 @@ el('fieldForm').onsubmit=async e=>{
     }
     const {kind,actor,ids,key,match}=cmd;
     if(actor!==owner||!officialActor(actor))throw Error('임원 권한이 변경됐습니다.');
+    if(kind==='regenerate')return previewRedraw();
     const voiceCorrection=correctionFor(kind);
     rememberDraft();
     let run;
