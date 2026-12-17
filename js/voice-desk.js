@@ -1,133 +1,7 @@
-// A recognition session can only propose text. Only the desk can approve a change.
+// A text request only proposes a change. The desk still requires confirmation.
 (function(root){
 'use strict';
-const fallback='키보드 마이크로 말하거나 직접 입력하세요.';
-const cleanSpeech=s=>s.normalize('NFC').replace(/[\u00a0\u2000-\u200a\u202f\u3000]/g,' ').replace(/…/g,'.').trim();
-function failure(code){
-  const cause={'not-allowed':'마이크 권한을 확인하세요.','service-not-allowed':'이 브라우저에서 음성 인식을 허용하지 않습니다.',
-    'audio-capture':'마이크를 사용할 수 없습니다.',network:'음성 인식 연결이 끊겼습니다.',
-    'no-speech':'말소리가 들리지 않았습니다.','language-not-supported':'한국어 음성 인식을 지원하지 않습니다.',
-    aborted:'듣기를 멈췄습니다.'};
-  return (cause[code]||'음성을 인식하지 못했습니다.')+' '+fallback;
-}
-function listen(env,{valid,heard,notice,finished,timing,recover,repeat=false}){
-  const Engine=env.SpeechRecognition||env.webkitSpeechRecognition;
-  let rec,ended=false,timer,grace,silence,retryTimer,words='',latest='',alts=[];
-  let spoken=false,retried=false;
-  function waitForSpeech(){
-    clearTimeout(silence);
-    if(!spoken&&!latest)silence=setTimeout(()=>finish(failure('no-speech'),false,true),7000);
-  }
-  // A missing end event never grants permission to send an unfinished sentence.
-  function awaitEnd(){
-    clearTimeout(grace);
-    grace=setTimeout(()=>finish('인식 종료가 늦어지고 있어요.',false,true),3000);
-  }
-  const finish=(message='',deliver=false,interrupted=false)=>{
-    if(ended)return;
-    ended=true;
-    clearTimeout(timer);clearTimeout(grace);clearTimeout(silence);
-    clearTimeout(retryTimer);
-    if(rec)try{rec.abort();}catch(_){}
-    finished();
-    if(!valid())return;
-    if(latest&&recover&&(interrupted||deliver&&!words)){
-      recover(latest,message||'인식이 중간에 멈췄어요.',words?alts:[]);
-    }else if(message)notice(message);
-    else if(deliver){
-      if(words.trim())heard(words.trim(),alts);
-      else notice(failure('no-speech'));
-    }
-  };
-  const cancel=()=>finish();
-  if(!valid()){cancel();return cancel;}
-  if(!Engine){finish(fallback);return cancel;}
-  // Only recover a failed startup on a fresh tap. Never reopen after speech,
-  // an explicit stop, permission denial or a change of operator.
-  function retry(){
-    if(!repeat||retried||ended||spoken||latest||!valid())return false;
-    retried=true;
-    rec=null;
-    clearTimeout(silence);clearTimeout(grace);grace=null;
-    notice('마이크를 다시 연결하고 있어요.');
-    retryTimer=setTimeout(()=>{if(!ended){if(valid())begin();else cancel();}},350);
-    return true;
-  }
-  function begin(){
-   const started=Date.now();
-   try{
-    const current=new Engine();
-    rec=current;
-    const active=()=>!ended&&rec===current;
-    rec.lang='ko-KR';
-    rec.continuous=false;
-    rec.interimResults=true;
-    try{rec.maxAlternatives=3;}catch{}
-    rec.onstart=()=>{if(active()&&valid()){
-      waitForSpeech();notice('듣고 있어요. 한 가지씩 말씀하세요.');
-    }};
-    rec.onspeechstart=()=>{if(active()&&valid()){
-      spoken=true;clearTimeout(silence);
-      clearTimeout(grace);grace=null;
-      timing?.('speechStart');
-    }};
-    rec.onspeechend=()=>{if(active()&&valid()){
-      if(timing)timing('speechEnd');
-      awaitEnd();
-    }};
-    rec.onaudioend=()=>{if(active()&&!grace&&valid())awaitEnd();};
-    rec.onresult=e=>{
-      if(!active())return;
-      if(!valid())return cancel();
-      const finals=[],partial=[],variants=[];
-      for(let i=0;i<e.results.length;i++){
-        const r=e.results[i],s=cleanSpeech(r[0]?.transcript||'');
-        if(s&&r.isFinal){
-          for(let k=1;k<Math.min(3,r.length||1);k++){
-            const v=cleanSpeech(r[k]?.transcript||'');
-            if(v&&v!==s&&variants.length<6)variants.push([finals.length,v]);
-          }
-        }
-        if(s)(r.isFinal?finals:partial).push(s);
-      }
-      words=finals.join(' ');
-      if(partial.length)words='';
-      alts=variants.map(([pos,v])=>finals.map((x,j)=>j===pos?v:x).join(' '));
-      const next=[...finals,...partial].join(' ');
-      if(next){
-        clearTimeout(silence);
-        // Some engines stop at an interim result without speechend or end.
-        if(next!==latest||!grace)awaitEnd();
-        latest=next;
-      }
-      notice(latest||'듣고 있어요…',latest,words?alts:[]);
-    };
-    rec.onerror=e=>{
-      if(!active())return;
-      rec=null;
-      if(['aborted','audio-capture','no-speech'].includes(e.error)&&Date.now()-started<1000&&retry())return;
-      finish(failure(e.error),false,['network','no-speech','aborted','audio-capture'].includes(e.error));
-    };
-    rec.onnomatch=()=>{if(active())finish(failure('no-speech'),false,true);};
-    rec.onend=()=>{
-      if(!active())return;
-      rec=null;
-      if(Date.now()-started<1000&&retry())return;
-      if(valid())timing?.('recognitionEnd');
-      finish('',true);
-    };
-    waitForSpeech();
-    rec.start();
-   }catch(e){
-     rec=null;
-     if(e.name==='InvalidStateError'&&retry())return;
-     finish(failure(e.name==='NotAllowedError'?'not-allowed':'audio-capture'));
-   }
-  }
-  timer=setTimeout(()=>finish('듣는 시간이 끝났습니다. 다시 눌러 말씀하세요.',false,true),20000);
-  begin();
-  return cancel;
-}
+const cleanText=s=>s.normalize('NFC').replace(/[\u00a0\u2000-\u200a\u202f\u3000]/g,' ').replace(/…/g,'.').trim();
 function decode(text,mode,names){
   try{return {line:root.VoiceIntents.interpret(text,mode,names),suggested:false};}
   catch(err){
@@ -171,7 +45,7 @@ function unavailable(error){
   switch((error?.code||'').split('/').pop()){
     case 'resource-exhausted':return 'GPT 사용 한도에 도달했습니다. 글로 짧게 입력해 주세요.';
     case 'permission-denied':case 'unauthenticated':return '임원 권한을 다시 확인하세요.';
-    case 'aborted':return '경기 상태가 바뀌었습니다. 다시 말씀하세요.';
+    case 'aborted':return '경기 상태가 바뀌었습니다. 다시 입력하세요.';
     case 'deadline-exceeded':return 'GPT 응답 시간이 지났습니다. 변경한 내용은 없습니다.';
     default:return 'GPT에 연결할 수 없습니다. 글로 짧게 입력해 주세요.';
   }
@@ -368,26 +242,64 @@ function continuation(text,prior,roster){
   }
   return '';
 }
-function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWriting,timing,context}){
-  const btn=dialog.querySelector('[data-voice-mic]'),info=dialog.querySelector('[data-voice-status]');
-  const label=btn.querySelector('span');
-  const idle=label.textContent;
+// Use the visible viewport on iOS, where the keyboard pans the layout viewport.
+function composer(dialog,input,live){
+  const scroll=dialog.querySelector('.desk-scroll');
+  if(!scroll?.style||!dialog.style)return ()=>{};
+  const help=dialog.querySelector('.desk-help'),info=dialog.querySelector('.desk-info');
+  const panel=dialog.querySelector('.desk-live'),vp=root.visualViewport;
+  let last='',frame=0;
+  function layout(){
+    if(!dialog.open)return;
+    const h=vp?.height||root.innerHeight,top=vp?.offsetTop||0;
+    const bottom=Math.max(0,root.innerHeight-h-top);
+    for(const [name,value] of Object.entries({height:h,top,bottom}))
+      dialog.style.setProperty('--desk-'+name,Math.round(value)+'px');
+    dialog.style.setProperty('--live-room',Math.max(0,Math.floor(dialog.getBoundingClientRect().top-top-20))+'px');
+  }
+  function resize(){
+    if(!dialog.open||frame)return;
+    frame=root.requestAnimationFrame?.(()=>{frame=0;layout();})||0;
+  }
+  for(const target of [root,vp])target?.addEventListener('resize',resize);
+  vp?.addEventListener('scroll',resize);
+  if(root.ResizeObserver)new root.ResizeObserver(resize).observe(dialog);
+  function toggle(show){
+    info.hidden=!show;help.setAttribute('aria-expanded',String(show));scroll.scrollTop=0;resize();
+  }
+  if(help&&info)help.onclick=()=>toggle(info.hidden);
+  dialog.addEventListener('close',()=>{if(!dialog.open&&info&&help)toggle(false);});
+  return (start=false)=>{
+    if(!dialog.open)return;
+    if(start){scroll.scrollTop=0;if(help&&info)toggle(false);}
+    if(panel&&live){
+      const list=live().map(([label,m])=>[label,(m.t1||[]).join('·')+' 대 '+(m.t2||[]).join('·')]);
+      const signature=JSON.stringify(list);
+      if(last!==signature){
+        panel.replaceChildren(...list.map(([label,names])=>{
+          const row=document.createElement('div'),b=document.createElement('b'),span=document.createElement('span');
+          b.textContent=label;span.textContent=names;row.append(b,span);return row;
+        }));
+        panel.hidden=!list.length;last=signature;
+      }
+      if(start)panel.scrollTop=0;
+    }
+    resize();
+  };
+}
+function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWriting,timing,context,live}){
+  const info=dialog.querySelector('[data-voice-status]');
   const picker=dialog.querySelector('[data-voice-choices]');
   const editor=input.closest?.('[data-voice-editor]');
-  const write=editor&&dialog.querySelector('[data-voice-write]');
+  const update=composer(dialog,input,live);
   function setWriting(open,focus=false){
-    if(editor&&write){
-      editor.hidden=!open;
-      write.setAttribute('aria-expanded',String(open));
-      write.textContent=open?'입력창 접기':'글로 입력';
-    }
-    if(open&&focus)input.focus();
+    if(editor)editor.hidden=!open;
     onWriting?.(open);
+    if(open)update(focus);
+    if(open&&focus)input.focus({preventScroll:true});
   }
-  const confirmText=mode==='team'?'내용 확인':'대상 확인';
-  const nextStep=' 입력 후 ‘'+confirmText+'’을 누르세요.';
   const stage=msg=>timing?.('stage',msg);
-  let active=null,pending=null,picking=null,unfinished=null,lastMicEnd=null;
+  let pending=null,picking=null,edit=null;
   function dismissChoices(){
     picking=null;
     if(picker?.replaceChildren){picker.replaceChildren();picker.hidden=true;}
@@ -395,26 +307,16 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
   let refused='',spoken=null;
   const tell=msg=>{info.textContent=msg;};
   const reveal=()=>info.scrollIntoView?.({block:'nearest'});
-  const preservesInput=()=>!!(active&&input.value===''&&(!editor||editor.hidden))||input.value===(pending?.value??spoken?.line??unfinished?.text??picking?.text??(refused||undefined));
-  const paint=on=>{
-    if(write&&editor.hidden)write.textContent='글로 입력';
-    btn.setAttribute('aria-pressed',String(on));
-    label.textContent=on?'듣기 취소':idle;
-  };
+  const preservesInput=()=>input.value===(pending?.value??spoken?.line??picking?.text??(refused||undefined));
   const cancel=()=>{
-    if(active||unfinished||picking)stage('듣기 취소 · GPT 미전송');
-    else if(pending)stage('요청 중단 · 응답 무시');
+    if(pending)stage('요청 중단 · 응답 무시');
     clearTimeout(pending?.timer);
-    dismissChoices();refused='';spoken=null;pending=null;unfinished=null;
-    const old=active;
-    active=null;
-    old?.stop?.();
-    paint(false);
+    dismissChoices();refused='';spoken=null;pending=null;
     tell('');
   };
   const available=()=>dialog.open&&!document.hidden&&scope();
   let history=[],slots=null;
-  function forget(){history=[];slots=null;}
+  function forget(){history=[];slots=null;edit=null;}
   function recent(token){
     const now=Date.now();
     if(slots&&(slots.token!==token||now<slots.time||now-slots.time>=60000))slots=null;
@@ -439,52 +341,33 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
   }
   function decline(message,retry=false){
     clearTimeout(pending?.timer);
-    dismissChoices();pending=null;spoken=null;unfinished=null;refused=retry?'':input.value;
+    dismissChoices();pending=null;spoken=null;refused=retry?'':input.value;
     tell(message);
     if(available()){setWriting(true);reveal();}
   }
-  function tooLong(text){
-    if(text.length<=Math.min(input.maxLength>0?input.maxLength:180,180))return false;
-    decline('지시가 너무 깁니다. 한 가지씩 말씀하세요.');
-    stage('길이 초과 · GPT 미전송');
-    return true;
-  }
-  // Keep an interrupted transcript strictly inside the original open desk.
-  // On confirmation run the same name checks and preview as a fresh utterance.
-  function recover(text,token,reason,alts){
-    if(!text||available()!==token||tooLong(text))return;
-    if(/하지마|하지말|말아|말고|취소하지|빼지/.test(compact(text))){
-      tell('부정 표현이 들려 중단했어요. 원하는 지시만 다시 말해 주세요.');
-      stage('부정 표현 · GPT 미전송');
-      setWriting(true);return;
-    }
-    unfinished={text,token,alts};
-    input.value=text;
-    setWriting(true);
-    stage('인식 문장 확인 대기 · GPT 미전송');
-    tell(reason.split(fallback)[0].trim()+' 문장을 확인하고 ‘'+confirmText+'’을 누르세요.');
-  }
-  function reviewRecovered(){
-    if(!unfinished)return false;
-    const {text,token,alts}=unfinished;
-    if(input.value!==text||available()!==token){
-      input.value='';
-      stage('경기 또는 권한 변경 · GPT 미전송');
-      decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');return true;
-    }
-    unfinished=null;
-    hear(text,alts,token);
-    return true;
+  // Retain a server-issued capability only until this operator edits the
+  // returned draft. Never infer an edit from a selection, refresh or resend.
+  function correction(line){
+    if(!edit?.changed||edit.token!==available()||Date.now()-edit.time>120000||
+       compact(line)===compact(edit.before)||compact(line)===compact(edit.source))return null;
+    const {hash,tickets,players,site}=edit.value;
+    const [a,b,c,d]=players;
+    const forms={late:a+' 지각',rest:a+' 휴식',arrival:a+' 도착',resume:a+' 복귀',
+      leave:a+' 조퇴',absent:a+' 당일 취소',pair:a+' '+b+' 예약',
+      doubles:a+' '+b+' 대 '+c+' '+d+' 예약',swap:site+'번 '+a+' 대신 '+b+' 교체',
+      court:site+'코트 '+a+' 대신 '+b+' 교체',queue:site+'순위 '+a+' 대신 '+b+' 교체'};
+    const kind=Object.keys(forms).find(k=>forms[k]===line);
+    return kind&&tickets[kind]?{hash,kind,ticket:tickets[kind]}:null;
   }
   function ask(text){
-    if(!cloud||!validate||active||pending||picking||refused||spoken||unfinished)return false;
+    if(!cloud||!validate||pending||picking||refused||spoken)return false;
     if(typeof text!=='string'||/[\r\n]/.test(text))return false;
-    text=cleanSpeech(text);
+    text=cleanText(text);
     if(!canAsk(text,mode,names())){stage('지시 확인 필요 · GPT 미전송');return false;}
     const token=available();
     if(!token)return false;
     const ticket={token,value:input.value,previous:text!==input.value?recent(token).at(-1):null};
-    pending=ticket;
+    edit=null;pending=ticket;
     input.blur();
     // Include grant lookup in the deadline. Ignore any subsequent reply.
     ticket.timer=setTimeout(()=>{
@@ -497,7 +380,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     const valid=()=>pending===ticket&&available()===token&&input.value===ticket.value;
     stage('GPT 요청 준비');
     tell('GPT 확인 중 · “'+text+'”');reveal();
-    const stale='경기 상태가 바뀌었습니다. 다시 말씀하세요.';
+    const stale='경기 상태가 바뀌었습니다. 다시 입력하세요.';
     (async()=>{
       let reply;
       try{reply=await cloud(text,valid,recent(token).filter(p=>p.kind!=='attendance'));}
@@ -509,8 +392,13 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
       clearTimeout(ticket.timer);
       if(!valid()||ticket.previous&&ticket.previous!==recent(token).at(-1))return decline(stale);
       pending=null;
+      const proof=reply?.edit;
+      if(!ticket.previous&&reply?.ok&&proof?.tickets&&Array.isArray(proof.players)&&
+        proof.players.every(n=>names().filter(x=>x===n).length===1&&compact(text).includes(compact(n)))){
+        edit={token,time:Date.now(),value:proof,source:text,before:reply.line||ticket.value,changed:false};
+      }
       const tier=reply?.usage?.tier;
-      const route=tier==='fast'?'GPT Fast':tier==='default'?'GPT 표준':'GPT';
+      const route=reply?.learned?'클럽 표현':tier==='fast'?'GPT Fast':tier==='default'?'GPT 표준':'GPT';
       if(reply?.ok===true&&reply.selectSlot&&!reply.line&&context){
         try{
           const {out,incoming}=reply.selectSlot;
@@ -535,12 +423,12 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
           !Array.isArray(locks)||locks.some(n=>!Number.isSafeInteger(n)||n<1||n>512)||
           !Number.isInteger(followGoal)||followGoal<0||followGoal>12)throw Error('제안 내용을 확인할 수 없습니다.');
         const affected=validate({line,locks,followGoal});
-        if(affected.some(n=>!compact(text).includes(compact(n))))throw Error('말씀하신 선수와 이름이 다릅니다. 이름을 확인하세요.');
+        if(affected.some(n=>!compact(text).includes(compact(n))))throw Error('입력한 선수와 이름이 다릅니다. 이름을 확인하세요.');
         input.value=line;
         spoken={token,line,draft:{locks,followGoal}};
         timing?.('response',reply.usage?.tier);
         stage(route+' · 제안 수신');
-        tell('GPT 제안'+(tier==='fast'?' · Fast':tier==='default'?' · 표준':'')+' · “'+text+'”'+(reply.message?' · '+reply.message:''));
+        tell(reply.learned?'이전에 수정한 클럽 표현 · 이번 경기에서 확인하세요.':'GPT 제안'+(tier==='fast'?' · Fast':tier==='default'?' · 표준':'')+' · “'+text+'”'+(reply.message?' · '+reply.message:''));
         review();
       }catch(e){input.value=ticket.value;decline(e.message);}
     })();
@@ -563,7 +451,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
   }
   function offerText(){
     const token=available(),text=input.value;
-    if(!token||!text||active||pending||picking||spoken||refused||unfinished||
+    if(!token||!text||pending||picking||spoken||refused||
        text.length>180||/[\r\n#@/:]/.test(text))return false;
     return offer(text,[],token,false,true);
   }
@@ -590,7 +478,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     const roster=names();
     const prior=recent(token);
     if(!chosen&&slots){
-      if(slots.previous!==prior.at(-1)){slots=null;decline('이전 지시가 만료됐어요. 선수 이름을 다시 말씀하세요.');return true;}
+      if(slots.previous!==prior.at(-1)){slots=null;decline('이전 지시가 만료됐어요. 선수 이름을 다시 입력하세요.');return true;}
       if(selectSpokenSlot(text,token,prior,typed))return true;
     }
     const expanded=!chosen&&informalNames(text,roster);
@@ -609,7 +497,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
         const line=out+' 지각';
         input.value=line;spoken={token,line,draft:{locks:[],cover:incoming}};
         stage('지각과 교체 · 기기 해석');
-        tell('들은 요청 · '+out+' 지각 후 '+incoming+' 대체 출전');
+        tell('입력한 요청 · '+out+' 지각 후 '+incoming+' 대체 출전');
         try{review();}catch(e){decline(e.message);}
         return true;
       }
@@ -661,25 +549,25 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
   function offerChoices(options,text,token,prior,typed,route=''){
       input.blur();
       const numbered=options.every(o=>o.target===true&&/^[1-9][0-9]{0,2}(?:번|코트|순위) [^ ]+ 대신 [^ ]+ 교체$/.test(o.sentence));
-      if(!picker?.replaceChildren||options.length>5&&!numbered){decline('이름과 경기 번호를 넣어 다시 말씀하거나 직접 입력하세요.');return true;}
+      if(!picker?.replaceChildren||options.length>5&&!numbered){decline('이름과 경기 번호를 넣어 다시 입력하세요.');return true;}
       const task={token,text,previous:prior.at(-1)};
       picking=task;
       if(numbered){
         slots={...task,options,route,time:slots?.options===options?slots.time:Date.now()};
-        label.textContent=mode==='team'?'경기 번호 말하기':'코트·순위 말하기';
+
       }else slots=null;
       const {target,question}=options[0];
       stage((question?'제안':target?'선수':'지시')+' 선택 대기 · '+(route||'GPT 미전송'));
-      tell((route||(typed?'입력':'들은 말'))+' · “'+text+'”\n'+(question||(target?'‘'+target+'’에 해당하는 선수를 선택하세요.':'맞는 내용을 선택하세요.')));
+      tell((route||(typed?'입력':'입력'))+' · “'+text+'”\n'+(question||(target?'‘'+target+'’에 해당하는 선수를 선택하세요.':'맞는 내용을 선택하세요.')));
       picker.hidden=false;
       for(const {line,sentence,target,expandName} of options){
         const choice=document.createElement('button');
         choice.type='button';choice.textContent=line;
         choice.onclick=()=>{
           if(picking!==task)return;
-          if(available()!==token||input.value!==text||task.previous!==recent(token).at(-1)){decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');return;}
-          if(numbered&&slots?.options!==options){decline('이전 선택이 만료됐어요. 다시 말씀하세요.');return;}
-          slots=null;paint(false);dismissChoices();
+          if(available()!==token||input.value!==text||task.previous!==recent(token).at(-1)){decline('경기 상태가 바뀌었습니다. 다시 입력하세요.');return;}
+          if(numbered&&slots?.options!==options){decline('이전 선택이 만료됐어요. 다시 입력하세요.');return;}
+          slots=null;dismissChoices();
           if(expandName){hear(sentence,[],token,false,true);return;}
           if(target){
             hear(sentence,[],token,true,typed);
@@ -710,101 +598,41 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     spoken={token,line:input.value};
     try{review();}catch(e){decline(e.message);}
   }
-  function start(){
-    if(active){cancel();stage('듣기 취소 · GPT 미전송');return;}
-    const token=available();
-    if(!token){stage('임원 권한과 연결 확인');tell('현재 경기와 임원 권한, 인터넷 연결을 확인하세요.');return;}
-    cancel();input.blur();setWriting(false);reset();input.value='';
-    timing?.('start');
-    if(!root.SpeechRecognition&&!root.webkitSpeechRecognition){
-      stage('브라우저 음성 인식 미지원');
-      tell('자동 듣기를 지원하지 않아요. '+fallback+nextStep);setWriting(true,true);return;
-    }
-    const session={token};
-    active=session;paint(true);tell('마이크 연결 중…');
-    stage('마이크 연결 중');
-    btn.scrollIntoView?.({block:'nearest'});
-    session.stop=listen(root,{timing,repeat:lastMicEnd!==null&&Date.now()-lastMicEnd<60000,
-      valid:()=>{
-        const ok=available()===token;
-        if(!ok&&dialog.open&&!document.hidden){
-          stage('경기 또는 권한 변경 · GPT 미전송');
-          tell('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
-        }
-        return ok;
-      },
-      notice(message,text,alts){
-        if(active===session){
-          if(text){session.last=text;session.alts=alts;if(write)write.textContent='들은 문장 확인·수정';}
-          stage(text?'음성 인식 중':message.includes('다시 연결')?'마이크 재연결 중':'듣는 중');
-          tell(message);
-        }else{
-          stage(message.split(fallback)[0].trim());
-          tell(message+nextStep);
-        }
-        if(!active)setWriting(true);
-      },
-      recover:(text,reason,alts)=>recover(text,token,reason,alts),
-      finished(){lastMicEnd=Date.now();if(active===session){active=null;paint(false);}},
-      heard(text,alts){
-        if(tooLong(text))return;
-        hear(text,alts,token);
-      }
-    });
-  }
-  btn.addEventListener('click',start);
-  write?.addEventListener('click',()=>{
-    const session=active;
-    if(active)cancel();
-    const opening=editor.hidden;
-    if(opening&&session?.last)recover(session.last,session.token,'듣기를 멈췄어요.',session.alts);
-    else if(opening&&session)stage('글로 입력 · GPT 미전송');
-    // Opening the editor is not an edit. Only an actual change invalidates a request.
-    // Changing visibility alone must not release a rejected or stale proposal.
-    setWriting(opening,true);
+  input.addEventListener('input',()=>{
+    if(preservesInput())return;
+    if(edit&&available()===edit.token&&input.value!==edit.before)edit.changed=true;
+    if(!input.value.trim()||input.value.length>180)edit=null;
+    cancel();
   });
-  input.addEventListener('input',()=>{if(!preservesInput())cancel();});
   dialog.addEventListener('close',()=>{if(!dialog.open){forget();cancel();}});
-  dialog.addEventListener('cancel',cancel);
-  // Tapping the transcript or surrounding text must not cancel recognition.
-  dialog.addEventListener('click',e=>{
-    if(active&&!btn.contains(e.target)&&!write?.contains(e.target)&&
-       e.target.closest?.('button,input,select,a,textarea'))cancel();
-  },true);
+  dialog.addEventListener('cancel',()=>{forget();cancel();});
   function hide(){
     forget();
-    if(active){cancel();tell('화면이 전환돼 듣기를 멈췄어요. 다시 말씀하세요.');stage('화면 전환 · 듣기 취소');}
-    if(unfinished){unfinished=null;input.value='';stage('화면 전환 · GPT 미전송');tell('화면이 전환됐습니다. 다시 말씀하세요.');}
-    if(picking||pending||spoken?.draft){decline('화면이 전환됐습니다. 다시 말씀하세요.');reset();}
+    if(picking||pending||spoken?.draft){decline('화면이 전환됐습니다. 다시 입력하세요.');reset();}
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
   root.addEventListener('pagehide',hide);
   function nextCommand(){
-    input.blur();setWriting(false);dialog.scrollTop=0;
-    label.textContent='다음 지시 말하기';
+    setWriting(true);dialog.scrollTop=0;
     const who=recent(available()).at(-1);
     if(who?.kind==='attendance'){
-      tell(who.names[0]+' 님 처리 완료 · 1분 안에 “그 사람”으로 이어서 말씀하세요.');
+      tell(who.names[0]+' 님 처리 완료 · 1분 안에 “그 사람”으로 이어서 입력하세요.');
       return who.names[0];
     }
   }
-  return {start,cancel,forget,remember,nextCommand,setWriting,translate,ask,reviewRecovered,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
-    if(unfinished)throw Error('먼저 인식된 문장을 확인하세요.');
-    if(picking)throw Error('먼저 인식된 내용을 선택하세요.');
+  return {cancel,forget,remember,correction,nextCommand,setWriting,translate,ask,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
+    if(picking)throw Error('먼저 제안된 내용을 선택하세요.');
     if(pending)throw Error('GPT가 요청을 확인하고 있습니다.');
-    if(spoken&&(input.value!==spoken.line||available()!==spoken.token))throw Error('대진 또는 선수 상태가 바뀌었습니다. 다시 말씀하세요.');
-    if(refused&&refused===input.value)throw Error('이름과 요청을 고치거나 다시 말씀하세요.');
+    if(spoken&&(input.value!==spoken.line||available()!==spoken.token))throw Error('대진 또는 선수 상태가 바뀌었습니다. 다시 입력하세요.');
+    if(refused&&refused===input.value)throw Error('이름과 요청을 고치거나 다시 입력하세요.');
   },check(){
     if(history.length||slots)recent(available());
-    if(unfinished&&available()!==unfinished.token){
-      stage('경기 또는 권한 변경 · GPT 미전송');
-      input.value='';decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
-    }
-    if(active&&available()!==active.token){cancel();stage('경기 또는 권한 변경 · GPT 미전송');tell('경기 상태가 바뀌었습니다. 다시 말씀하세요.');}
-    if(picking&&available()!==picking.token)decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
-    if(pending&&available()!==pending.token)decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
-  },listening:()=>!!(active||pending)};
+    if(edit&&edit.token!==available())edit=null;
+    update();
+    if(picking&&available()!==picking.token)decline('경기 상태가 바뀌었습니다. 다시 입력하세요.');
+    if(pending&&available()!==pending.token)decline('경기 상태가 바뀌었습니다. 다시 입력하세요.');
+  },listening:()=>!!pending};
 }
-const api={listen,mount,decode,failure,voiceOptions,continuation,informalNames};
+const api={mount,decode,voiceOptions,continuation,informalNames};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.VoiceDesk=api;
 })(typeof globalThis==='object'?globalThis:this);

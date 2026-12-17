@@ -39,7 +39,7 @@ function readDraft(url){
   if(!h.has('rev'))bad(guard.reconnect);
   if(u.hash.length>1500||!/^\?id=[A-Z0-9]{6}(?:&utm_source=chatgpt\.com)?$/i.test(u.search)||[...h.keys()].length!==3||
       !/^(0|[1-9]\d{0,15})$/.test(h.get('rev'))||!Number.isSafeInteger(Number(h.get('rev')))||
-      !/^\d{10,15}$/.test(h.get('team')||'')||!h.get('desk')||h.get('desk').length>120)bad('현재 경기의 AI 지시에서 다시 말씀하세요.');
+      !/^\d{10,15}$/.test(h.get('team')||'')||!h.get('desk')||h.get('desk').length>120)bad('현재 경기의 AI 지시에서 다시 입력하세요.');
   return {start:Number(h.get('team')),rev:Number(h.get('rev')),line:h.get('desk')};
 }
 function player(people,query){
@@ -196,7 +196,7 @@ const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
 const root=document.getElementById('content');
 if(!root||!dialog)return;
 let queued=null,owner='',snapshot=null,busy=false,rosterKey='',sourceRev=0;
-let fromLink=false,follow=null,followReadyAt=0,attendanceWait=null;
+let linkedDesk=false,fromLink=false,follow=null,followReadyAt=0,attendanceWait=null;
 const changeBox=document.createElement('section');
 changeBox.id='teamDeskChanges';
 changeBox.hidden=true;
@@ -228,12 +228,12 @@ function clockEvent(step,tier){
   if(step==='response')trace.tier=tier==='fast'?'Fast':tier==='default'?'표준':'등급 미확인';
 }
 function showTiming(t){
-  if(!t||!t.confirmed||!t.painted||!t.approved||!t.preview||!t.recognitionEnd||!t.tier||trace!==t||!dialog.open)return;
-  const end=t.speechEnd||t.recognitionEnd;
+  if(!t||!t.confirmed||!t.painted||!t.approved||!t.preview||!t.submitted||!t.tier||trace!==t||!dialog.open)return;
+  const end=t.submitted;
   const seconds=n=>(n/1000).toFixed(2)+'초';
-  const parts=[t.tier,(t.speechEnd?'말 끝':'인식 종료')+' → 대진판 '+seconds(t.painted-end),
+  const parts=[t.tier,'전송'+' → 대진판 '+seconds(t.painted-end),
     '제안 '+seconds(t.preview-end),'확인 '+seconds(t.approved-t.preview),'반영 '+seconds(t.painted-t.approved)];
-  if(t.speechStart)parts.push('발화 시작부터 '+seconds(t.painted-t.speechStart));
+
   el('Status').append(document.createElement('br'),parts.join(' · '));
   clockEvent('stage',parts.join(' · '));
   trace=null;
@@ -264,7 +264,7 @@ function reset(){
   voice?.cancel();
   voice?.setWriting(false);
   sourceRev=0;
-  owner=rosterKey='';fromLink=false;follow=null;followReadyAt=0;
+  owner=rosterKey='';linkedDesk=fromLink=false;follow=null;followReadyAt=0;
   changeBox.replaceChildren();
   changeBox.hidden=true;
   dialog.querySelectorAll('details').forEach(node=>node.open=false);
@@ -417,9 +417,17 @@ function review(manual=false){
   if(busy)return;
   if(voice?.listening()){voice.reveal();return;}
   if(manual)input.blur();
-  if(manual&&voice?.reviewRecovered())return;
+  if(manual&&timed){clockEvent('start');clockEvent('submitted');}
   clear();
-  if(manual&&!fromLink&&voice?.offerText())return;
+  if(manual&&!fromLink){
+    const op=operator();
+    if(!op||op.id!==owner)return;
+    try{
+      const result=window.CourtResult?.resolve(input.value,{matches:op.d.matches,currentRound:Number(op.d.currentRound)||_teamOfficialOverviewData(op.d).currentRound,names:op.people.map(p=>p.n)});
+      if(result){input.value=result;voice?.cancel();}
+    }catch(e){return clear(e.message);}
+    if(voice?.offerText())return;
+  }
   try{
     snapshot=build();
     const p=snapshot.plan;
@@ -532,6 +540,13 @@ function showChanges(op){
 const voice=window.VoiceDesk?.mount({
   dialog,input,mode:'team',timing:timed?clockEvent:undefined,
   scope:voiceScope,context:swapChoices,
+  live(){
+    const op=operator();
+    if(!op||op.id!==owner)return [];
+    const currentRound=Number(op.d.currentRound)||_teamOfficialOverviewData(op.d).currentRound;
+    const b=boardData(op.d,currentRound,_lateOn).board;
+    return [...b.active,...b.next].map(m=>[m.court+'코트 · '+m.num+'번 '+(m.done?'종료':m.round===currentRound?'현재':'다음'),m]);
+  },
   names:()=>operator()?.people.map(p=>p.n)||[],
   async cloud(text,valid,prior){
     const op=operator();
@@ -544,7 +559,7 @@ const voice=window.VoiceDesk?.mount({
     if(!grantToken||!valid()||_teamGrantName!==op.v.n)return blocked('GPT 전송 전 임원 권한을 확인하지 못했어요. 다시 로그인해 주세요.');
     const ask=firebase.functions().httpsCallable('interpretVoiceDesk',{timeout:18000});
     if(timed)clockEvent('stage','서버에 해석 요청');
-    return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text,...(prior?.length?{prior}:{})})).data;
+    return (await ask({mode:'team',gameId:liveId,start:op.start,grantToken,text,...(!linkedDesk?{learning:true}:{}),...(prior?.length?{prior}:{})})).data;
   },
   validate({line,locks,followGoal}){
     const op=operator(),cmd=parse(line);
@@ -566,13 +581,15 @@ function open(op,draft){
   if(!dialog.open)dialog.showModal();
   dialog.scrollTop=0;
   showChanges(op);
+  linkedDesk=!!draft;
   if(!draft){
-    if(voice)voice.start();
+    sourceRev=guard.revision(op.d);
+    if(voice)voice.setWriting(true,true);
     else {dialog.querySelector('[data-voice-editor]').hidden=false;input.focus();}
     return;
   }
   voice?.setWriting(true);
-  if(draft.error||draft.start!==op.start)return clear(draft.error||'다른 팀전의 지시입니다. 현재 경기에서 다시 말씀하세요.');
+  if(draft.error||draft.start!==op.start)return clear(draft.error||'다른 팀전의 지시입니다. 현재 경기에서 다시 입력하세요.');
   fromLink=true;sourceRev=draft.rev;
   input.value=draft.line;
   review();
@@ -660,7 +677,7 @@ function refresh(){
     b.setAttribute('aria-haspopup','dialog');
     b.id='teamDeskOpen';
     b.setAttribute('aria-controls','teamDesk');
-    b.innerHTML='<svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg><strong>AI 지시<small hidden></small></strong>';
+    b.innerHTML='<svg class="desk-symbol" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8ZM19 2v6m-3-3h6"/></svg><strong>AI 지시<small hidden></small></strong>';
     b.onclick=()=>open(operator());
     entry.append(b);
     if(window.clubBoardView){
@@ -727,7 +744,7 @@ el('Expand').onclick=()=>{
 };
 input.onkeydown=e=>{
   if(e.key!=='Enter')return;
-  if(e.isComposing){status('입력을 마친 뒤 ‘내용 확인’을 누르세요.');return;}
+  if(e.isComposing||e.keyCode===229)return;
   e.preventDefault();if(!e.repeat)review(true);
 };
 el('Review').onclick=()=>review(true);
@@ -740,6 +757,7 @@ apply.onclick=async()=>{
   if(!valid(last))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
   const cmd=last.plan.command;
   const anchor=attendanceAnchor(operator(),cmd);
+  const correction=!linkedDesk&&!fromLink&&!last.plan.cover&&!last.plan.followGoal&&!new URLSearchParams(location.search).has('sample')?voice?.correction?.(last.line):null;
   let offerCover=false;
   const invalidate=()=>{if(anchor){anchor.live=false;attendanceWait?.(true);}};
   if(anchor){
@@ -751,14 +769,13 @@ apply.onclick=async()=>{
     clockEvent('approved');
     t.command=cmd;
   }
-  const controls=[...dialog.querySelectorAll('[data-voice-mic],[data-voice-write]'),input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
+  const controls=[input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
   busy=true;
   controls.forEach(b=>b.disabled=true);
-  const mic=dialog.querySelector('[data-voice-mic] span');
-  if(mic)mic.textContent='반영 중…';
+
   status('서버에 확인 중…');
   try{
-    const ok=await _sendTeamOfficialCommand('desk',last.plan.command,'',()=>valid(last));
+    const ok=await _sendTeamOfficialCommand('desk',last.plan.command,'',()=>valid(last),correction);
     if(owner!==last.owner)return;
     clear();
     if(ok){
@@ -784,7 +801,7 @@ apply.onclick=async()=>{
       document.removeEventListener('visibilitychange',invalidate);
       dialog.removeEventListener('close',invalidate);
     }
-    if(mic?.textContent==='반영 중…')mic.textContent='다시 말하기';
+
     busy=false;
     controls.forEach(b=>b.disabled=false);
     refresh();

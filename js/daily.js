@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.836';
+const APP_VERSION = '1.10.837';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -8155,7 +8155,7 @@ let _dailyArrivalCandidatesSyncedHash='';
 function _dailyArrivalCandidatesHash(candidates){
   return _dailyCheckinId+'|'+JSON.stringify(candidates.map(c=>[c.candidateKey,c.name,c.club||'',c.grade||'',c.level,c.skillRating??null,c.gender,c.ageGroup,c.kind]));
 }
-async function _dailySyncArrivalCandidates(){
+async function _dailySyncArrivalCandidates(remoteClub){
   if(!_dailyCheckinId||!_fbDb||!_dailyCheckinOwnershipVerified)return false;
   // 서버 명령을 관리자 원본에 합치는 동안에는 곧 전체 세션을 다시 게시합니다.
   // 이때 후보 자식 노드부터 쓰면 Firebase 로컬 캐시에 부분 세션이 생겨, 동시에
@@ -8166,7 +8166,13 @@ async function _dailySyncArrivalCandidates(){
     const club=String(_dailyOfficialArrivalRoster()?.name||'');
     const hash=`${club}|${_dailyArrivalCandidatesHash(fresh)}`;
     if(hash===_dailyArrivalCandidatesSyncedHash)return true;
-    await _fbDb.ref(_dailyCheckinPath()+'/session/arrivalClub').set(club);
+    const path=_dailyCheckinPath()+'/session';
+    // Reassign the primary club and invalidate the previous seal atomically.
+    // A same-club roster refresh must keep the existing publication intact.
+    const changed=remoteClub!==undefined?remoteClub!==club:
+      !!_dailyArrivalCandidatesSyncedHash&&!_dailyArrivalCandidatesSyncedHash.startsWith(club+'|'+_dailyCheckinId+'|');
+    if(changed)await _fbDb.ref(path).update({arrivalClub:club,voiceSeal:null});
+    else await _fbDb.ref(_dailyCheckinPath()+'/session/arrivalClub').set(club);
     await _fbDb.ref(_dailyCheckinPath()+'/session/arrivalCandidates').set(fresh);
     _dailyArrivalCandidatesSyncedHash=hash;
     return true;
@@ -8407,6 +8413,11 @@ function _dailyWriteCheckinPayload(path){
     ))return;
     if(remoteRevision>payloadServerRevision||remotePauseRevision>payloadPauseRevision)return;
     if(remoteRevision===payloadServerRevision&&remoteLastRequestId&&remoteLastRequestId!==payloadLastRequestId)return;
+    // This callback may be retried with a different snapshot. Carry a seal
+    // forward only for the same publication and primary arrival roster.
+    delete payload.voiceSeal;
+    if(currentExists&&current.voiceSeal&&current.createdAt===payload.createdAt&&
+       current.arrivalClub===payload.arrivalClub)payload.voiceSeal=current.voiceSeal;
     if(currentExists){
       // 서버(임원 게시·새 운동일·클레임)가 늘린 만료를 관리자 게시가 48시간으로 되돌리면 다음 주
       // 임원이 클레임을 못 한다(2026-09-14 검토 AF-2). 늘리기만 하고 줄이지 않는다.
@@ -8440,6 +8451,12 @@ function _dailyWriteCheckinPayload(path){
       _dailyRemoteCheckinExpiresAt=Math.max(0,Number(payload.expiresAt||0));
       _dailyCrossTabIdentityPending=false;
       _dailyMarkCheckinPublishConnected(localPublishRevision);
+      if(!payload.voiceSeal&&payload.arrivalClub&&globalThis.VoicePublisher){
+        void globalThis.VoicePublisher.publish({mode:'daily',gameId:identity.id,start:payload.createdAt,
+          players:payload.players,clubs:rosters.clubs,memberId:_rsvpMemberId,arrivalClub:payload.arrivalClub,
+          ref:()=>_fbDb.ref(path+'/session'),current:s=>_dailyIdentityCurrent(identity)&&
+            s.officialInvite?.tokenHash===payloadInviteHash&&s.clientPublishId===publishId});
+      }
       // 전체 게시에는 최신 후보가 이미 실렸으므로 부분 쓰기를 건너뛰게 표시합니다.
       if(Array.isArray(payload?.arrivalCandidates)){
         _dailyArrivalCandidatesSyncedHash=`${String(payload.arrivalClub||'')}|${_dailyArrivalCandidatesHash(payload.arrivalCandidates)}`;
@@ -8935,7 +8952,7 @@ async function dailyResumeCheckin(){
     _dailyPersistCheckinIdentity();
     // 관리자 화면이 열리면 서버의 명부 후보를 최신으로 맞춥니다 — 라이브 중에는
     // 전체 게시가 없어 여기서 안 맞추면 임원 화면이 낡은 명부를 계속 봅니다.
-    _dailySyncArrivalCandidates();
+    _dailySyncArrivalCandidates(ownershipResult.session?.arrivalClub);
   }
   if(ownership==='owned'&&_dailyOfficialInviteHash&&_dailyRemoteHeadNeedsReconcile(ownershipResult.session)){
     const reconciled=await _dailyPullServerReconcile();
@@ -11800,7 +11817,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.836&from=daily';
+  location.href='team.html?v=1.10.837&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}

@@ -1,4 +1,4 @@
-const APP_VERSION='1.10.836';
+const APP_VERSION='1.10.837';
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 // ── 인앱 브라우저 처리 (카카오·밴드·네이버 등) ──
@@ -1510,7 +1510,7 @@ function closeTeamResultPanel(){
   if(box)box.classList.remove('show');
 }
 /* 임원 명령 한 줄 보내기 — 교체·정정·미실시·이름·코트·되돌리기가 모두 이 길을 씁니다. */
-async function _sendTeamOfficialCommand(kind, command, okMessage, stillValid){
+async function _sendTeamOfficialCommand(kind, command, okMessage, stillValid, voiceCorrection){
   const d=window._lastLiveData;
   const viewer=_viewerInfo(d);
   if(!viewer)return alert('내 이름을 먼저 선택해주세요.');
@@ -1521,7 +1521,7 @@ async function _sendTeamOfficialCommand(kind, command, okMessage, stillValid){
     const grantToken=await ensureTeamOfficialGrant(d);
     if(!grantToken)return alert(_teamGrantFailMessage());
     if(stillValid&&(_teamGrantName!==viewer.n||!stillValid()))return false;
-    const res=await callable({liveId,grantToken,command:{
+    const res=await callable({liveId,grantToken,...(kind==='desk'&&voiceCorrection?{voiceCorrection}:{}),command:{
       operationId:kind+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
       actorPlayerName:viewer.n||viewer.name||'',
       expiresAt:Date.now()+10*60*1000,

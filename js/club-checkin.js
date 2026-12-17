@@ -324,7 +324,7 @@
       fail(e);
     }finally{if(n===sequence)reading=false;}
   }
-  page.command=async (command,successText)=>{
+  page.command=async (command,successText,voiceCorrection)=>{
     if(!canOperate()||sendingKey||navigator.onLine===false||command.actorPlayerId!==page.actor.id||
       ['official-session-rollover','official-temporary-grant','official-temporary-revoke'].includes(command.type))return false;
     const n=++sequence;
@@ -332,7 +332,7 @@
     sendingKey='official_'+command.type;
     refreshOfficialConnection();
     try{
-      const response=await request({action:'command',gameId,scope:page.scope,command});
+      const response=await request({action:'command',gameId,scope:page.scope,command,...(voiceCorrection?{voiceCorrection}:{})});
       if(!valid(n))return false;
       sendingKey='';
       const same=response.operator&&response.scope===page.scope&&response.actor?.id===page.actor.id;
@@ -406,11 +406,12 @@
     auth=authApi.getAuth(app);
     const fn=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'dailyClubGame',{timeout:10000});
     call=async data=>(await fn(data)).data;
-    page.interpret=async (text,prior)=>{
+    page.interpret=async (text,prior,learning)=>{
       if(!canOperate()||sendingKey||navigator.onLine===false)return null;
       const id=authority,scope=page.scope,actorId=page.actor.id;
       const ask=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'interpretVoiceDesk',{timeout:18000});
-      const result=await ask({mode:'daily',gameId,scope,actorId,text,...(prior?.length?{prior}:{}),...(staff?{staffPass:staff}:pass?{dayPass:pass}:{})});
+      const result=await ask({mode:'daily',gameId,scope,actorId,text,...(prior?.length?{prior}:{}),
+        ...(learning===true?{learning:true}:{}),...(staff?{staffPass:staff}:pass?{dayPass:pass}:{})});
       if(id!==authority||!canOperate()||scope!==page.scope||actorId!==page.actor.id)return null;
       return result.data;
     };

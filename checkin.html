@@ -3067,10 +3067,10 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 .official-task-actions button{flex:1 1 68px;overflow-wrap:anywhere}
 @media(min-width:600px){.official-quick-menu{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.836">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.836">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.836">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.836">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.837">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.837">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.837">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.837">
 <style>
 #fieldBoard{box-sizing:border-box;margin:0;border:0;max-width:none;max-height:none;width:100vw;height:100dvh;background:#092622;color:white;padding:clamp(10px,2vw,30px);font:600 clamp(16px,2.45vw,44px)/1.25 system-ui}
 #fieldBoard header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -3081,12 +3081,13 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 #fieldBoard span:first-child{color:#94eeca;font-size:.85em;text-align:left}
 #fieldBoard span:nth-child(3){opacity:.6;font-size:.65em}
 #fieldNext{background:#123e36}
-</style><link rel="stylesheet" href="css/field-ui.css?v=1.10.836">
+</style><link rel="stylesheet" href="css/field-ui.css?v=1.10.837">
+<link rel="stylesheet" href="css/voice-composer.css?v=1.10.837">
 </head>
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.836" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.837" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
     <span class="km-member-state" id="memberPageState">확인 중</span>
   </div>
 </header>
@@ -3095,7 +3096,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <div class="eyebrow">오늘 운동</div>
     <h1 id="pageTitle">내 경기 확인</h1>
     <p class="sub" id="sessionSub">명단을 불러오는 중입니다.</p>
-    <span class="version-chip" id="appVersion">v1.10.836</span>
+    <span class="version-chip" id="appVersion">v1.10.837</span>
     <div class="vote-summary hidden" id="voteSummary"></div>
     <div class="last-sent hidden" id="lastSent"></div>
   </section>
@@ -3118,7 +3119,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
     <button type="button" data-official-tool="order" aria-haspopup="dialog" onclick="openOfficialTask('order')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v16m-3-3 3 3 3-3M12 6h8m-8 6h6m-6 6h4"/></svg></span><span class="official-quick-copy"><b>대진 순서 변경</b><small>대기 순위 앞뒤로</small></span></button>
     <button type="button" data-official-tool="status" aria-haspopup="dialog" onclick="openOfficialTask('status')"><span class="official-quick-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M10 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7ZM17 10l2 2 3-4"/></svg></span><span class="official-quick-copy"><b>선수 상태</b><small>휴식·복귀·종료</small></span></button>
     <button id="fieldOpen" style="grid-column:span 2">대진판 · 다음 대진 호명</button>
-    <div class="voice-entry" style="grid-column:span 2"><button id="fieldCommand" type="button" aria-haspopup="dialog"><svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>AI 지시</button></div>
+    <div class="voice-entry" style="grid-column:span 2"><button id="fieldCommand" type="button" aria-haspopup="dialog"><svg class="desk-symbol" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8ZM19 2v6m-3-3h6"/></svg>AI 지시</button></div>
   </nav>
   <section class="panel event-panel hidden" id="eventPanel"></section>
 </main>
@@ -3128,25 +3129,19 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <h2>다음 대진</h2><div id="fieldNext"></div>
 </dialog>
 <dialog id="fieldDialog" class="official-task-dialog" aria-label="AI 지시">
-<form id="fieldForm" style="padding:18px">
-<div class="official-task-head"><h2>AI 지시</h2><button type="button" onclick="this.closest('dialog').close()">닫기</button></div>
-<div class="voice-area">
-      <button type="button" data-voice-mic aria-pressed="false" aria-describedby="voiceNotice"><svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg><span>다시 말하기</span></button>
-      <p id="voiceNotice">예) 김하늘이랑 이봄 같은 편으로 예약해 줘</p>
-      <p data-voice-status role="status" aria-live="polite"></p><div data-voice-choices hidden></div>
-    </div>
-<button type="button" data-voice-write aria-controls="dailyWriting" aria-expanded="false">글로 입력</button>
-    <div id="dailyWriting" data-voice-editor hidden>
-      <input id="fieldInput" required maxlength="180" autocomplete="off" aria-label="운영 지시" placeholder="지시를 한 줄로 입력하세요" style="width:100%;box-sizing:border-box;font-size:18px;padding:12px">
-    </div>
+<div class="desk-live" aria-label="경기 현황" hidden></div>
+<form id="fieldForm">
+  <div class="official-task-head"><h2>AI 지시</h2><button type="button" class="desk-help" aria-label="지시 도움말" aria-expanded="false" aria-controls="dailyInfo">?</button><button type="button" aria-label="닫기" onclick="this.closest('dialog').close()">×</button></div>
+  <div class="desk-scroll">
+    <div class="desk-info" id="dailyInfo" hidden><p>청마루 청가람 예약 · 청마루 휴식<br>청마루 도착 · 청마루 복귀<br>청마루 청가람 대 홍가람 홍나래 예약<br>2코트 청마루 대신 청가람 교체<br>1순위 청마루 대신 청가람 교체</p><p class="voice-disclosure">복잡한 지시는 선수 이름을 번호로 바꿔 관련 대진과 최근 제안을 GPT에 보냅니다. 임원이 고쳐서 적용한 표현은 같은 명부의 다음 모임에서 참고합니다.</p></div>
+    <div class="voice-area"><p data-voice-status role="status" aria-live="polite"></p><div data-voice-choices hidden></div></div>
     <p id="fieldPlan" hidden></p>
-<p id="fieldError" role="alert" style="color:#aa3122"></p>
-<button type="submit" id="fieldReview" hidden>대상 확인</button>
-<small class="voice-disclosure">복잡한 지시는 선수 이름을 번호로 바꿔 관련 대진과 최근 제안을 GPT에 보냅니다. 녹음은 저장하지 않습니다.</small>
-<details><summary>지시 예시와 사용 범위</summary>예약 확인 중 “이봄 말고 한동욱으로 바꿔 줘”처럼 이어서 말할 수 있어요.<br>
-<p>실제로 도착한 선수만 참가 등록하세요. 코트는 진행 중인 경기, 순위는 대기 중인 경기입니다.</p>
-<p style="line-height:1.9">김하늘 도착 · 김하늘 휴식 · 김하늘 복귀<br>김하늘 이봄 예약<br>김하늘 이봄 대 강산 정별 예약<br>2코트 김하늘 대신 이봄 교체<br>1순위 김하늘 대신 이봄 교체</p>
-</details>
+    <p id="fieldError" role="alert"></p>
+  </div>
+  <div id="dailyWriting" data-voice-editor>
+    <input id="fieldInput" required maxlength="180" autocomplete="off" aria-label="운영 지시" placeholder="예) 하늘 민수 같은 편 예약" enterkeyhint="send">
+    <button type="submit" id="fieldReview" aria-label="대상 확인"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+  </div>
 </form></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <dialog id="officialTaskDialog" class="official-task-dialog" aria-labelledby="officialTaskTitle">
@@ -3215,15 +3210,15 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="functions/daily-wait-priority.js?v=1.10.836"></script>
-<script src="functions/daily-lineup-history.js?v=1.10.836"></script>
-<script src="functions/daily-court-finish-guard.js?v=1.10.836"></script>
-<script src="js/member-link-state.js?v=1.10.836"></script>
-<script src="js/voice-intents.js?v=1.10.836"></script>
-<script src="js/voice-model.js?v=1.10.836"></script>
-<script src="js/voice-desk.js?v=1.10.836"></script>
-<script src="js/field-desk.js?v=1.10.836"></script>
-<script src="js/court-recommendation.js?v=1.10.836"></script>
+<script src="functions/daily-wait-priority.js?v=1.10.837"></script>
+<script src="functions/daily-lineup-history.js?v=1.10.837"></script>
+<script src="functions/daily-court-finish-guard.js?v=1.10.837"></script>
+<script src="js/member-link-state.js?v=1.10.837"></script>
+<script src="js/voice-intents.js?v=1.10.837"></script>
+<script src="js/voice-model.js?v=1.10.837"></script>
+<script src="js/voice-desk.js?v=1.10.837"></script>
+<script src="js/field-desk.js?v=1.10.837"></script>
+<script src="js/court-recommendation.js?v=1.10.837"></script>
 <script>
 const FB_CONFIG={
   apiKey:"AIzaSyAo2AfN_ekzelCe17x1s6CVqCet0Hsq4II",
@@ -3235,7 +3230,7 @@ const FB_CONFIG={
   appId:"1:57349245242:web:6c0ac6f4cc131b44192803"
 };
 let db=null,checkinId='',session=null,query='',sendingKey='',statusRequests=[],reservationRequests=[],officialRequests=[],partyResponses={},operatorState=null,eventTimer=null,completePickerQueueId='',identityLookupOpen=false,officialOverviewFilter='',officialGrantToken='',officialGrantPlayerId='',pendingOfficialInvite='',claimingOfficial=false,officialClaimPromise=null,officialClaimPlayerId='',officialGrantError='';
-const APP_VERSION='1.10.836';
+const APP_VERSION='1.10.837';
 const LAST_COMPLETE_KEY='kokmatch_last_court_complete';
 const COMPLETE_UNDO_MS=45000;
 const OFFICIAL_OPERATION_TTL_MS=30*60*1000;
@@ -6063,14 +6058,14 @@ function officialCallableError(error){
   if(error?.code==='functions/failed-precondition')return '경기 상태가 이미 바뀌었습니다. 현재 화면을 확인한 뒤 다시 처리해 주세요.';
   return '서버 즉시 처리 연결에 실패했습니다. 네트워크를 확인한 뒤 다시 눌러 주세요.';
 }
-async function pushOfficialRequest(req,successText){
+async function pushOfficialRequest(req,successText,voiceCorrection){
   if(eventFlowPaused()&&officialFlowOperationType(req?.type)){
     toast('현재 진행이 일시 정지되어 있습니다. 재개 후 다시 처리해 주세요.');
     return false;
   }
   if(globalThis.clubCheckin){
     if(!officialActor(req.actorPlayerId)||sendingKey)return false;
-    return globalThis.clubCheckin.command({...req,operationId:req.operationId||createOfficialOperationId(req.type)},successText);
+    return globalThis.clubCheckin.command({...req,operationId:req.operationId||createOfficialOperationId(req.type)},successText,voiceCorrection);
   }
   if(isSampleMode()){
     if(!sampleApplyQueueCommand(req))return false;
@@ -6105,7 +6100,8 @@ async function pushOfficialRequest(req,successText){
   try{
     if(serverReady){
       const callable=firebase.functions().httpsCallable('submitDailyOfficialRequest');
-      const result=await callable({checkinId,grantToken:sendingGrant,command:req});
+      // Never copy the correction into a command or the public request ledger.
+      const result=await callable({checkinId,grantToken:sendingGrant,command:req,...(voiceCorrection?{voiceCorrection}:{})});
       const receipt=result?.data||{};
       const row={
         key:receipt.requestId||req.operationId,
@@ -6190,7 +6186,7 @@ async function sendOfficialTemporaryRevoke(actorId,playerId){
   if(ok&&isSampleMode())player.isTemporaryOfficial=false;
   if(ok)render();
 }
-async function sendOfficialPartnerReservation(actorId,firstId,secondId){
+async function sendOfficialPartnerReservation(actorId,firstId,secondId,voiceCorrection){
   const actor=officialActor(actorId);
   // 두 id 가 오면 운영 현황 명단에서 두 명을 눌러 고른 경우입니다.
   const aId=firstId||document.getElementById('officialPartnerA_'+actorId)?.value||'';
@@ -6214,7 +6210,7 @@ async function sendOfficialPartnerReservation(actorId,firstId,secondId){
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-support'
-  },`${a.name} · ${b.name} 파트너 접수`);
+  },`${a.name} · ${b.name} 파트너 접수`,voiceCorrection);
   if(ok){
     if(isSampleMode()){
       session.reservations=session.reservations||[];
@@ -6244,7 +6240,7 @@ async function sendOfficialPartnerCancel(actorId,reservationId){
     render();
   }
 }
-async function sendOfficialArrival(actorId,candidateKey){
+async function sendOfficialArrival(actorId,candidateKey,voiceCorrection){
   const actor=officialActor(actorId);
   // candidateKey 가 오면 운영 현황 명단에서 바로 누른 경우입니다.
   const select=document.getElementById('officialArrivalSelect_'+actorId);
@@ -6282,7 +6278,7 @@ async function sendOfficialArrival(actorId,candidateKey){
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-arrival'
   };
-  const ok=await pushOfficialRequest(request,`${candidate.name} · 참가 등록 요청`);
+  const ok=await pushOfficialRequest(request,`${candidate.name} · 참가 등록 요청`,voiceCorrection);
   // "몇 번째에 짜지는지"(운영자 2026-08-10 실전 피드백) — 지각자는 바로 대진에
   // 들어가는 게 아니라 다음 보충 때 우선 편성됩니다. 물어보는 회원에게 답할 수
   // 있게 규칙을 안내합니다. 실제 순번은 대기표가 비는 시점에 정해집니다.
@@ -6368,7 +6364,7 @@ async function sendOfficialLiveAdditionCancel(actorId,playerId){
     render();
   }
 }
-async function sendOfficialPlayerStatus(actorId,status,targetId){
+async function sendOfficialPlayerStatus(actorId,status,targetId,voiceCorrection){
   const actor=officialActor(actorId);
   // targetId가 오면 그 선수를(운영 현황 명단에서 바로 누른 경우),
   // 없으면 종전대로 드롭다운에서 고른 선수를 처리합니다.
@@ -6395,7 +6391,7 @@ async function sendOfficialPlayerStatus(actorId,status,targetId){
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-support'
-  },`${target.name} · ${actionLabel} 처리 요청`);
+  },`${target.name} · ${actionLabel} 처리 요청`,voiceCorrection);
   if(ok&&isSampleMode()){
     if(playing)target.afterMatchStatus=status;
     else target.status=status;
@@ -6964,7 +6960,7 @@ async function submitOfficialComposePair(){
   const ok=await sendOfficialPartnerReservation(ctx.actorId,aId,bId);
   if(ok)closeOfficialReplacePicker();
 }
-async function _officialComposeToggle(id){
+async function _officialComposeToggle(id,voiceCorrection){
   const ctx=_officialReplaceCtx;
   if(!ctx||!['compose','court'].includes(ctx.kind))return;
   const at=ctx.picked.indexOf(id);
@@ -7020,7 +7016,7 @@ async function _officialComposeToggle(id){
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-queue-add'
-  },`다음 대진 ${position}순위 추가`);
+  },`다음 대진 ${position}순위 추가`,voiceCorrection);
   if(ok)toast(playingNames.length
     ? `${position}순위로 추가 요청 · ${playingNames.join('·')} 경기 종료 후 투입`
     : `${position}순위로 추가 요청됐어요`);
@@ -7514,7 +7510,7 @@ async function sendOfficialQueueMove(actorId,queueId,delta){
     source:'club-official-queue-move'
   },`${index+1}순위 → ${delta>0?index+2:index}순위 이동`);
 }
-async function sendOfficialActiveReplace(actorId,matchId,outPlayerId,chosen){
+async function sendOfficialActiveReplace(actorId,matchId,outPlayerId,chosen,voiceCorrection){
   const actor=officialActor(actorId);
   const m=((session?.event?.active||[])||[]).find(x=>String(x.id||'')===String(matchId||''));
   if(!actor||!m)return toast('진행중 경기를 다시 확인해 주세요.');
@@ -7543,7 +7539,7 @@ async function sendOfficialActiveReplace(actorId,matchId,outPlayerId,chosen){
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-support'
-  },`${m.court}코트 선수 교체 요청`);
+  },`${m.court}코트 선수 교체 요청`,voiceCorrection);
 }
 async function sendOfficialCourtComplete(actorId,matchId,event){
   const actor=officialActor(actorId);
@@ -7653,7 +7649,7 @@ async function sendOfficialActiveYield(actorId,matchId){
     render();
   }
 }
-async function sendOfficialQueueReplace(actorId,queueId,outPlayerId,chosen){
+async function sendOfficialQueueReplace(actorId,queueId,outPlayerId,chosen,voiceCorrection){
   const actor=officialActor(actorId);
   const q=queueById(queueId);
   if(!actor||!q)return toast('교체할 다음 대진을 다시 확인해 주세요.');
@@ -7680,7 +7676,7 @@ async function sendOfficialQueueReplace(actorId,queueId,outPlayerId,chosen){
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-queue-replace'
-  },`${outName} ↔ ${chosen.name} 교체 요청`);
+  },`${outName} ↔ ${chosen.name} 교체 요청`,voiceCorrection);
 }
 async function sendOfficialQueueHold(actorId,queueId){
   const actor=officialActor(actorId);
@@ -8189,7 +8185,7 @@ function boot(){
     globalThis.clubCheckin={gameId:clubId,scope:'',gameDate:'',actor:null};
     KokMemberLink.waitForData('운동');
     const script=document.createElement('script');
-    script.src='js/club-checkin.js?v=1.10.836';
+    script.src='js/club-checkin.js?v=1.10.837';
     script.onerror=()=>KokMemberLink.show('connection','운동');
     document.head.append(script);
     return;

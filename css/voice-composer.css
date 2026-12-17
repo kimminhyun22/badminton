@@ -1,0 +1,234 @@
+/* The operator keeps the board in view while the keyboard is open. */
+@media screen {
+  body dialog:is(#teamDesk,#fieldDialog) {
+    --desk-vh:var(--desk-height,100vh);
+    --desk-gap:8px;
+    --desk-clearance:calc(var(--desk-gap) + max(0px,env(safe-area-inset-bottom,0px) - var(--desk-bottom,0px)));
+    --desk-width:min(600px,calc(100vw - 2 * (var(--desk-gap) + max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px)))));
+    --desk-cap:min(490px,max(172px,calc(var(--desk-vh) * .55)),calc(var(--desk-vh) - var(--desk-clearance) - 8px));
+    position:fixed;
+    inset:auto 0 calc(var(--desk-bottom,0px) + var(--desk-clearance));
+    margin:0 auto;
+    box-sizing:border-box;
+    width:var(--desk-width);
+    height:auto;
+    max-width:none;
+    max-height:var(--desk-cap);
+    padding:0;
+    border:1px solid #dedee4;
+    border-radius:24px;
+    color:#1d1d21;
+    background:#fff;
+    box-shadow:0 4px 30px #10101e21,0 1px 4px #10101e0d;
+    overflow:visible; /* Keep fixed board rows outside the rounded sheet. */
+    overscroll-behavior:contain;
+    font:16px/1.45 var(--field-font,system-ui);
+    word-break:keep-all;
+    overflow-wrap:anywhere;
+  }
+  @supports (height:100dvh) {
+    body dialog:is(#teamDesk,#fieldDialog) {--desk-vh:var(--desk-height,100dvh)}
+  }
+  body dialog:is(#teamDesk,#fieldDialog)[open] {display:block}
+  body dialog:is(#teamDesk,#fieldDialog)::backdrop {
+    background:rgb(15 15 22 / .11);
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+  }
+  body :is(#teamDesk,#fieldDialog) :is(.td-body,#fieldForm) {
+    display:flex;
+    flex-direction:column;
+    gap:0;
+    margin:0;
+    padding:0 10px 10px !important;
+    box-sizing:border-box;
+    min-width:0;
+    max-height:calc(var(--desk-cap) - 2px);
+    border-radius:inherit;
+    overflow:auto;
+    overscroll-behavior:contain;
+  }
+  body :is(#teamDesk,#fieldDialog) :is(.td-head,.official-task-head) {
+    display:flex;
+    align-items:center;
+    flex:none;
+    gap:0;
+    margin:0 -5px 0 6px;
+    padding:2px 0;
+    border:0;
+    color:#242429;
+  }
+  body :is(#teamDesk,#fieldDialog) :is(.td-head,.official-task-head) h2 {
+    flex:1;
+    margin:0;
+    font-size:16px;
+    font-weight:700;
+    line-height:1.3;
+  }
+  body :is(#teamDesk,#fieldDialog) :is(.td-head,.official-task-head) button {
+    display:grid;
+    place-items:center;
+    flex:none;
+    width:44px;
+    height:44px;
+    min-height:44px;
+    margin:0;
+    padding:0;
+    font:500 24px/1 var(--field-font,system-ui);
+    color:#4a4a52;
+    background:transparent;
+    border:0;
+    border-radius:50%;
+    cursor:pointer;
+    touch-action:manipulation;
+  }
+  body :is(#teamDesk,#fieldDialog) :is(.td-head,.official-task-head) .desk-help {font-size:18px;font-weight:650}
+  body :is(#teamDesk,#fieldDialog) :is(.td-head,.official-task-head) button:is(:active,[aria-expanded=true]) {
+    color:#9d4000;
+    background:#fff3e9;
+  }
+  body :is(#teamDesk,#fieldDialog) .desk-scroll {
+    flex:0 1 auto;
+    min-width:0;
+    min-height:0;
+    overflow:auto;
+    overscroll-behavior:contain;
+    scroll-padding:6px;
+    scrollbar-width:thin;
+  }
+  /* Even in landscape with the keyboard up, the result cannot collapse to zero. */
+  body :is(#teamDesk,#fieldDialog) .desk-scroll:has(
+    > :not([hidden],:empty,.voice-area),
+    [data-voice-status]:not(:empty),
+    [data-voice-choices]:not([hidden],:empty)
+  ) {min-height:min(56px,calc(var(--desk-vh) * .35))}
+  body :is(#teamDesk,#fieldDialog) .desk-scroll > :not([hidden],:empty,.voice-area) {margin:0 4px 10px}
+  body :is(#teamDesk,#fieldDialog) .desk-scroll > #teamDeskApply {width:calc(100% - 8px)}
+  body :is(#teamDesk,#fieldDialog) .desk-info {
+    padding:12px;
+    font-size:14px;
+    line-height:1.55;
+    color:#4e4e58;
+    background:#f5f5f7;
+    border-radius:14px;
+  }
+  body :is(#teamDesk,#fieldDialog) .desk-info p + p {margin-top:6px}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) .voice-area {gap:0;text-align:left}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-status]:not(:empty) {
+    font-size:14px;
+    line-height:1.45;
+    font-weight:600;
+    color:#8d3b00;
+    margin:0 6px 8px;
+  }
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-choices]:not([hidden],:empty) {margin:0 4px 10px}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-choices] button {
+    min-height:46px;
+    padding:10px;
+    border-color:#ffbd8b;
+    font-size:15px;
+  }
+  body #teamDesk #teamDeskPreview, body #fieldForm #fieldPlan {font-size:16px;line-height:1.5}
+  body #teamDesk #teamDeskChanges {font-size:15px;border-color:#dedee4}
+  #teamDeskChanges select {max-width:100%}
+  body #fieldDialog #fieldError {font-size:14px}
+  .desk-symbol {flex:none;color:#ff9b53;pointer-events:none}
+
+  /* Separate the send control from the approval displayed above it. */
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor]:not([hidden]) {
+    flex:none;
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 44px;
+    align-items:center;
+    gap:4px;
+    box-sizing:border-box;
+    min-width:0;
+    padding:4px;
+    border:1px solid #dadbe0;
+    border-radius:28px;
+    background:#f6f6f8;
+    transition:border-color .14s,box-shadow .14s;
+  }
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor]:focus-within {
+    border-color:#f4761f;
+    background:#fff;
+    box-shadow:0 0 0 .5px #ff7b1d,0 0 12px #ff7b1d26;
+  }
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor] > input {
+    box-sizing:border-box;
+    width:100%;
+    min-width:0;
+    height:44px;
+    margin:0;
+    padding:0 4px 0 12px !important;
+    font:400 16px/1.4 var(--field-font,system-ui) !important;
+    color:#1d1d21;
+    caret-color:#c44d00;
+    border:0;
+    background:transparent;
+    box-shadow:none;
+    border-radius:20px;
+    outline:0 !important;
+  }
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor] > input::placeholder {opacity:1;color:#676770}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor] > :is(#teamDeskReview,#fieldReview,#practiceCheck) {
+    width:44px;
+    height:44px;
+    min-width:44px;
+    min-height:44px;
+    display:grid;
+    place-items:center;
+    color:#fff;
+    background:#222226;
+    border:0;
+    border-radius:50%;
+    padding:0;
+    margin:0;
+    cursor:pointer;
+    touch-action:manipulation;
+  }
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor] > button:disabled {opacity:.5;cursor:default}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor] > button:active {opacity:.8}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor] > button svg {
+    color:inherit;
+    width:22px;
+    height:22px;
+    pointer-events:none;
+  }
+
+  /* A fixed child stays in the dialog's top layer but outside its scroll box. */
+  body :is(#teamDesk,#fieldDialog) .desk-live:not([hidden]) {
+    position:fixed;
+    inset:calc(var(--desk-top,0px) + 8px) 0 auto;
+    width:var(--desk-width);
+    max-height:var(--live-room,0px);
+    margin:0 auto;
+    overflow:auto;
+    overscroll-behavior:contain;
+    scrollbar-width:thin;
+    color:#fafafa;
+    background:#232327;
+    border-radius:16px;
+    box-shadow:0 3px 16px #15151f20;
+    font-variant-numeric:tabular-nums;
+  }
+  body :is(#teamDesk,#fieldDialog) .desk-live > div {
+    display:grid;
+    grid-template-columns:5.5em minmax(0,1fr);
+    align-items:center;
+    gap:8px;
+    padding:10px 14px;
+    font-size:clamp(14px,2.3vw,16px);
+    line-height:1.4;
+    overflow-wrap:anywhere;
+  }
+  body :is(#teamDesk,#fieldDialog) .desk-live > div + div {border-top:1px solid #ffffff24}
+  body :is(#teamDesk,#fieldDialog) .desk-live b {color:#ffb378;font-size:.93em;font-weight:650}
+  body :is(#teamDesk,#fieldDialog) .desk-live span {font-weight:550}
+  @media (prefers-reduced-motion:reduce) {
+    body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor]:not([hidden]) {transition:none}
+  }
+  @media (forced-colors:active) {
+    body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-editor]:focus-within {outline:2px solid Highlight}
+  }
+}

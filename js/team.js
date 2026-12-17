@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.836';
+const APP_VERSION = '1.10.837';
 
 /* ═══ GLOBALS ═══ */
 const LV_LABEL={7:'S',6:'S',5:'A',4:'B',3:'C',2:'D',1:'E',0:'E'};
@@ -4616,6 +4616,13 @@ async function startLiveBroadcast(){
     if(currentSettings.teamMode&&(prevData.expansionSupport===1||prevData.expansion)){
       if(!await _teamPublishCurrent(liveRef,state))throw Error('임원이 대진을 변경했습니다. 다시 연결해 주세요.');
     }else await liveRef.update(state);
+    if(currentSettings.teamMode&&!prevData.voiceSeal&&globalThis.VoicePublisher){
+      const gameId=liveRef.key,start=state.matchStartedAt;
+      void globalThis.VoicePublisher.publish({mode:'team',gameId,start,ref:()=>liveRef,
+        players:currentParticipants,clubs:rosters.clubs,memberId:_rsvpMemberId,
+        current:s=>_liveOn&&_liveId===gameId&&_liveMatchStartedAt===start&&
+          s.bracketKey===state.bracketKey&&(s.rsvpId||null)===(state.rsvpId||null)});
+    }
     if(typeof _teamWinKey==='function')_teamSeenWins=_teamWinKey(state.matches);
     globalThis.KokTeamPredictionRecap?.restore(prediction,true,!!prevData.finishedAt);
   }catch(e){

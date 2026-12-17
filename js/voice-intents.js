@@ -3,8 +3,8 @@
 (function(root){
 'use strict';
 const fail=message=>{throw new Error(message);};
-const single='한 번에 한 가지 지시만 말해 주세요.';
-const identity='명단의 선수 이름을 정확히 말해 주세요. 동명이인은 직접 선택하세요.';
+const single='한 번에 한 가지 지시만 입력해 주세요.';
+const identity='명단의 선수 이름을 정확히 입력해 주세요. 동명이인은 직접 선택하세요.';
 const numbers=new Map();
 const digits='영일이삼사오육칠팔구';
 const small=['','한','두','세','네','다섯','여섯','일곱','여덟','아홉'];
@@ -69,18 +69,18 @@ function newcomer(s,lookup,spoken){
   let rest=line.slice(i),gender,age,team,grade;
   while(rest){
     const word=rest.match(/^(청팀|홍팀|남자|남성|남|여자|여성|여|[2-6]0대|[이삼사오육]십대|에스|에이|비|씨|시|디|이|[sabcde]|초심)(?:조|급|자)?(?:이고|고|로|으로|에(?!이|스))?/);
-    if(!word)fail('추가는 이름, 성별, 급수를 차례로 말해 주세요.');
+    if(!word)fail('추가는 이름, 성별, 급수를 차례로 입력해 주세요.');
     const part=word[1];
     rest=rest.slice(word[0].length);
     if(/^[남여]/.test(part)&&!gender)gender=part[0];
     else if(/^[청홍]/.test(part)&&!team)team=part;
     else if(part.endsWith('대')&&!age)age=number(part.slice(0,-1),60)+'대';
     else if((grades[part]||/^[sabcde]$/.test(part))&&!grade)grade=grades[part]||part.toUpperCase();
-    else fail('성별, 급수, 팀을 각각 한 번씩 말해 주세요.');
+    else fail('성별, 급수, 팀을 각각 한 번씩 입력해 주세요.');
   }
-  if(!gender||!grade)fail('추가할 이름과 성별, 급수를 말해 주세요.');
-  if(lookup.has(name)||(/[이가은]$/.test(name)&&lookup.has(name.slice(0,-1))))fail('이미 명단에 있는 선수입니다. 복귀할 때는 이름과 도착을 말해 주세요.');
-  if(!/^[가-힣a-z]{2,4}$/.test(name)||/대신|추가|등록|말고|지각|선수|신규|게스트|도착|현장|예약|교체|취소|제외|휴식|복귀|^신입$|[와과]$/.test(name))fail('추가할 한 분의 이름과 성별, 급수를 말해 주세요.');
+  if(!gender||!grade)fail('추가할 이름과 성별, 급수를 입력해 주세요.');
+  if(lookup.has(name)||(/[이가은]$/.test(name)&&lookup.has(name.slice(0,-1))))fail('이미 명단에 있는 선수입니다. 복귀할 때는 이름과 도착을 입력해 주세요.');
+  if(!/^[가-힣a-z]{2,4}$/.test(name)||/대신|추가|등록|말고|지각|선수|신규|게스트|도착|현장|예약|교체|취소|제외|휴식|복귀|^신입$|[와과]$/.test(name))fail('추가할 한 분의 이름과 성별, 급수를 입력해 주세요.');
   return [name,team,gender,age,grade,'추가'].filter(Boolean).join(' ');
 }
 function status(s,mode){
@@ -93,7 +93,7 @@ function status(s,mode){
   if(mode==='daily'){
     if(is('지각(?:자)?등록'))return '지각 등록';
     if(is('참가등록|참석등록'))return '참가 등록';
-    if(/늦|지각/.test(body))fail('자유운동에서는 실제로 도착한 뒤 이름과 도착을 말해 주세요.');
+    if(/늦|지각/.test(body))fail('자유운동에서는 실제로 도착한 뒤 이름과 도착을 입력해 주세요.');
     return '';
   }
   if(is('(?:늦는대|늦어서|늦어요)?(?:도착할때까지|올때까지)(?:일단)?빼(?:줘|주세요)'))return '지각';
@@ -106,9 +106,9 @@ function interpret(text,mode,names){
   if(!['team','daily'].includes(mode)||!Array.isArray(names))fail('현재 경기 명단을 확인해 주세요.');
   if(typeof text!=='string'||text.length>240||/[\n\r@#]|https?:/i.test(text))fail(single);
   const s=plain(text).replace(/[.,。!，·]/g,'').replace(/^(?:저기요|저기|잠깐만|부탁해요)/,'');
-  if(!s||!/^[a-z가-힣0-9]+$/.test(s))fail('지시를 한 문장으로 말해 주세요.');
+  if(!s||!/^[a-z가-힣0-9]+$/.test(s))fail('지시를 한 문장으로 입력해 주세요.');
   if(/하지마|하지말|말고|아니|취소하지|안돼|안해|안하게|그리고|한뒤|한후|해주고|다음에/.test(s))fail(single);
-  if(/오면|도착하면|오거든|나중에|이따가|내일|하지않|말아|말자|지말|아닌|지않|못해|안왔|뛰지|모레/.test(s))fail('지금 처리할 내용만 말해 주세요.');
+  if(/오면|도착하면|오거든|나중에|이따가|내일|하지않|말아|말자|지말|아닌|지않|못해|안왔|뛰지|모레/.test(s))fail('지금 처리할 내용만 입력해 주세요.');
   const team=mode==='team';
   const lookup=new Map();
   for(const name of names){
@@ -119,7 +119,7 @@ function interpret(text,mode,names){
   if(team){
     const simple=winner(s)||expansion(s);
     if(simple)return simple;
-    if(/코트/.test(s))fail('청홍전에서는 코트 번호 대신 경기 번호를 말해 주세요.');
+    if(/코트/.test(s))fail('청홍전에서는 코트 번호 대신 경기 번호를 입력해 주세요.');
     const add=newcomer(s,lookup,text);
     if(add)return add;
   }
@@ -165,7 +165,7 @@ function interpret(text,mode,names){
   if(!found.length||(/교체|대신|예약/.test(line)&&found.length<2))fail(identity);
   if(/해줘.+|해주세요.+|부탁해.+|(?:지각|도착|휴식|복귀|교체|등록|예약)하고(?!싶)|(?:지각|도착|휴식|복귀|교체|등록|예약).*(?:지각|도착|휴식|복귀|교체|예약)/.test(line))fail(single);
   if(team&&/예약/.test(s))fail('청홍전은 경기 번호와 교체할 두 선수 이름이 필요합니다.');
-  const err=new Error(team?'경기 번호와 이름을 확인해 주세요. 예시처럼 한 가지씩 말해 주세요.':'이름과 요청을 확인해 주세요. 예약할 두 사람 또는 네 사람을 차례로 말해 주세요.');
+  const err=new Error(team?'경기 번호와 이름을 확인해 주세요. 예시처럼 한 가지씩 입력해 주세요.':'이름과 요청을 확인해 주세요. 예약할 두 사람 또는 네 사람을 차례로 입력해 주세요.');
   err.code='unsupported';throw err;
 }
 // A delay followed by a request for a replacement is reviewed in two steps.
