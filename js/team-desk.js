@@ -2,6 +2,7 @@
 (function(){
 'use strict';
 const expand=typeof module==='object'&&module.exports?require('../functions/team-expand'):window.TeamExpand;
+const guard=typeof module==='object'&&module.exports?require('../functions/team-desk-guard'):window.TeamDeskGuard;
 const bad=msg=>{throw Error(msg);};
 const key=s=>String(s||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
 const name='([가-힣A-Za-z][가-힣A-Za-z0-9]{0,19})';
@@ -25,21 +26,24 @@ function parse(value){
   if(line.includes('예약'))bad('청홍전은 새 조를 예약하지 않습니다. 다음 경기의 번호와 교체할 두 사람을 알려 주세요.');
   bad('아래 예시처럼 한 줄로 입력하세요. 코트 번호 대신 경기 번호를 써 주세요.');
 }
-function invitation(origin,id,start){
+function invitation(origin,id,start,rev=0){
   if(!/^[A-Z0-9]{6}$/.test(id)||!Number.isSafeInteger(start)||start<=0)bad('경기 정보를 다시 확인하세요.');
+  if(!Number.isSafeInteger(rev)||rev<0)bad('경기 정보를 다시 확인하세요.');
   const path=new URL('view.html',origin);
   path.searchParams.set('id',id);
   return '민턴LIVE 청홍전 진행을 도와줘. 한 번에 지시 하나를 아래 형식 중 하나로 바꿔 줘. 모호하면 질문해. 경기 번호는 코트 번호와 달라. 선수 이름, 청홍, 성별, 급수를 추측하지 마. 예시는 실행하지 마.\n'+
     '7번 청팀 승 / 7번 홍팀 승 정정 / 7번 김하늘 대신 이봄 교체 / 김하늘 지각 / 김하늘 도착 / 김하늘 당일 취소 / 김하늘 조퇴 / 강산 홍팀 남 C 추가 / 이봄 여 40대 B 추가 / 출전 수 맞추기\n'+
     '지각은 일시 제외, 도착은 복귀야. 불참·당일 취소·조퇴는 선수를 제외하고 남은 경기마다 별도 교체가 필요해. 경기 취소나 명부 삭제 요청과 구별해. 신규는 이름·성별·급수가 필요해. 연령대가 있으면 성별 뒤에 써. 팀을 생략하면 자동 추천해. 추가 인원을 모두 등록한 뒤 전원 출전을 맞추려면 “출전 수 맞추기”를 보내. 다음 경기 교체 예약은 경기 번호와 두 이름으로 교체 형식을 써. 다른 지시는 지원하지 않아.\n'+
-    '요청이 오면 정리한 한 줄과 클릭 가능한 [지시 확인](주소) 링크를 줘. 아래 주소 끝에 그 한 줄만 UTF-8 URL 인코딩해서 붙이고 주소의 #과 &는 그대로 유지해. 다른 경기 주소는 쓰지 마. 임원이 직접 확인해야 적용되니 완료했다고 말하지 마.\n'+path.href+'#team='+start+'&desk=';
+    '요청마다 설명 없이 한 줄과 [지시 확인](주소) 링크만 줘. 접속하거나 실행하지 마. 아래 주소와 rev 값을 그대로 유지하고 맨 끝에 그 한 줄만 UTF-8 URL 인코딩해 붙여. 임원이 승인해야 적용돼.\n'+path.href+'#team='+start+'&rev='+rev+'&desk=';
 }
 function readDraft(url){
   const u=new URL(url),h=new URLSearchParams(u.hash.slice(1));
   if(!h.has('desk')&&!h.has('team'))return null;
-  if(u.hash.length>1500||!/^\?id=[A-Z0-9]{6}(?:&utm_source=chatgpt\.com)?$/i.test(u.search)||[...h.keys()].length!==2||
+  if(!h.has('rev'))bad(guard.reconnect);
+  if(u.hash.length>1500||!/^\?id=[A-Z0-9]{6}(?:&utm_source=chatgpt\.com)?$/i.test(u.search)||[...h.keys()].length!==3||
+      !/^(0|[1-9]\d{0,15})$/.test(h.get('rev'))||!Number.isSafeInteger(Number(h.get('rev')))||
       !/^\d{10,15}$/.test(h.get('team')||'')||!h.get('desk')||h.get('desk').length>120)bad('팀전 지시 링크를 다시 받아 주세요.');
-  return {start:Number(h.get('team')),line:h.get('desk')};
+  return {start:Number(h.get('team')),rev:Number(h.get('rev')),line:h.get('desk')};
 }
 function player(people,query){
   const rows=people.filter(p=>key(p.n)===key(query));
@@ -152,7 +156,7 @@ const el=s=>document.getElementById('teamDesk'+s);
 const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
 const root=document.getElementById('content');
 if(!root||!dialog)return;
-let queued=null,owner='',snapshot=null,busy=false,rosterKey='';
+let queued=null,owner='',snapshot=null,busy=false,rosterKey='',sourceRev=0;
 const changeBox=document.createElement('section');
 changeBox.id='teamDeskChanges';
 changeBox.hidden=true;
@@ -178,6 +182,7 @@ function clear(msg=''){
   status(msg,!!msg);
 }
 function reset(){
+  sourceRev=0;
   owner=rosterKey='';
   changeBox.replaceChildren();
   changeBox.hidden=true;
@@ -192,15 +197,24 @@ function build(){
   if(!op||op.id!==owner||!dialog.open)bad('운영진과 경기를 다시 확인해 주세요.');
   if(navigator.onLine===false)bad('인터넷 연결을 확인해 주세요.');
   const {d,people}=op;
-  let line=input.value.trim();
+  // Retain the original connection even after opening the fragment removes it
+  // from the address bar. Only an explicit in-app control starts a fresh action.
+  let line=input.value.trim(),rev=sourceRev;
   if(/^https?:\/\//i.test(line)){
     const url=new URL(line),draft=readDraft(line);
     if(!draft||url.origin!==location.origin||url.pathname!==location.pathname||
       url.searchParams.get('id')!==liveId||draft.start!==op.start)bad('다른 팀전의 링크입니다.');
     line=draft.line;
+    rev=draft.rev;
   }
-  return {owner,line,plan:plan(line,{d,people,locked:el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),matches:d.matches||[],rounds:_swappableRounds(d),
-    late:_lateOn,options:(m,n)=>_substituteCandidates(d,m,n),started:m=>_isMatchUnderway(d,m),label:t=>liveTeamLabel(d,t)})};
+  const proposed=plan(line,{d,people,locked:el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),matches:d.matches||[],rounds:_swappableRounds(d),
+    late:_lateOn,options:(m,n)=>_substituteCandidates(d,m,n),started:m=>_isMatchUnderway(d,m),label:t=>liveTeamLabel(d,t)});
+  const command=proposed.command;
+  command.desk={start:op.start,rev};
+  if(command.type==='team-official-substitute')command.desk.outAbsent=proposed.excluded;
+  const conflict=guard.check(d,command);
+  if(conflict)bad(conflict);
+  return {owner,line,plan:proposed};
 }
 function valid(last){
   try{return !!last&&last===snapshot&&JSON.stringify(last)===JSON.stringify(build());}
@@ -288,6 +302,7 @@ function showChanges(op){
   }
   function pick(line){
     if(busy||operator()?.id!==owner)return;
+    sourceRev=guard.revision(operator().d);
     input.value=line;
     review();
     preview.scrollIntoView({block:'center'});
@@ -303,6 +318,7 @@ function open(op,draft){
   showChanges(op);
   if(!draft)return;
   if(draft.error||draft.start!==op.start)return clear(draft.error||'다른 팀전의 지시입니다. 연결 문구를 다시 복사하세요.');
+  sourceRev=draft.rev;
   input.value=draft.line;
   review();
 }
@@ -337,10 +353,12 @@ function receive(){
   try{history.replaceState(history.state,'',location.pathname+'?id='+encodeURIComponent(liveId));}catch(_){}
   refresh();
 }
-input.oninput=()=>clear();
+input.oninput=()=>{sourceRev=0;clear();};
 el('Locks').oninput=()=>clear();
 el('Expand').onclick=()=>{
-  if(busy)return;
+  const op=operator();
+  if(busy||!op||op.id!==owner)return;
+  sourceRev=guard.revision(op.d);
   input.value='출전 수 맞추기';
   review();
 };
@@ -352,7 +370,7 @@ dialog.onclose=()=>{if(!dialog.open)reset();};
 el('Prompt').onclick=async()=>{
   const op=operator();
   if(!op||op.id!==owner||busy)return;
-  const text=invitation(location.href,liveId,op.start);
+  const text=invitation(location.href,liveId,op.start,guard.revision(op.d));
   try{
     await navigator.clipboard.writeText(text);
     if(owner===op.id)status('복사했습니다. GPT 또는 피클 채팅에 붙여넣으세요.');
@@ -377,7 +395,7 @@ apply.onclick=async()=>{
     const ok=await _sendTeamOfficialCommand('desk',last.plan.command,'',()=>valid(last));
     if(owner!==last.owner)return;
     clear();
-    if(ok){input.value='';status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));}
+    if(ok){sourceRev=0;input.value='';status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));}
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
   }finally{
     busy=false;

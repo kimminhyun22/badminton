@@ -1,5 +1,5 @@
 // network-first 서비스워커: PWA(홈 화면 설치본)도 항상 최신 코드를 받도록 함
-const CACHE = 'badminton-v1.10.823-field17';
+const CACHE = 'badminton-v1.10.824-field17';
 const FILES = [
   '/badminton/',
   '/badminton/index.html',
@@ -44,6 +44,7 @@ const FILES = [
   '/badminton/js/team-prediction-recap.js',
   '/badminton/functions/team-field-substitution.js',
   '/badminton/functions/team-expand.js',
+  '/badminton/functions/team-desk-guard.js',
   '/badminton/js/women-doubles.js',
   '/badminton/skill-review.html',
   '/badminton/js/skill-review-core.js',
@@ -105,12 +106,13 @@ self.addEventListener('fetch', e => {
   // Revalidate them even if the browser still considers its HTTP cache fresh.
   const revalidate = url.origin === self.location.origin &&
     (url.pathname === '/badminton/js/auto-skill.js' ||
-     (['1.10.821','1.10.822','1.10.823'].includes(url.searchParams.get('v'))&&['/badminton/js/team.js','/badminton/js/daily.js'].includes(url.pathname)) ||
+     (['1.10.821','1.10.822','1.10.823','1.10.824'].includes(url.searchParams.get('v'))&&['/badminton/js/team.js','/badminton/js/daily.js'].includes(url.pathname)) ||
      url.pathname === '/badminton/js/roster-cloud.js' || url.pathname === '/badminton/js/club-games.js' ||
      url.pathname === '/badminton/js/club-checkin.js' ||
      url.pathname === '/badminton/css/team-desk.css' ||
      url.pathname === '/badminton/css/field-ui.css' ||
      url.pathname === '/badminton/functions/team-expand.js' ||
+     url.pathname === '/badminton/functions/team-desk-guard.js' ||
      /^\/badminton\/js\/(live-view|team-desk|club-board|club-staff|board-app|board-source|club-skill-batch|club-skill-notice|team-event-ui)\.js$/.test(url.pathname));
   const networkRequest = revalidate ? new Request(e.request, { cache: 'no-cache' }) : e.request;
   e.respondWith(

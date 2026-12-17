@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="only light">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-<meta name="app-version" content="1.10.823">
+<meta name="app-version" content="1.10.824">
 <title>민턴LIVE 내 경기</title>
 <meta property="og:site_name" content="민턴라이브">
 <meta property="og:title" content="민턴라이브 내 경기">
@@ -13,20 +13,20 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="js/storage.js?v=1.10.823"></script>
-<link rel="stylesheet" href="css/live.css?v=1.10.823">
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.823">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.823">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.823">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.823">
+<script src="js/storage.js?v=1.10.824"></script>
+<link rel="stylesheet" href="css/live.css?v=1.10.824">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.824">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.824">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.824">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.824">
 
-<link rel="stylesheet" href="css/team-desk.css?v=1.10.823">
-<link rel="stylesheet" href="css/field-ui.css?v=1.10.823">
+<link rel="stylesheet" href="css/team-desk.css?v=1.10.824">
+<link rel="stylesheet" href="css/field-ui.css?v=1.10.824">
 </head>
 <body class="km-member-page km-live-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.823" alt="" width="30" height="30"><span>민턴LIVE</span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.824" alt="" width="30" height="30"><span>민턴LIVE</span></span>
     <span id="memberPageState" class="km-member-state">확인 중</span>
   </div>
 </header>
@@ -39,7 +39,7 @@
   &nbsp;·&nbsp;
   <a href="https://invite.kakao.com/tc/cH66rt8zVu" target="_blank" rel="noopener" style="color:var(--bl);text-decoration:none;">💬 카카오톡 문의</a>
   &nbsp;·&nbsp;
-  <span id="appVersion">v1.10.823</span>
+  <span id="appVersion">v1.10.824</span>
 </div>
 
 <dialog id="teamDesk" aria-labelledby="teamDeskTitle">
@@ -48,7 +48,7 @@
     <p id="teamDeskOwner"></p>
     <button type="button" id="teamDeskPrompt">GPT · 피클 연결 문구 복사</button>
     <textarea id="teamDeskCopy" aria-label="연결 문구 직접 복사" readonly hidden></textarea>
-    <p>GPT나 피클에 붙여넣고 “7번 경기 청팀이 이겼어”처럼 요청하세요. 답변의 <b>지시 확인</b> 링크를 열거나 아래에 한 줄을 입력하세요.</p>
+    <p>연결 문구를 GPT나 피클 앱에 붙여넣고 말하세요. 답변의 <b>지시 확인</b> 링크를 열거나 여기에 붙여넣으세요. 직접 한 줄 입력도 됩니다.</p>
     <input type="text" id="teamDeskInput" aria-label="팀전 지시 한 줄" placeholder="예) 7번 청팀 승" maxlength="1500" autocomplete="off" enterkeyhint="done">
     <button type="button" id="teamDeskReview">내용 확인</button>
     <section id="teamDeskMore" hidden>
@@ -69,10 +69,11 @@
     </details>
   </div>
 </dialog>
-<script src="js/member-link-state.js?v=1.10.823"></script>
-<script src="functions/team-field-substitution.js?v=1.10.823"></script>
-<script src="functions/team-expand.js?v=1.10.823"></script>
-<script src="js/live-view.js?v=1.10.823"></script>
-<script src="js/team-desk.js?v=1.10.823"></script>
+<script src="js/member-link-state.js?v=1.10.824"></script>
+<script src="functions/team-field-substitution.js?v=1.10.824"></script>
+<script src="functions/team-desk-guard.js?v=1.10.824"></script>
+<script src="functions/team-expand.js?v=1.10.824"></script>
+<script src="js/live-view.js?v=1.10.824"></script>
+<script src="js/team-desk.js?v=1.10.824"></script>
 </body>
 </html>

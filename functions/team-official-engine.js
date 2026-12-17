@@ -18,6 +18,7 @@
 const fieldSubstitution = require('./team-field-substitution');
 
 const expansion = require('./team-expand');
+const deskGuard = require('./team-desk-guard');
 const SUPPORTED_TYPES = new Set([
   'team-official-substitute',
   'team-official-result',
@@ -320,6 +321,10 @@ function applySubstitute(session, request, now, operation){
   }
   const inMember = memberByName(session, inName);
   if(!inMember)return '들어갈 선수를 명단에서 찾지 못했습니다.';
+  if(request.desk && (isAbsent(session,memberName(inMember)) ||
+     isAbsent(session,memberName(memberByName(session,outName))) !== request.desk.outAbsent)){
+    return '선수의 출전 상태가 바뀌었습니다. 대진을 다시 확인하세요.';
+  }
 
   const clash = conflictingMatch(session, inName, match.round, match.num);
   if(clash)return `${inName} 선수는 같은 라운드 ${number(clash.num, 0)}번 경기에 이미 들어가 있습니다.`;
@@ -496,6 +501,7 @@ function applyLate(session, request, now){
   const member = memberByName(session, name);
   if(!member)return '명단에서 그 선수를 찾지 못했습니다.';
   const key = attendanceKey(memberName(member));
+  if(isAbsent(session, memberName(member)) === (request.late === true))return '이미 처리한 출전 상태입니다.';
   const late = {...(session.late || {})};
   if(request.late === true){
     late[key] = {
@@ -882,9 +888,18 @@ function applyTeamOfficialRequest(rawSession, request, options = {}){
   const now = number(options.now, Date.now());
   const invalid = validate(session, request, options);
   if(invalid)return {status: 'rejected', reason: invalid, session: rawSession, result: null};
+  // Recheck inside each RTDB transaction attempt, including a retry after a race.
+  const conflict = deskGuard.check(session,request);
+  if(conflict)return {status:'rejected',reason:conflict,session:rawSession,result:null};
+  if(request.desk && (session.finishedAt || now>=number(session.expiresAt,request.desk.start+48*3600000))){
+    return {status:'rejected',reason:'종료된 경기입니다.',session:rawSession,result:null};
+  }
   const operation = {};
   const reason = runCommand(session, request, now, operation);
   if(reason)return {status: 'rejected', reason, session: rawSession, result: null};
+  // Record direct controls and the inverse of undo too, never failed requests.
+  const applied=request.type==='team-official-undo'?rawSession.officialLog.at(-1).undo:request;
+  deskGuard.mark(session,applied);
   // 대진이 바뀌었으면 지문도 함께 고쳐 둡니다(관리자가 튕기지 않도록).
   if(matchList(session).length)session.bracketKey = bracketKey(session);
   session.updatedAt = now;

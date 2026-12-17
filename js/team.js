@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.823';
+const APP_VERSION = '1.10.824';
 
 /* ═══ GLOBALS ═══ */
 const LV_LABEL={7:'S',6:'S',5:'A',4:'B',3:'C',2:'D',1:'E',0:'E'};
@@ -4708,6 +4708,11 @@ async function _teamPublishCurrent(ref,state,rolesOnly=false){
     for(const side of ['blue','red']){
       const byId=new Map((server.members[side]||[]).map(m=>[m.id,m]));
       next.members[side]=state.members[side].map(m=>({...m,isTemporaryOperator:!!byId.get(m.id)?.isTemporaryOperator}));
+    }
+    for(const [i,m] of matches.entries()){
+      if(m.win&&server.matches[i].win!==m.win){
+        TeamDeskGuard.mark(next,{type:'team-official-result',matchNum:m.num,win:m.win});
+      }
     }
     if(server.lateMode==='explicit'){next.late=server.late||null;next.party=server.party||null;}
     return next;
@@ -10559,6 +10564,8 @@ async function rsvpSetResponseStatus(memberId,status){
     const updates={};
     updates[_rsvpPath()+'/responses/'+memberId]=payload;
     if(_liveOn&&_liveId&&liveKey){
+      const effect=TeamDeskGuard.effect({type:'team-official-late',playerName:name,late:nextStatus==='late'});
+      updates['live/'+_liveId+'/deskHistory/'+effect]=firebase.database.ServerValue.TIMESTAMP;
       updates['live/'+_liveId+'/late/'+liveKey]=nextStatus==='late'
         ?{name,team:'',source:'admin-late',ts:firebase.database.ServerValue.TIMESTAMP}
         :null;
