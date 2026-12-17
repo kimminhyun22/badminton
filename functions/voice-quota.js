@@ -3,7 +3,7 @@
 // Allocate one billable attempt *before* the API call. A timeout might already
 // have been billed, so a reservation is never refunded or replayed.
 // 3,500 input + 180 output tokens at $1/$5 per million = $0.0044 per attempt.
-// 200 attempts cost at most $0.88 at these standard text rates.
+// 1,000 attempts cost at most $4.40 at these standard text rates.
 const {createHash}=require('node:crypto');
 const hash=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const dayMs=86400000,windowMs=10000;
@@ -51,7 +51,7 @@ async function reserve(db,context,utterance,now=Date.now()){
       const used=games[game]?.count||0;
       if(recent[id])reason='같은 지시를 처리 중입니다. 먼저 결과를 확인하세요.';
       else if(used>=60)reason='이 경기의 GPT 사용 한도에 도달했습니다.';
-      else if(month>=200)reason='이번 달 GPT 사용 한도에 도달했습니다.';
+      else if(month>=1000)reason='이번 달 GPT 사용 한도에 도달했습니다.';
       else if(today>=100)reason='오늘의 GPT 사용 한도에 도달했습니다.';
       else if(burst>=6||Object.values(recent).some(v=>v.who===who&&now-v.at<1000))
         reason='지시가 연달아 들어왔습니다. 잠시 후 다시 말씀하세요.';

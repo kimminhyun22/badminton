@@ -1,0 +1,93 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const test=require('node:test');
+const read=id=>fs.readFileSync('js/'+id+'.js','utf8');
+const code=read('voice-desk');
+const people=['박지영','박지연','김하늘','이민수'];
+function setup(script=code,mode='daily'){
+  class Dom{
+    constructor(){this.handlers={};this.value='';this.open=true;this.children=[];}
+    addEventListener(k,f){this.handlers[k]=f;}
+    querySelector(k){return k==='span'?label:k==='[data-voice-mic]'?mic:k==='[data-voice-choices]'?choices:info;}
+    append(v){this.children.push(v);}
+    replaceChildren(){this.children=[];}
+    setAttribute(){}focus(){}blur(){}
+  }
+  const doc=new Dom(),dialog=new Dom(),input=new Dom(),choices=new Dom(),label=new Dom(),mic=new Dom(),info=new Dom();
+  doc.createElement=()=>new Dom();
+  let scope='round1',rec;
+  const requests=[],drafts=[];
+  const ctx=vm.createContext({document:doc,addEventListener(){},setTimeout,clearTimeout,SpeechRecognition:class{
+    constructor(){rec=this;} start(){this.onstart();} abort(){}
+  }});
+  for(const src of [read('voice-intents'),read('voice-model'),script])vm.runInContext(src,ctx);
+  const desk=ctx.VoiceDesk.mount({dialog,input,mode,scope:()=>scope,names:()=>people,reset(){},
+    review:()=>drafts.push(input.value),cloud:text=>new Promise(()=>requests.push(text)),validate:()=>[]});
+  function say(...words){
+    desk.start();
+    const result=words.map(transcript=>({transcript}));result.isFinal=true;
+    rec.onresult({results:[result]});rec.onend();
+    return rec;
+  }
+  return {desk,requests,drafts,input,choices,info,say,doc,stale:()=>{scope='round2';}};
+}
+const phrase='박지연하고 김하늘 같은 편으로 예약해 줘';
+function ambiguity(script){
+  const f=setup(script);
+  f.say(phrase);
+  assert.deepEqual(f.drafts,[]);
+  assert.deepEqual(f.requests,[]);
+  assert.throws(()=>f.desk.checkInput(),/선택/);
+  assert.equal(f.desk.ask(phrase),false);
+  assert.deepEqual(f.choices.children.map(x=>x.textContent),['박지연 김하늘 예약','박지영 김하늘 예약']);
+  const button=f.choices.children[1];
+  assert.equal(button.type,'button');
+  button.onclick();button.onclick();
+  assert.deepEqual(f.drafts,['박지영 김하늘 예약']);
+  assert.match(f.info.textContent,/박지연하고/);
+  assert(f.choices.hidden);f.desk.checkInput();
+}
+test('two real-sounding names require a choice before review, including second position',()=>{
+  ambiguity(code);
+  const f=setup(code,'team');
+  f.say('3번경기김하늘대신박지영넣어줘');
+  assert.equal(f.choices.children.length,2);
+  assert.equal(f.drafts.length,0);
+});
+test('optional alternate, unknown spelling and negation',()=>{
+  const f=setup();
+  const rec=f.say('이민숙 잠깐 휴식해 줘');
+  assert.equal(rec.maxAlternatives,3);
+  assert.equal(f.choices.children[0].textContent,'이민수 휴식');
+  f.say('이민수 다시 복구해 줘','이민수 다시 복귀해 줘');
+  assert.equal(f.choices.children[0].textContent,'이민수 복귀');
+  f.say('이민수 휴식하지 마','이민수 휴식');
+  assert.equal(f.choices.children.length+f.requests.length+f.drafts.length,0);
+});
+function stale(script){
+  const f=setup(script);
+  f.say(phrase);const old=f.choices.children[0];f.stale();old.onclick();
+  assert.equal(f.drafts.length,0);
+  assert.throws(()=>f.desk.checkInput());
+}
+test('stale, hidden and edited choices cannot be replayed',()=>{
+  stale(code);
+  for(const cancel of [f=>{f.doc.hidden=true;f.doc.handlers.visibilitychange();f.doc.hidden=false;},
+     f=>{f.input.value='이민수 휴식';f.input.handlers.input();},f=>{f.stale();f.desk.check();}]){
+    const f=setup();f.say(phrase);const old=f.choices.children[0];cancel(f);old.onclick();
+    assert.equal(f.choices.children.length+f.requests.length+f.drafts.length,0);
+  }
+});
+test('complex speech chooses between similar names before a single GPT call',()=>{
+  const f=setup();
+  f.say('박지영하고 김하늘 두 사람이 같이 뛸 수 있게 한 번 붙여 줄 수 있어');
+  assert.equal(f.requests.length,0);
+  const b=f.choices.children.find(x=>x.textContent==='박지연');assert(b);b.onclick();b.onclick();
+  assert.equal(f.requests.length,1);assert.match(f.requests[0],/^박지연하고/);
+  assert.throws(()=>f.desk.checkInput());
+});
+test('mutations remove required name or session check',()=>{
+  for(const [from,to,run] of [['return distance===1;','return false;',ambiguity],['available()!==token||input.value!==text','false',stale]]){
+    assert(code.includes(from));assert.throws(()=>run(code.replace(from,to)),assert.AssertionError);
+  }
+});

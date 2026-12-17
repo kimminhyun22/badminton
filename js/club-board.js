@@ -78,11 +78,12 @@
     const b=latest?.board;
     if(!dialog.open||!b)return;
     const practice=!!standalone?.onStep;
-    const stale=document.hidden||!!failure||(!practice&&(navigator.onLine===false||Date.now()-updated>30000));
+    const stale=document.hidden||!!failure||standalone?.connected===false||(!practice&&(navigator.onLine===false||Date.now()-updated>30000));
     const label=stale?'연결 확인 중':b.ended?'경기 완료':b.paused?'일시 정지':!b.operationStarted?'운동 준비 중':b.finishMode?'운동 마무리':'진행 중';
     status.textContent=failure||label+(practice?' · 가상 대진':' · '+new Date(updated).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 확인');
     const index=stale||b.ended||b.paused||!b.operationStarted?-1:(b.next||[]).findIndex(ready);
     call.disabled=index<0;
+    if(!failure&&standalone?.onVoice)action.disabled=stale||!!b.ended;
     const m=b.next?.[index];
     const matches=m?.round&&m.court?b.next.filter(q=>q.round===m.round&&q.court&&ready(q)):m?[m]:[];
     const phrase=matches.map(q=>{
@@ -110,7 +111,7 @@
     else for(const id of [...courts].sort((a,b)=>a-b)){
       const m=active.find(m=>Number(m.court)===id);
       const label=(m?.round&&m.round!==b.round?m.round+'R ':'')+id+'코트'+(finished(m)?' 완료':'');
-      row(now,label,m,finished(m)?'cb-finished':'');
+      row(now,label+(m?.num?' · '+m.num+'번':''),m,finished(m)?'cb-finished':'');
     }
     next.replaceChildren();
     nextHeading.hidden=next.hidden=!!b.ended;
@@ -118,7 +119,7 @@
       queue.forEach((m,i)=>{
         const state=finished(m)?'완료':m.restPass?'보류':!b.paused&&b.operationStarted&&ready(m)?'준비':'대기';
         const label=(m.round&&!commonRound?m.round+'R ':'')+(m.court?m.court+'코트':(i+1)+'번');
-        row(next,label+' '+state,m,m.restPass?'cb-hold':state==='준비'?'cb-ready':'');
+        row(next,label+(m.num?' · '+m.num+'번':'')+' '+state,m,m.restPass?'cb-hold':state==='준비'?'cb-ready':'');
       });
       if(!queue.length)next.textContent=b.finishMode?'새로 배정할 경기가 없습니다.':'다음 대진을 기다리고 있습니다.';
     }
@@ -156,7 +157,7 @@
     stopVoice();
     clearInterval(watch);
     release(lock);lock=null;
-    action.remove();
+    action.remove();action.onclick=null;
     for(const part of [title,status,sub,now,next])part.replaceChildren();
     if(standalone){
       const done=standalone.onClose;
@@ -189,20 +190,34 @@
   globalThis.clubBoardView={
     render(element,data){
       if(!data?.board||data.operator||data.session)return clear();
+      if(standalone)clear();
       latest={board:data.board,clubName:data.clubName};updated=Date.now();
       element.prepend(open);
       paint();
     },
-    show(data,options){
+    show(data,options={}){
       if(!data?.board||data.operator||data.session)return clear();
       standalone=options;
       latest={board:data.board,clubName:data.clubName,gameDate:data.gameDate};
       failure='';updated=Date.now();
+      action.disabled=false;
+      action.className='';
       if(options.onStep){
         action.textContent=data.board.ended?'처음부터 연습':data.board.next?.length?'다음 라운드':'연습 마치기';
         action.onclick=options.onStep;
         head.append(action);head.append(close);
-      }else action.remove();
+      }else if(typeof options.onVoice==='function'){
+        action.className='cb-voice';
+        action.textContent='말로 지시';
+        action.onclick=()=>{
+          if(!dialog.open||standalone!==options||failure)return;
+          updateStatus();
+          if(action.disabled)return;
+          stopVoice();
+          options.onVoice();
+        };
+        if(action.nextSibling!==close){head.append(action);head.append(close);}
+      }else {action.remove();action.onclick=null;}
       if(dialog.open)paint();
       else open.onclick();
     },
@@ -213,10 +228,11 @@
       title.textContent='민턴 대진판';
       sub.textContent='';nowHeading.textContent='대진 확인 중';
       nextHeading.hidden=next.hidden=true;
+      action.className='';
       action.textContent='다시 확인';
       action.onclick=standalone.onRetry;
       head.append(action);head.append(close);
-      updateStatus();
+      updateStatus();action.disabled=false;
     },
     clear
   };

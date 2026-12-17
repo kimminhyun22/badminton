@@ -98,6 +98,7 @@ function refresh(){
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
   el('fieldCall').disabled=!!blocked;
+  el('fieldBoardMic').disabled=!!blocked;
   const line=(label,m)=>{
     const row=document.createElement('div');
     for(const t of [label,m?m.t1.join(' · '):'비어 있음',m?'대':'',m?m.t2.join(' · '):'']){
@@ -168,6 +169,12 @@ function openDesk(speaking){
 }
 el('fieldCommand').onclick=()=>openDesk(false);
 el('fieldMic').onclick=()=>openDesk(true);
+el('fieldBoardMic').onclick=()=>{
+  const state=officialTaskState();
+  if(!board.open||dialog.open||busy||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
+  window.speechSynthesis?.cancel();
+  openDesk(true);
+};
 dialog.addEventListener('close',()=>{if(!dialog.open)input.value='';});
 input.addEventListener('input',()=>{fromLink=false;el('fieldError').textContent='';});
 input.addEventListener('keydown',e=>{

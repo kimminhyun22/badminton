@@ -66,7 +66,7 @@ test('click burst cap applies within a game and per operator',async()=>{
   assert.equal(db.value.today,7);
 });
 
-test('60 per game across midnight, KST 100/day and 200/month, no late date rollback',async()=>{
+test('60 per game across midnight, KST 100/day with 200 across two days, no late date rollback',async()=>{
   const db=database();
   async function fill(key,start,n){
     for(let i=0;i<n;i++)await reserve(db,{...context,key},'지시'+i,start+2000*i);
@@ -99,13 +99,18 @@ test('60 per game across midnight, KST 100/day and 200/month, no late date rollb
 
 test('monthly count still applies below current day limit; same sentence spans midnight',async()=>{
   const db=database();
-  for(let i=0;i<200;i++){
+  for(let i=0;i<999;i++){
     const at=now+Math.floor(i/80)*day+2000*i;
-    await reserve(db,{...context,key:'게임'+(i%4)},'말'+i,at);
+    await reserve(db,{...context,key:'게임'+(i%20)},'말'+i,at);
   }
+  assert.equal(db.value.month,999);
+  const last=now+12*day+2000000;
+  const race=await Promise.allSettled(['A','B'].map(key=>reserve(db,{...context,key},ask,last)));
+  assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(race.filter(x=>x.reason?.code==='resource-exhausted'&&x.reason.message.includes('이번 달')).length,1);
   assert.equal(db.value.today,40);
-  await blocked(reserve(db,context,ask,now+3*day));
-  assert.equal(db.value.month,200);
+  await blocked(reserve(db,context,ask,now+13*day));
+  assert.equal(db.value.month,1000);
   const next=database(),midnight=Date.parse('2027-02-01T00:00:00+09:00');
   await reserve(next,context,ask,midnight-5000);
   await blocked(reserve(next,context,ask,midnight));
@@ -129,8 +134,8 @@ test('mutation checks catch missing duplicate, global and commit checks',async()
       const db=database();await run(db,context,ask,now);
       await blocked(run(db,{...context,actor:'다른임원'},ask,now+1));
     }],
-    ['month>=200','month>200',async run=>{
-      const db={ref:()=>({transaction:async fn=>({committed:!!fn({day:'2027-01-09',today:1,month:200,games:{},recent:{}})})})};
+    ['month>=1000','month>1000',async run=>{
+      const db={ref:()=>({transaction:async fn=>({committed:!!fn({day:'2027-01-09',today:1,month:1000,games:{},recent:{}})})})};
       await blocked(run(db,context,ask,now));
     }],
     ['saved?.committed!==true','false',async run=>{

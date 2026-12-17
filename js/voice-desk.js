@@ -11,7 +11,7 @@ function failure(code){
 }
 function listen(env,{valid,heard,notice,finished}){
   const Engine=env.SpeechRecognition||env.webkitSpeechRecognition;
-  let rec,ended=false,timer,words='';
+  let rec,ended=false,timer,words='',alts=[];
   const finish=(message='',deliver=false)=>{
     if(ended)return;
     ended=true;
@@ -21,7 +21,7 @@ function listen(env,{valid,heard,notice,finished}){
     if(!valid())return;
     if(message)notice(message);
     else if(deliver){
-      if(words.trim())heard(words.trim());
+      if(words.trim())heard(words.trim(),alts);
       else notice(failure('no-speech'));
     }
   };
@@ -33,18 +33,25 @@ function listen(env,{valid,heard,notice,finished}){
     rec.lang='ko-KR';
     rec.continuous=false;
     rec.interimResults=true;
-    rec.maxAlternatives=1;
+    try{rec.maxAlternatives=3;}catch{}
     rec.onstart=()=>{if(!ended&&valid())notice('듣고 있어요. 한 가지씩 말씀하세요.');};
     rec.onresult=e=>{
       if(ended)return;
       if(!valid())return cancel();
-      const finals=[],partial=[];
+      const finals=[],partial=[],variants=[];
       for(let i=0;i<e.results.length;i++){
         const r=e.results[i],s=(r[0]?.transcript||'').trim();
+        if(s&&r.isFinal){
+          for(let k=1;k<Math.min(3,r.length||1);k++){
+            const v=r[k]?.transcript?.trim();
+            if(v&&v!==s&&variants.length<6)variants.push([finals.length,v]);
+          }
+        }
         if(s)(r.isFinal?finals:partial).push(s);
       }
       words=finals.join(' ');
       if(partial.length)words='';
+      alts=variants.map(([pos,v])=>finals.map((x,j)=>j===pos?v:x).join(' '));
       notice([...finals,...partial].join(' ')||'듣고 있어요…');
     };
     rec.onerror=e=>finish(failure(e.error));
@@ -103,10 +110,63 @@ function unavailable(error){
     default:return 'GPT에 연결할 수 없습니다. 간편 지시를 이용하세요.';
   }
 }
+// A single Korean sound can turn one participant into another. Only offer
+// explicit choices. Never substitute a similar name or approve a command here.
+function nearName(a,b){
+  if(a===b||a.length!==b.length||!/^([가-힣]){3,4}$/.test(a)||!/^[가-힣]+$/.test(b))return false;
+  let distance=0;
+  for(let i=0;i<a.length;i++){
+    const x=a.charCodeAt(i)-44032,y=b.charCodeAt(i)-44032;
+    distance+=(Math.floor(x/588)!==Math.floor(y/588))+(Math.floor(x/28)%21!==Math.floor(y/28)%21)+(x%28!==y%28);
+  }
+  return distance===1;
+}
+function voiceOptions(text,alternatives,mode,roster){
+  const choices=new Map(),names=[...new Set(roster.filter(n=>typeof n==='string'&&n))];
+  const raw=compact(text);
+  if(/하지|말고|아니|금지|못|않|취소하지|오면|나중|거든|아직|안왔|내일|빼지|말아|말자|취소해|제외하지|[?？]/.test(raw))return [];
+  function option(t){
+    try{
+      const line=decode(t,mode,roster).line;
+      if(line&&!choices.has(line))choices.set(line,t);
+    }catch{}
+  }
+  option(text);
+  const primary=choices.size>0;
+  // Offer only a roster-backed spelling correction for unknown names.
+  // Never infer an action from unrelated background conversation.
+  const hasName=names.some(n=>raw.includes(compact(n)));
+  for(const v of alternatives){
+    if(v.length>180||!canAsk(v,mode,roster))continue;
+    if(primary||hasName&&names.some(n=>raw.includes(compact(n))&&compact(v).includes(compact(n))))option(v);
+  }
+  // Check every name position, including the second player in a swap.
+  // A correction is usable only if the whole sentence can be parsed again.
+  const original=text.normalize('NFC');
+  const tokens=original.matchAll(/(?=([가-힣](?:\s*[가-힣]){2,3}))/g);
+  const byName=new Set(names);
+  for(const token of tokens){
+    const spelling=compact(token[1]);
+    for(const n of names){
+      if(!/^[가-힣]{3,4}$/.test(n)||raw.includes(n))continue;
+      const heard=spelling.slice(0,n.length);
+      if(!nearName(heard,n)||primary&&!byName.has(heard))continue;
+      const part=token[1].match(new RegExp('^'+heard.split('').join('\\s*')))[0];
+      const changed=original.slice(0,token.index)+n+original.slice(token.index+part.length);
+      option(changed);
+    }
+  }
+  return choices.size>(primary?1:0)?Array.from(choices,([line,sentence])=>({line,sentence})):[];
+}
 function mount({dialog,input,mode,scope,names,reset,review,cloud,validate}){
   const btn=dialog.querySelector('[data-voice-mic]'),info=dialog.querySelector('[data-voice-status]');
   const label=btn.querySelector('span');
-  let active=null,pending=null;
+  const picker=dialog.querySelector('[data-voice-choices]');
+  let active=null,pending=null,picking=null;
+  function dismissChoices(){
+    picking=null;
+    if(picker?.replaceChildren){picker.replaceChildren();picker.hidden=true;}
+  }
   let refused='',spoken=null;
   const tell=msg=>{info.textContent=msg;};
   const paint=on=>{
@@ -114,7 +174,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate}){
     label.textContent=on?'듣기 취소':'말로 지시';
   };
   const cancel=()=>{
-    refused='';spoken=null;pending=null;
+    dismissChoices();refused='';spoken=null;pending=null;
     const old=active;
     active=null;
     old?.stop?.();
@@ -128,17 +188,17 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate}){
     return res.line;
   }
   function decline(message){
-    pending=null;spoken=null;refused=input.value;
+    dismissChoices();pending=null;spoken=null;refused=input.value;
     tell(message);
   }
   function ask(text){
-    if(!cloud||!validate||active||pending||refused||spoken||!canAsk(text,mode,names()))return false;
+    if(!cloud||!validate||active||pending||picking||refused||spoken||!canAsk(text,mode,names()))return false;
     const token=available();
     if(!token)return false;
     const ticket={token,value:input.value};
     pending=ticket;
     const valid=()=>pending===ticket&&available()===token&&input.value===ticket.value;
-    tell('GPT가 요청을 확인하고 있습니다…');
+    tell('GPT 확인 중 · “'+text+'”');
     const stale='경기 상태가 바뀌었습니다. 다시 말씀하세요.';
     (async()=>{
       let reply;
@@ -166,6 +226,62 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate}){
     })();
     return true;
   }
+  // For a cloud interpretation, ask about confusable roster names before
+  // sending the sentence. Keep the complete instruction, including any locks.
+  function uncertain(text,roster){
+    const found=[];
+    const unique=[...new Set(roster.filter(n=>typeof n==='string'&&/^[가-힣]{3,4}$/.test(n)))];
+    for(const name of unique){
+      const rx=new RegExp(name.split('').join('\\s*'));
+      if(!rx.test(text))continue;
+      const peers=unique.filter(n=>nearName(n,name)&&!compact(text).includes(n));
+      if(!peers.length)continue;
+      if(found.length)return null;
+      for(const n of [name,...peers])found.push({line:n,sentence:text.replace(rx,n),target:name});
+    }
+    return found;
+  }
+  function hear(text,alts,token,chosen=false){
+    input.value=text;
+    const roster=names();
+    let options=chosen?[]:voiceOptions(text,alts,mode,roster);
+    if(!chosen&&!options.length&&canAsk(text,mode,roster)){
+      let local;
+      try{local=decode(text,mode,roster);}catch{}
+      if(!local)options=uncertain(text,roster);
+      if(!options){decline('비슷한 이름이 여러 명입니다. 입력칸에서 이름을 확인해 주세요.');return;}
+    }
+    if(options.length){
+      if(!picker?.replaceChildren||options.length>5){decline('이름과 지시를 다시 말씀하거나 직접 입력하세요.');return;}
+      const task={token,text};
+      picking=task;
+      tell('들은 말 · “'+text+'”\n맞는 내용을 선택하세요.');
+      picker.hidden=false;
+      for(const {line,sentence,target} of options){
+        const choice=document.createElement('button');
+        choice.type='button';choice.textContent=line;
+        choice.onclick=()=>{
+          if(picking!==task)return;
+          if(available()!==token||input.value!==text){decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');return;}
+          dismissChoices();
+          if(target){hear(sentence,[],token,true);return;}
+          try{
+            if(decode(sentence,mode,names()).line!==line)throw Error('이름을 다시 확인하세요.');
+            input.value=line;spoken={token,line};
+            tell('들은 말 · “'+text+'”\n선택한 내용과 선수를 확인하세요.');
+            review();
+          }catch(e){decline(e.message);}
+        };
+        picker.append(choice);
+      }
+      return;
+    }
+    try{input.value=translate(text);}
+    catch(e){if(!ask(text)){decline(e.message);input.focus();}return;}
+    spoken={token,line:input.value};
+    if(!info.textContent.startsWith('AI 제안'))tell('들은 말 · “'+text+'”');
+    try{review();}catch(e){decline(e.message);}
+  }
   function start(){
     if(active){cancel();return;}
     const token=available();
@@ -181,15 +297,11 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate}){
       valid:()=>available()===token,
       notice:tell,
       finished(){if(active===session){active=null;paint(false);}},
-      heard(text){
+      heard(text,alts){
         if(text.length>Math.min(input.maxLength>0?input.maxLength:180,180)){
           tell('지시가 너무 깁니다. 한 가지씩 말씀하세요.');return;
         }
-        input.value=text;
-        try{input.value=translate(text);}
-        catch(e){if(!ask(text)){decline(e.message);input.focus();}return;}
-        spoken={token,line:input.value};
-        try{review();}catch(e){decline(e.message);input.focus();}
+        hear(text,alts,token);
       }
     });
   }
@@ -200,19 +312,21 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate}){
   dialog.addEventListener('click',e=>{if(active&&!btn.contains(e.target))cancel();},true);
   function hide(){
     if(active)cancel();
-    if(pending||spoken?.draft){decline('화면이 전환됐습니다. 다시 말씀하세요.');reset();}
+    if(picking||pending||spoken?.draft){decline('화면이 전환됐습니다. 다시 말씀하세요.');reset();}
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
   root.addEventListener('pagehide',hide);
   return {start,cancel,translate,ask,draft:()=>spoken?.draft,checkInput(){
+    if(picking)throw Error('먼저 인식된 내용을 선택하세요.');
     if(pending)throw Error('GPT가 요청을 확인하고 있습니다.');
     if(spoken&&(input.value!==spoken.line||available()!==spoken.token))throw Error('대진 또는 선수 상태가 바뀌었습니다. 다시 말씀하세요.');
     if(refused&&refused===input.value)throw Error('이름과 요청을 고치거나 다시 말씀하세요.');
   },check(){
     if(active&&available()!==active.token){cancel();tell('경기 상태가 바뀌었습니다. 다시 말씀하세요.');}
+    if(picking&&available()!==picking.token)decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
     if(pending&&available()!==pending.token)decline('경기 상태가 바뀌었습니다. 다시 말씀하세요.');
   },listening:()=>!!(active||pending)};
 }
-const api={listen,mount,decode,failure};
+const api={listen,mount,decode,failure,voiceOptions};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.VoiceDesk=api;
 })(typeof globalThis==='object'?globalThis:this);

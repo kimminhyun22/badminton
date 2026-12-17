@@ -150,7 +150,24 @@ function plan(line,ctx){
     command:{type:'team-official-substitute',matchNum:cmd.num,outName:out.n,inName:incoming.n,
       allowCrossTeam:!!c.crossTeam,allowStarted:underway,expectedT1:[...m.t1],expectedT2:[...m.t2]}};
 }
-if(typeof module==='object'&&module.exports){module.exports={parse,plan,readDraft,invitation,changes};return;}
+// Project the live overview into the public board format. No roster, login
+// or grant data is handed to the display. Finished matches do not block calls.
+function boardData(d,round,late){
+  const matches=(d.matches||[]).filter(m=>m?.round&&m.court).map(m=>({
+    round:Number(m.round),court:Number(m.court),num:Number(m.num),done:!!(m.win||m.voided),
+    t1:(m.t1||[]).slice(0,2),t2:(m.t2||[]).slice(0,2)
+  })).sort((a,b)=>a.round-b.round||a.court-b.court);
+  const active=matches.filter(m=>m.round===round);
+  const playing=new Set(active.filter(m=>!m.done).flatMap(m=>[...m.t1,...m.t2]));
+  const up=matches.find(m=>!m.done&&m.round!==round)?.round;
+  const next=matches.filter(m=>m.round===up).map(m=>({...m,
+    ready:!m.done&&[...m.t1,...m.t2].every(n=>n&&!playing.has(n)&&!late(n))}));
+  return {clubName:d.title||'청홍전',board:{round,active,next,
+    courts:Math.max(Number(d.courts)||1,...matches.map(m=>m.court)),
+    pointSystem:d.pointSystem,gamesPerPlayer:d.gamesPerPlayer,
+    completed:matches.filter(m=>m.done).length,operationStarted:true,paused:!!d.paused,ended:!round}};
+}
+if(typeof module==='object'&&module.exports){module.exports={parse,plan,readDraft,invitation,changes,boardData};return;}
 
 const el=s=>document.getElementById('teamDesk'+s);
 const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
@@ -386,10 +403,61 @@ function open(op,draft){
   input.value=draft.line;
   review();
 }
+let boardOwner='',boardTimer,connected=false;
+function forgetBoard(){
+  boardOwner='';
+  clearInterval(boardTimer);
+}
+function closeBoard(){
+  if(!boardOwner)return;
+  forgetBoard();
+  window.clubBoardView.clear();
+}
+function paintBoard(op){
+  if(!boardOwner)return;
+  if(boardOwner!==op?.id||!el('Board'))return closeBoard();
+  const {currentRound}=_teamOfficialOverviewData(op.d);
+  const id=boardOwner;
+  window.clubBoardView.show(boardData(op.d,currentRound,_lateOn),{
+    connected,onClose:forgetBoard,
+    onVoice:voice?()=>{
+      if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
+      // Keep the user gesture alive for iOS and stack the review above the board.
+      el('Mic')?.click();
+    }:undefined
+  });
+}
+function openBoard(){
+  const op=operator();
+  if(!op||dialog.open||busy||boardOwner||!el('Board'))return;
+  boardOwner=op.id;
+  paintBoard(op);
+  boardTimer=setInterval(()=>{
+    const current=operator();
+    if(!current||current.id!==boardOwner)return refresh();
+    if(!document.hidden)paintBoard(current);
+  },10000);
+}
+function connection(value){
+  connected=value;
+  if(!value&&dialog.open&&boardOwner){dialog.close();reset();}
+  paintBoard(operator());
+}
+if(typeof liveDb!=='undefined'&&liveDb&&window.clubBoardView){
+  liveDb.ref('.info/connected').on('value',s=>connection(s.val()===true),()=>connection(false));
+}
+window.addEventListener('offline',()=>connection(false));
+window.addEventListener('pagehide',()=>{
+  closeBoard();
+  if(dialog.open){dialog.close();reset();}
+});
+window.addEventListener('pageshow',()=>refresh());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 function refresh(){
   const op=operator(),d=window._lastLiveData,head=root.querySelector('.team-official-overview-head');
   if(dialog.open&&(!op||op.id!==owner||!head)){dialog.close();reset();}
   if(!op||!head){
+    closeBoard();
     el('Entry')?.remove();
     if(d&&_viewerInfo(d))queued=null;
     return;
@@ -413,8 +481,17 @@ function refresh(){
       mic.onclick=()=>{if(!busy&&operator()){open(operator());voice.start();}};
       entry.append(mic);
     }
+    if(window.clubBoardView){
+      const board=document.createElement('button');
+      board.type='button';board.id='teamDeskBoard';board.textContent='대진판';
+      board.setAttribute('aria-haspopup','dialog');
+      board.setAttribute('aria-controls','clubPublicBoard');
+      board.onclick=openBoard;
+      entry.append(board);
+    }
     head.after(entry);
   }
+  paintBoard(op);
   voice?.check();
   showChanges(op);
   if(follow&&!busy&&dialog.open){
