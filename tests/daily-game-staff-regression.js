@@ -47,7 +47,7 @@ function database(){
   return {ref,data};
 }
 
-async function fixture({delegated=true,official=false}={}){
+async function fixture({delegated=true,official=false,beforeCreate}={}){
   let now=midnight-60000;
   const db=database(),secret=hex(32);
   process.env.DAILY_CLUB_GAME_ALLOWED=[clubId,otherId].map(hash).join(',');
@@ -56,7 +56,7 @@ async function fixture({delegated=true,official=false}={}){
     email:'hidden@example.test',phone:'private-phone',isClubOfficial:official&&i===14
   }));
   members.push({...members[0],name:'가명탈퇴',memberId:'withdrawn',membershipStatus:'withdrawn',isClubOfficial:true});
-  const doc={owner:owner.uid,revision:1,club:{name:'가상클럽',members}};
+  const doc={owner:owner.uid,revision:1,club:{id:'club-test',name:'가상클럽',members}};
   for(const id of [clubId,otherId])db.ref('clubRosters/'+id).set(doc);
   db.ref('rosterAccounts/owner').set({[clubId]:true,[otherId]:true});
   const call=(action,data={},user=null)=>handle(db,user,{action,...data},secret,now);
@@ -70,6 +70,7 @@ async function fixture({delegated=true,official=false}={}){
     dayPass={passId:pass.passId,device:hex(32)};
     await call('dayAccept',{clubId,...dayPass,token:pass.token});
   }
+  if(beforeCreate)await beforeCreate(db,doc,now);
   const hostAuth=delegated?null:owner,hostCred=delegated?{dayPass}:{};
   const {gameId}=await call('create',{clubId,courts:1,...hostCred},hostAuth);
   const game=(action,data={},user=null)=>call(action,{gameId,...data},user);
@@ -96,6 +97,78 @@ const setup=session=>({type:'official-roster-setup',operationId:'staff_setup_dem
   candidateKeys:session.arrivalCandidates.slice(0,12).map(m=>m.candidateKey),status:'wait'});
 const start={type:'official-operation-start',operationId:'staff_start_demo01'};
 const settings={type:'official-settings-update',operationId:'staff_settings01',expectedCourts:1,courts:2};
+
+test('하루 위임 후 저장한 명부 점수로 비로그인 생성·편성·지각자 등록을 처리한다',async()=>{
+  // Eight starters cover both automatic courtside and waiting assignments.
+  // The ninth member arrives later. One unrated woman uses the 50s C baseline.
+  const scores=[0,-.7,.138,.238,.338,.438,.538,undefined,-.3,.6,.7,.8,.9,1,1.1,1.2,undefined];
+  const f=await fixture({async beforeCreate(db,doc,now){
+    const club=structuredClone(doc.club);
+    club.members.forEach(p=>Object.assign(p,{gender:'여',ageGroup:'50대',grade:'C',level:3}));
+    const items=club.members.flatMap((m,i)=>Number.isFinite(scores[i])
+      ?[{id:'p'+i,original:m,step:0,skillRating:scores[i]}]:[]);
+    const saved=require('../js/club-skill-batch').prepare({clubs:[club]},club.id,items,'review1','batch1',now);
+    await require('../functions/roster-cloud').handle(db,owner,{action:'save',id:clubId,
+      club:saved.state.clubs[0],revision:1,operationId:'staff_rating_save'},now);
+  }});
+  const original=structuredClone(f.db.data.clubRosters[clubId]);
+  assert.equal(f.room().game.revision,2,'생성 시점의 서버 명부 사용');
+  const expected=new Map(scores.map((score,i)=>['member'+i,score]));
+  const verify=p=>{
+    assert(expected.has(p.memberId));
+    assert.equal(p.skillRating,expected.get(p.memberId),p.name);
+  };
+  const candidates=f.host.session.arrivalCandidates;
+  assert.equal(candidates.length,17);
+  candidates.forEach(verify);
+  const {token}=await f.save();
+  const phone=await f.join(token,f.keys[0]);
+  privateFields([f.host,phone.initial],'skillReview','batch1','private-phone');
+  const send=async command=>{
+    const {receipt,session}=await phone.send(command);
+    assert.equal(receipt.status,'applied',receipt.reason);
+    session.players.forEach(verify);
+    return session;
+  };
+  const registered=await send({...setup(f.host.session),candidateKeys:candidates.slice(0,8).map(c=>c.candidateKey),
+    level:99,skillRating:99});
+  assert.equal(registered.players.length,8);
+  const started=await send(start);
+  assert.equal(started.event.active.length,1,'첫 코트 배정');
+  assert.equal(started.event.next.length,1,'두 번째 대기 경기 배정');
+  const games=[started.event.active[0].autoHandoffQueue,started.event.next[0]];
+  assert.equal(new Set(games.flatMap(g=>g.playerIds)).size,8);
+  const levels=new Map(started.players.map(p=>[p.id,expected.get(p.memberId)??1.3]));
+  for(const game of games){
+    for(const [ids,value] of [[game.t1Ids,game.team1Level],[game.t2Ids,game.team2Level]]){
+      const total=ids.reduce((sum,id)=>sum+levels.get(id),0);
+      assert.equal(value,Math.round(total*10)/10,'최종 점수를 합산한 뒤 한 번만 반올림');
+    }
+  }
+  const late=candidates[8];
+  const add={type:'official-player-add',operationId:'staff_rating_late',playerId:'late_player',
+    candidateKey:late.candidateKey,memberId:late.memberId,expectedName:late.name,level:99,skillRating:99};
+  const added=(await send(add)).players.find(p=>p.id===add.playerId);
+  assert.equal(added.skillRating,-.3,'요청자가 보낸 임의 점수 무시');
+  assert.equal(added.level,late.level);
+  const cancelled=await send({type:'official-player-add-cancel',operationId:'staff_rating_cancel',
+    playerId:added.id,expectedStatus:added.status,expectedGames:0,expectedLastStatusAt:added.lastStatusAt,
+    expectedLiveAddedAt:added.liveAddedAt,expectedLiveAddedOperationId:added.liveAddedOperationId});
+  const back=cancelled.players.find(p=>p.id===added.id);
+  assert.equal(back.status,'planned');
+  const returned=await send({type:'official-player-arrival',operationId:'staff_rating_return',
+    playerId:back.id,candidateKey:'player:'+back.id,expectedStatus:'planned',expectedLastStatusAt:back.lastStatusAt});
+  assert.equal(returned.players.find(p=>p.id===back.id).skillRating,-.3);
+  const pad=await f.game('view');
+  assert(!pad.operator&&pad.board&&!pad.session);
+  privateFields([pad,await f.names(token)],'skillRating','team1Level','team2Level','skillReview','memberId','arrivalCandidates');
+  await f.manage('dayRevoke',{passId:f.dayPass.passId});
+  await denied(f.primary('view'));
+  await denied(phone.view());
+  await denied(phone.send(add));
+  assert.deepEqual(await f.game('view'),pad);
+  assert.deepEqual(f.db.data.clubRosters[clubId],original);
+});
 
 test('임원 표시가 없는 명부에서도 두 휴대폰이 각자 이름으로 운영하고 회원 패드는 대진만 본다',async()=>{
   const f=await fixture();

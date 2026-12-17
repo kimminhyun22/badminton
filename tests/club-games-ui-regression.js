@@ -215,12 +215,13 @@ async function invitations(){
   assert(!deniedDay.button('위임 링크 만들기'));
   const member={name:'가상임원',key:'2'.repeat(64),official:true};
   const issuedPass={passId:'f'.repeat(32),token:'d'.repeat(64),date:today,name:member.name};
-  let passes=[];
+  let passes=[],checked=0;
   const dayOwner=await page({href:dayUrl,handler:req=>{
     if(req.action==='list')return {clubs:[granted,{...owned,clubId}]};
     assert.equal(req.clubId,clubId);
     if(req.action==='dayList')return {today,members:[member],passes};
     if(req.action==='dayIssue'){
+      assert.equal(checked,1);
       assert.equal(req.date,today);assert.equal(req.memberKey,member.key);
       assert.match(req.issueId,/^[a-f0-9]{32}$/);
       passes=[issuedPass];return issuedPass;
@@ -229,6 +230,7 @@ async function invitations(){
     assert.equal(req.passId,issuedPass.passId);
     passes=[];return {ok:true};
   }});
+  dayOwner.window.prepareSharedScores=async(uid,id)=>{assert.equal(uid,first.uid);assert.equal(id,clubId);checked++;};
   assert(dayOwner.button('위임 링크 만들기').disabled);
   assert(!dayOwner.button('임원 승인')&&!dayOwner.button('오늘 게임 생성'));
   const who=dayOwner.all('select')[0];who.value=member.key;who.onchange();
@@ -248,6 +250,13 @@ async function invitations(){
   await dayOwner.click('위임 회수');assert.equal(passes.length,1);
   dayOwner.window.reject=false;
   await dayOwner.click('위임 회수');assert.equal(passes.length,0);
+  assert.equal(checked,1,'revoking a pass must never require a roster write');
+  const blocked=await page({href:dayUrl,handler:req=>req.action==='list'?{clubs:[{...owned,clubId}]}:{today,members:[member],passes:[]}});
+  blocked.window.prepareSharedScores=async()=>{throw Error('conflict');};
+  const sel=blocked.all('select')[0];sel.value=member.key;sel.onchange();
+  await blocked.click('위임 링크 만들기');
+  assert(!actions(blocked).includes('dayIssue'));
+  assert.match(blocked.text(),/공유 명부 저장 상태/);
   await expiredShare.onclick();
   assert.equal(dayOwner.copies.length,1);
   assert(!dayOwner.button('링크 복사'));

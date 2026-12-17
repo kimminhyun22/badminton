@@ -33,18 +33,40 @@
     if(source.name.trim()!==target.name.trim()||to.size&&![...from.keys()].some(n=>to.has(n)))throw Error('같은 클럽인지 확인하세요.');
     const club={...clone(target),...clone(source)};
     club.id=target.id;
+    const batch=typeof require==='function'&&typeof module==='object'&&module.exports?require('./club-skill-batch'):globalThis.window?.KokSkillBatch;
+    const keys=new Map();
     for(const m of club.members){
       const old=to.get(m.name.trim());
       if(m.membershipStatus==='withdrawn')m.isClubOfficial=false;
       if(!old)continue;
+      const srcKey=batch?.sourceKey?.(m),record=batch?.currentSource(source,m);
+      const prior=batch?.currentSource(target,old);
       if(old.memberId)m.memberId=old.memberId;
       if(old.id)m.id=old.id;
+      const destKey=batch?.sourceKey?.(m);
+      if(record&&srcKey!==destKey)keys.set(srcKey,destKey);
       if(receive){
         // A transferred roster may have locally assigned officers.
         m.isClubOfficial=m.membershipStatus!=='withdrawn'&&old.membershipStatus!=='withdrawn'&&!!old.isClubOfficial;
-      }else if(!Number.isFinite(m.skillRating)&&Number.isFinite(old.skillRating)){
+      }else if((!Number.isFinite(m.skillRating)&&Number.isFinite(old.skillRating)&&!record?.undone)||
+          (prior?.appliedAt||0)>(record?.appliedAt||0)){
+        delete m.skillRating;
+        if(prior&&destKey){
+          club.skillReview??={};
+          club.skillReview.sources??={};
+          club.skillReview.sources[destKey]=clone(prior);
+          keys.delete(srcKey);
+        }
         for(const k of Object.keys(old))if(k.startsWith('skill'))m[k]=clone(old[k]);
         m.level=rosterSkillLevel(m);
+      }
+    }
+    if(keys.size){
+      const src=source.skillReview.sources,out=club.skillReview.sources;
+      for(const k of keys.keys())delete out[k];
+      for(const [before,after] of keys)out[after]=clone(src[before]);
+      for(const e of club.skillReview.latest?.entries||[]){
+        if(keys.has(e.sourceKey))e.sourceKey=keys.get(e.sourceKey);
       }
     }
     for(const [name,m] of to){
@@ -133,6 +155,8 @@
     }
   }
   let auth,authApi,call,user,busy=false,ready=false,dialog,message='서버 연결 준비 중',lastAttempt=0;
+  let finishAuth;
+  const firstAuth=new Promise(resolve=>{finishAuth=resolve;});
   startClubGames();
   const read=()=>JSON.parse(localStorage.getItem(KEY)||'{"clubs":[]}');
   const state=()=>JSON.parse(localStorage.getItem(PREFIX+user.uid)||'{}');
@@ -180,8 +204,7 @@
   function ensure(uid){
     if(!uid||uid!==user?.uid||'currentUser' in auth&&auth.currentUser?.uid!==uid)throw Error('계정이 변경됐습니다. 다시 연결하세요.');
   }
-  // Read only, scoped to this signed-in account. No polling and no changes
-  // to the binding or the membership state of an unlinked device roster.
+  // The match input snapshot never grants access or changes membership.
   function ratingSource(){
     let initial,finish,epoch=0,pending=null,cache=null,checked=0,failed=false;
     initial=new Promise(resolve=>{finish=resolve;});
@@ -202,6 +225,9 @@
         ensure(uid);
         if(!Array.isArray(result?.clubs))throw Error('명부 응답 오류');
         cache={uid,docs:result.clubs};failed=false;checked=Date.now();
+        // The roster also has to work offline. This writes only the verified
+        // owner's score fields, never the match, a role or a membership list.
+        try{rememberScores(uid,result.clubs);}catch{status('기기 명부 저장 대기 · 서버 점수로 편성');}
       }).catch(()=>{
         if(version===epoch){cache=null;failed=true;}
       }).finally(()=>{if(version===epoch)pending=null;});
@@ -220,6 +246,103 @@
     return reset;
   }
   const resetRatings=window.KokAutoSkill?ratingSource():()=>{};
+  function rememberScores(uid,docs){
+    if(!window.KokAutoSkill?.mergeRatings||!window.KokSkillBatch?.sourceKey||typeof editing!=='function'||editing())return;
+    ensure(uid);
+    const before=read(),bindings=state(),data=clone(before);
+    let changed=false;
+    for(const [i,c] of data.clubs.entries()){
+      if(bindings[c.id]||!c.members?.length)continue;
+      const matches=docs.filter(d=>d.owner===uid&&d.club?.name===c.name&&
+        (d.club.id===c.id||Array.isArray(d.club.skillRosterAliases)&&d.club.skillRosterAliases.includes(c.id)));
+      if(matches.length!==1||Object.values(bindings).some(b=>b.id===matches[0].id))continue;
+      const merged=window.KokAutoSkill.mergeRatings(c,matches[0],uid);
+      if(merged){data.clubs[i]=merged;changed=true;}
+    }
+    if(!changed||!same(read(),before)||!same(state(),bindings))return;
+    ensure(uid);
+    localStorage.setItem('minton_before_skill_merge_v1',JSON.stringify(before));
+    localStorage.setItem(KEY,JSON.stringify(data));
+    if(same(data,read()))refreshLocal();
+  }
+  // The host must finish saving the selected club before giving away a
+  // creation link. A receiver or unrelated device never becomes a source.
+  async function sharedScores(uid,docId,localIds){
+    ensure(uid);
+    return locked(async()=>{
+      ensure(uid);
+      const before=read(),bindings=state(),wanted=c=>!localIds||localIds.includes(c.id);
+      const docs=docId?[await call({action:'read',id:docId})]:(await call({action:'list'})).clubs;
+      const check=()=>{
+        ensure(uid);
+        if(!same(before,read())||!same(bindings,state()))throw Error('명부가 변경됐습니다. 다시 확인하세요.');
+      };
+      check();
+      for(const doc of docs){
+        if(doc.owner!==uid){if(docId)throw Error('명부 소유자를 확인하세요.');continue;}
+        const linked=Object.entries(bindings).filter(([,b])=>b.id===doc.id);
+        if(linked.length){
+          for(const [key,b] of linked){
+            const c=before.clubs.find(v=>v.id===key);
+            if(!c||!wanted(c)||b.mode==='receive')continue;
+            if(b.revision!==doc.revision||plan(c,b)!=='clean')throw Error('공유 명부에 저장할 변경사항이 남아 있습니다.');
+          }
+          continue;
+        }
+        const candidates=before.clubs.filter(c=>wanted(c)&&!bindings[c.id]&&c.name===doc.club.name&&
+          (c.id===doc.club.id||Array.isArray(doc.club.skillRosterAliases)&&doc.club.skillRosterAliases.includes(c.id)));
+        if(candidates.length!==1)continue;
+        const club=window.KokAutoSkill?.mergeRatings(candidates[0],doc,uid,true);
+        if(!club)continue;
+        check();
+        const saved=await call({action:'save',id:doc.id,revision:doc.revision,operationId:id(),club});
+        check();
+        if(saved.id!==doc.id||saved.owner!==uid||saved.revision!==doc.revision+1||
+           !same(saved.club.members,club.members))throw Error('명부 점수 저장을 확인해 주세요.');
+        Object.assign(doc,saved);
+      }
+      rememberScores(uid,docs);
+      return docs;
+    });
+  }
+  window.prepareSharedScores=async (uid,docId)=>{
+    if(!ready)await firstAuth;
+    if(!ready||!uid||!docId)throw Error('명부 연결을 확인해 주세요.');
+    ensure(uid);
+    lastAttempt=0;
+    await sync();
+    return (await sharedScores(uid,docId))[0];
+  };
+  // The existing full-roster sync remains authoritative on linked devices.
+  // A score-only alias has no right to add, remove or reclassify a member.
+  window.saveReviewedScores=async localIds=>{
+    if(!localIds?.length)return;
+    if(!ready)await firstAuth;
+    resetRatings();
+    try{
+      if(!user||!ready)throw Error('로그인 필요');
+      const uid=user.uid;
+      lastAttempt=0;
+      await sync();
+      const docs=await sharedScores(uid,null,localIds);
+      const bindings=state(),local=read();
+      const verified=localIds.every(key=>{
+        const b=bindings[key],c=local.clubs.find(x=>x.id===key);
+        if(!c||b?.mode==='receive')return false;
+        const doc=docs.find(d=>d.owner===uid&&(b?b.id===d.id:
+          d.club.name===c.name&&(d.club.id===key||Array.isArray(d.club.skillRosterAliases)&&d.club.skillRosterAliases.includes(key))));
+        if(!doc)return false;
+        return c.members.filter(m=>m.membershipStatus!=='withdrawn'&&window.KokSkillBatch.currentSource(c,m))
+          .every(m=>{
+            const matches=doc.club.members.filter(x=>x.name===m.name&&x.membershipStatus!=='withdrawn');
+            return matches.length===1&&(m.skillRating??null)===(matches[0].skillRating??null);
+          });
+      });
+      if(!verified)throw Error('공유 명부 미확인');
+      resetRatings();
+      status('공유 명부 점수 저장 확인');
+    }catch{status('이 기기에 저장됨 · 공유 명부 점수 확인 필요');}
+  };
   function storeClub(doc,club,before,mode,uid){
     ensure(uid);
     const data=read(),s=state();
@@ -353,6 +476,8 @@
     const row=document.createElement('section');dialog.append(row);
     const title=document.createElement('h3');
     title.textContent='서버 · '+doc.club.name+' · '+doc.club.members.length+'명';row.append(title);
+    const active=doc.club.members.filter(m=>m.membershipStatus!=='withdrawn'),rated=active.filter(m=>Number.isFinite(m.skillRating)).length;
+    note(row,'밸런스게임 '+rated+'명 · 기본 '+(active.length-rated)+'명');
     note(row,counts(doc.club)+' · 버전 '+doc.revision+' · '+new Date(doc.updatedAt).toLocaleString('ko-KR'));
     const matches=local.clubs.filter(c=>c.name.trim()===doc.club.name.trim()||c.id===doc.club.id||s[c.id]?.id===doc.id);
     const c=matches[0],b=c&&s[c.id];
@@ -424,6 +549,7 @@
     if(!dialog.open||!header.isConnected)return;
     ensure(uid);
     msg.dataset.rosterCloudStatus='';msg.textContent=message;
+    rememberScores(uid,remote);
     const local=read(),s=state();
     const hasRemote=c=>remote.some(d=>d.club.name.trim()===c.name.trim()||d.club.id===c.id);
     if(remote.length)note(dialog,'운영용 기기는 자동 수신을 선택하세요. 앱을 열거나 돌아올 때, 사용 중에는 1분마다 확인합니다.');
@@ -513,7 +639,7 @@
         }catch{} // This optional shortcut must never prevent a local save.
       };
       authApi.onAuthStateChanged(auth,u=>{
-        user=u;ready=true;resetRatings();nextRead.clear();readErrors.clear();lastAttempt=0;
+        user=u;ready=true;finishAuth();resetRatings();nextRead.clear();readErrors.clear();lastAttempt=0;
         status(u?'서버 명부 연결됨':'서버 저장 연결');
         if(setup){
           window.switchNav?.('roster');window.syncBottomNav?.('roster');
@@ -537,6 +663,6 @@
       window.addEventListener('hashchange',()=>{
         if(location.hash==='#roster-sync'){setup=true;window.openRosterCloud();}
       });
-    }catch(e){resetRatings(true);status('서버 연결 실패 · 새로고침');}
+    }catch(e){finishAuth();resetRatings(true);status('서버 연결 실패 · 새로고침');}
   })();
 })();

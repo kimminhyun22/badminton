@@ -40,6 +40,37 @@
     });
     return doc?.club;
   }
+  // Merge only scores into a verified counterpart. Never copy membership,
+  // profile, role, raw answers or the source device's undo batch.
+  function mergeRatings(local,doc,uid,publish=false){
+    const B=root.KokSkillBatch;
+    if(!B?.sourceKey||!uid||doc?.owner!==uid||
+       remoteFor(local,{uid,docs:[doc]})!==doc.club||!doc.club)return null;
+    const source=publish?local:doc.club,target=publish?doc.club:local;
+    let next=null;
+    for(const [i,person] of local.members.entries()){
+      if(person.isGuest||member(local,person)!==person)continue;
+      const remote=member(doc.club,person);
+      if(!remote||remote.isGuest||sex(remote.gender)!==sex(person.gender))continue;
+      const src=publish?person:remote,dest=publish?remote:person;
+      const a=confirmed(source,src),b=confirmed(target,dest),record=B.currentSource(source,src);
+      if(!a||b&&a.at<=b.at||!Number.isFinite(a.rating)&&!record?.undone)continue;
+      // An export or a local manual edit is not an approved assessment.
+      if(publish&&(!record?.reviewId||!record.batchId||!(record.appliedAt>0)))continue;
+      if(!next)next=JSON.parse(JSON.stringify(target));
+      const m=next.members[publish?target.members.indexOf(remote):i];
+      if(Number.isFinite(a.rating))m.skillRating=a.rating;
+      else delete m.skillRating;
+      if(record)m.skillStep=src.skillStep||0;
+      m.level=rosterSkillLevel(m);
+      if(record){
+        next.skillReview??={};
+        next.skillReview.sources??={};
+        next.skillReview.sources[B.sourceKey(m)]={...record};
+      }
+    }
+    return next;
+  }
   function resolve(rows,clubs,remote){
     const sources=new Map();
     return rows.map(p=>{
@@ -69,6 +100,6 @@
     const waiting=provider?.ready();
     return waiting?waiting.then(fn):fn();
   }
-  root.KokAutoSkill=Object.freeze({players,whenReady,connect(source){provider=source;},
+  root.KokAutoSkill=Object.freeze({players,mergeRatings,whenReady,connect(source){provider=source;},
     get status(){return provider?.status?.()||'local';}});
 })(window);

@@ -534,6 +534,10 @@
     body.setAttribute('aria-busy','true');
     note('처리 결과를 확인하고 있습니다.');
     try{
+      if(change.action==='create'&&club.owner&&window.prepareSharedScores){
+        await window.prepareSharedScores(account.uid,club.clubId);
+        if(!localUser(requestId)||selected!==club.clubId)return;
+      }
       const result=await call({...change,clubId:club.clubId});
       if(!localUser(requestId))return;
       if(change.action==='create'){
@@ -638,6 +642,11 @@
       const issuing=change.action==='dayIssue';
       note(issuing?'링크를 만들고 있습니다.':'위임을 회수하고 있습니다.');
       try{
+        if(issuing&&window.prepareSharedScores){
+          note('공유 명부 점수를 확인하고 있습니다.');
+          await window.prepareSharedScores(account.uid,clubId);
+          if(!localUser(key)||!onDayPage()||selected!==clubId)return;
+        }
         const result=await call({...change,clubId});
         if(!localUser(key)||!onDayPage())return;
         if(issuing){
@@ -649,7 +658,7 @@
       }catch(e){
         if(!localUser(key)||!onDayPage())return;
         body.setAttribute('aria-busy','false');
-        retry(key,describe(e)+' 위임 목록을 다시 확인하세요.');
+        retry(key,(e.code?describe(e):'공유 명부 저장 상태를 확인하세요.')+' 위임 목록을 다시 확인하세요.');
       }
     }
     function row(p){

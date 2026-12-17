@@ -101,6 +101,6 @@
     delete club.skillReview.latest;
     return {state:next,count,skipped};
   }
-  const api={same,profile,sameIdentity,reviewedMember,reviewBaselines,baseline,currentSource,sourceConflict,prepare,undo};
+  const api={sourceKey,same,profile,sameIdentity,reviewedMember,reviewBaselines,baseline,currentSource,sourceConflict,prepare,undo};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.KokSkillBatch=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

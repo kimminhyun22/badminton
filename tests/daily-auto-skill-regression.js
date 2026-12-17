@@ -31,6 +31,8 @@ function setup(code=daily){
 }
 async function verifyRegistration(code){
   const {context,run,api}=setup(code);
+  const hash=x=>context._dailyArrivalCandidatesHash([{...player(0),skillRating:x}]);
+  assert.equal(new Set([null,0,-.7,.12].map(hash)).size,4);
   api.connect({ready(){},snapshot});
   await context.dailyApplyImageImportResult({clubId:club.id,members:[club.members[0],club.members[3]],
     guests:[{...player(4),isGuest:true}]});

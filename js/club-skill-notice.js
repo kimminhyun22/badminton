@@ -85,6 +85,7 @@
         localStorage.setItem('badminton_rosters_v1',JSON.stringify(result.state));
         rosters=result.state;
         saveRosters();renderClubList();switchNav('roster');
+        window.saveReviewedScores?.([proposal.clubId]);
         const box=document.createElement('div');box.setAttribute('role','status');
         const link=document.createElement('a');link.href=`skill-review.html?from=${mode}&review=${encodeURIComponent(proposal.reviewId)}`;
         link.textContent=`${result.count}명 ${proposal.undo?'되돌림':'일괄 저장 완료'}${result.skipped?` · 수동 수정 ${result.skipped}명 유지`:''} · 결과 확인`;

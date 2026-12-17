@@ -8095,7 +8095,7 @@ function _dailyOfficialArrivalCandidates(){
         memberId:profile.memberId,
         name:profile.name,
         grade:profile.grade||'C',
-        ...(Number.isFinite(profile.skillRating)?{skillRating:profile.skillRating}:{}), level:profile.level||gradeToLevel(profile.grade||'C',_dailyGenderLabel(profile.gender))||4,
+        ...(Number.isFinite(profile.skillRating)?{skillRating:profile.skillRating}:{}), level:profile.level??gradeToLevel(profile.grade||'C',_dailyGenderLabel(profile.gender))??4,
         gender:_dailyGender(profile.gender||'남'),
         ageGroup:profile.ageGroup||'40대',
         club:profile.club||clubName||'',
@@ -8119,7 +8119,7 @@ function _dailyOfficialArrivalCandidates(){
 // **부분 쓰기**로 후보만 따로 맞춥니다 — 예민한 전체 게시 경로는 건드리지 않습니다.
 let _dailyArrivalCandidatesSyncedHash='';
 function _dailyArrivalCandidatesHash(candidates){
-  return _dailyCheckinId+'|'+JSON.stringify(candidates.map(c=>[c.candidateKey,c.name,c.club||'',c.grade||'',c.level,c.gender,c.ageGroup,c.kind]));
+  return _dailyCheckinId+'|'+JSON.stringify(candidates.map(c=>[c.candidateKey,c.name,c.club||'',c.grade||'',c.level,c.skillRating??null,c.gender,c.ageGroup,c.kind]));
 }
 async function _dailySyncArrivalCandidates(){
   if(!_dailyCheckinId||!_fbDb||!_dailyCheckinOwnershipVerified)return false;

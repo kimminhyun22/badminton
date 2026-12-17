@@ -119,6 +119,7 @@
       rosters=result.state;
       saveRosters();
       E.commitApplied(result.newContext);
+      if(result.count)window.saveReviewedScores?.(result.state.clubs.filter(c=>c.skillReview?.latest?.reviewId===session.id).map(c=>c.id));
       teamAssignment=null;
       renderClubList();renderDirectPlayerList();updateTeamModeBadge();saveState();
       const url=new URL(location.href);url.searchParams.delete('skillEvent');history.replaceState(null,'',url);

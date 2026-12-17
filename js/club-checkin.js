@@ -263,6 +263,11 @@
       session.capabilities={...s.capabilities,temporaryOfficialV1:false,officialSessionRolloverV1:false};
       officialRequests=data.requests||[];
       notice.textContent=a.name+(staff?' · 오늘 이 게임만 운영':pass?' · 오늘만 운영 · 자정에 종료':' · 운영 중 · 참가자는 따로 등록합니다.');
+      const entrants=s.players.filter(p=>!p.registrationCancelled);
+      if(entrants.length){
+        const rated=entrants.filter(p=>Number.isFinite(p.skillRating)).length;
+        notice.textContent+=' · 밸런스게임 '+rated+'명 · 기본 '+(entrants.length-rated)+'명';
+      }
       share.hidden=false;staffButton.hidden=false;
       staffButton.textContent=staff?'임원 나가기':'임원 링크';
       if(changed||data.receipt)page.render();
