@@ -5,8 +5,9 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>민턴LIVE · 청홍전 간편 지시 연습</title>
+<link rel="stylesheet" href="../../css/field-ui.css?v=1.10.825">
 <style>
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;color-scheme:light}
@@ -58,21 +59,32 @@ footer{margin-top:16px;font-size:13px;color:var(--muted);padding:0 3px}
 @media(min-width:740px){.panels{grid-template-columns:repeat(2,minmax(0,1fr))}.setup{font-size:15px}#empty{background:transparent;border-style:dashed;box-shadow:none;min-height:230px}}
 @media(max-width:739px){#empty{display:none}}
 @media(max-width:370px){nav button{font-size:14px}body{font-size:15px}.setup{font-size:13px}.caption{font-size:13px}}
+#practiceVoice {margin-top:14px}
+#practiceVoice input {font:inherit;padding:12px;width:100%;border:1px solid #cacbd2;border-radius:12px;margin:10px 0}
+#practiceVoice .voice-disclosure {margin-top:7px}
+#practiceCheck {width:100%}
+#practiceVoice summary {padding:10px 0;cursor:pointer}
 </style>
 </head>
 <body>
 <main>
 <header>민턴LIVE <b>연습 전용</b></header>
 <h1>청홍전 간편 지시</h1>
-<p class="caption">가명으로 만든 AI 답변 예시입니다. GPT·피클에 전송되거나 실제 대진에 반영되지 않습니다.</p>
-<div class="setup"><strong>실전에서 처음 연결할 때</strong><br>공유 링크에서 임원 이름 선택 → <strong>간편 지시</strong> → <strong>GPT · 피클 연결 문구 복사</strong> → 원하는 AI 채팅에 붙여넣고 요청하세요.</div>
+<p class="caption">아래 예시를 골라 가명으로 말해 보세요. 실제 대진은 바뀌지 않습니다.</p>
 <nav id="choices" aria-label="연습할 지시"></nav>
 <div class="panels">
 <article id="chat">
 <h2><span class="step">1</span>AI에게 이렇게 말하세요</h2>
 <p id="request" class="ask"></p>
+<details id="practiceVoice" open><summary>민턴LIVE에서 직접 연습</summary>
+<div class="voice-area"><button type="button" data-voice-mic aria-pressed="false" aria-describedby="voiceNotice"><svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg><span>말로 지시</span></button>
+<p id="voiceNotice">위 문장을 읽거나 짧게 말해 보세요.</p>
+<p data-voice-status role="status" aria-live="polite"></p></div>
+<input id="practiceText" aria-label="연습 지시" placeholder="말한 내용 또는 직접 입력" maxlength="180">
+<button id="practiceCheck" type="button">내용 확인</button>
+<p class="voice-disclosure">브라우저가 음성을 인식합니다. 민턴LIVE는 녹음 파일을 저장하지 않습니다.</p></details>
 <div class="answer">
-<p class="tag"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8zM19 2v6m-3-3h6"/></svg> GPT · 피클 답변 예시</p>
+<p class="tag"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8zM19 2v6m-3-3h6"/></svg> 예시 문장으로 바로 연습</p>
 <p id="command"></p>
 <a id="open" class="main" href="#review" aria-controls="review" aria-expanded="false">지시 확인 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a>
 <p id="hint" class="hint"></p>
@@ -99,8 +111,11 @@ footer{margin-top:16px;font-size:13px;color:var(--muted);padding:0 3px}
 <button id="again" type="button">같은 예시 다시 연습</button>
 </article>
 </div>
-<footer>실전에서 링크가 열리지 않으면 지시 확인 링크 전체를 <b>간편 지시</b>에 붙여넣고 <b>내용 확인</b>을 누르세요.<br>각 예시는 독립적으로 시작합니다. 재편성은 청신입이 등록된 상태입니다.</footer>
+<footer>실전에서는 임원으로 이름을 선택하고 <b>말로 지시</b>를 누르세요.<br>각 예시는 독립적으로 시작합니다. 재편성은 청신입이 등록된 상태입니다.</footer>
 </main>
+<script src="../../js/voice-intents.js?v=1.10.825"></script>
+<script src="../../js/voice-model.js?v=1.10.825"></script>
+<script src="../../js/voice-desk.js?v=1.10.825"></script>
 <script>
 'use strict';
 const cases=[{"before":"3번 경기 청팀 · 청마루 · 청바다","result":"3번 경기 청팀 · 청가람 · 청바다","detail":"2라운드 1코트에서 청마루 대신 청가람이 뜁니다. 이 한 경기만 바뀌어 청마루는 2게임, 청가람은 4게임이 됩니다.","short":"교체","request":"다음 라운드 3번 경기에서 청마루 대신 청가람이 뛰게 해 줘.","line":"3번 청마루 대신 청가람 교체","hint":"경기 번호를 말하세요. 3번 경기는 1코트에서 열립니다.","preview":"2라운드 · 1코트 · 3번 경기\n청마루 → 청가람 교체\n교체 팀 전력 차  합계 0.00 · 파트너 보정 0.00","label":"확인하고 적용","warning":false},{"before":"청마루 · 출전 가능","result":"청마루 · 지각으로 일시 제외","detail":"3번 · 7번 · 11번 경기 배정은 그대로입니다. 도착하면 “청마루 도착”으로 복귀시킬 수 있습니다.","short":"지각","request":"청마루가 늦는대. 도착할 때까지 빼 줘.","line":"청마루 지각","hint":"선수의 상태만 바뀝니다. 빈자리는 별도로 교체하세요.","preview":"청마루 · 지각으로 일시 제외\n남은 경기 3번 · 7번 · 11번\n도착 전 필요한 자리만 교체하세요. 이후 경기는 그대로 둡니다.","label":"확인하고 적용","warning":false},{"before":"1라운드 · 청팀 1승 · 홍팀 0승","result":"2라운드 · 청팀 1승 · 홍팀 1승","detail":"2번 경기 결과가 홍팀 승리로 기록되어 1라운드가 끝났습니다.","short":"승패","request":"2번 경기는 홍팀이 이겼어. 결과를 넣어 줘.","line":"2번 홍팀 승","hint":"현재 라운드의 경기 결과를 입력합니다.","preview":"1라운드 · 2코트 · 2번 경기\n홍 팀 승 입력\n청다온 · 청라온 대 홍다온 · 홍라온","label":"확인하고 적용","warning":false},{"before":"참가자 16명","result":"참가자 17명 · 청신입 등록","detail":"청신입은 아직 0게임입니다. 참가자 추가를 마치면 출전 수를 맞추세요.","short":"추가","request":"청신입을 청팀으로 추가해 줘. 남자 C조야.","line":"청신입 청팀 남 C 추가","hint":"등록 후 출전 수를 맞추는 과정도 연습할 수 있습니다.","preview":"청신입 · 청 팀 명단 추가\n남 · C조 · 이번 팀전만 등록합니다. 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.","label":"확인하고 적용","warning":false},{"before":"17명 · 12경기 · 청신입 0게임","result":"17명 · 14경기 · 청신입 3게임","detail":"이 예시에서는 12명이 3게임, 5명이 4게임을 뜁니다. 1라운드가 늘어나 약 12분 더 걸립니다.","short":"재편성","request":"청신입도 들어왔으니 다들 세 게임씩 뛸 수 있게 맞춰 줘.","line":"전원 3게임 맞추기","hint":"복식은 네 명이 한 경기입니다. 추가로 뛸 선수와 종료 시간을 확인하세요.","preview":"출전 대상 17명 · 최소 3게임\n12 → 14경기 · 6 → 7라운드 · 약 12분 연장 필요\n청신입 0 → 3게임 (6번 · 10번 · 13번)\n추가 출전 청마루 4회, 홍가람 4회, 홍나래 4회, 홍바다 4회, 홍하늘 4회\n현재 라운드·기록·시작한 경기 유지\n변경 경기 최대 전력 차  합계 0.50 · 파트너 보정 0.33\n전체 연속 출전 3회 · 파트너 반복 0회\n6번 3R 2코트 · 청라온→청신입\n청나래·청신입 대 홍가람·홍다온\n10번 5R 2코트 · 청나래→청신입\n청신입·청다온 대 홍나래·홍다온\n13번 7R 1코트 · 신규\n청라온·청신입 대 홍가람·홍하늘\n14번 7R 2코트 · 신규\n청나래·청마루 대 홍나래·홍바다\n적용 후 한 번에 되돌릴 수 없습니다. 종료 가능 시간을 확인하세요.","label":"확인하고 대진 적용","warning":true}];
@@ -115,7 +130,30 @@ function focusOn(id){
  target.focus({preventScroll:true});
  if(target.getBoundingClientRect().top<0||target.getBoundingClientRect().bottom>window.innerHeight)target.scrollIntoView({block:'start'});
 }
+const practice=el('practiceVoice'),field=el('practiceText'),feedback=practice.querySelector('[data-voice-status]');
+const names=()=>['청마루','청가람','청바다','홍하늘',...(idx===4?['청신입']:[])];
+function checkPractice(){
+ const line=field.value.trim();
+ if(line!==cases[idx].line){
+   show('empty');
+   feedback.textContent='이 예시에서는 “'+cases[idx].line+'”을 연습합니다. 이름과 번호를 확인하세요.';
+   return;
+ }
+ show('review');focusOn('review');
+}
+const voice=window.VoiceDesk?.mount({dialog:practice,input:field,mode:'team',scope:()=>String(idx),names,
+ reset:()=>show('empty'),review:checkPractice});
+practice.addEventListener('toggle',()=>{if(!practice.open)voice?.cancel();});
+field.addEventListener('input',()=>show('empty'));
+el('practiceCheck').onclick=()=>{
+ try{
+   if(field.value!==cases[idx].line)field.value=voice.translate(field.value);
+   checkPractice();
+ }catch(e){feedback.textContent=e.message;show('empty');}
+};
+field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)el('practiceCheck').click();};
 function choose(i,move){
+ voice?.cancel();field.value='';
  idx=i;
  const c=cases[i];
  Array.from(el('choices').children).forEach((btn,j)=>btn.setAttribute('aria-pressed',String(i===j)));
@@ -138,7 +176,7 @@ cases.forEach((c,i)=>{
  b.addEventListener('click',()=>choose(i,false));
  el('choices').appendChild(b);
 });
-el('open').addEventListener('click',e=>{e.preventDefault();show('review');focusOn('review');});
+el('open').addEventListener('click',e=>{e.preventDefault();voice?.cancel();field.value=cases[idx].line;show('review');focusOn('review');});
 el('apply').addEventListener('click',()=>{if(el('review').hidden)return;show('result');focusOn('result');});
 el('back').addEventListener('click',()=>{show('empty');focusOn('open');});
 el('again').addEventListener('click',()=>choose(idx,true));

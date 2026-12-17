@@ -24,7 +24,10 @@ function plan(text,state,players,arrivals){
   const arrival=['도착','지각 등록','참가 등록'].includes(kind);
   if(new Set(names).size!==names.length)throw Error('서로 다른 선수를 지정하세요.');
   const people=names.map(n=>one(arrival?arrivals:players,n));
-  if(arrival&&players.filter(p=>p.name===names[0]).length>1)throw Error('동명이인을 확인하세요.');
+  if(arrival){
+    const same=players.filter(p=>p.name===names[0]),candidate=people[0];
+    if(same.length>1||same.length&&(candidate.kind==='roster'||candidate.playerId!=null&&String(candidate.playerId)!==String(same[0].id)))throw Error('동명이인을 확인하세요.');
+  }
   const ids=people.map(p=>p.id);
   const args={kind,ids,actor:state.actor.id,key:people[0].candidateKey};
   if(kind==='코트'||kind==='순위'){
@@ -89,6 +92,7 @@ function refresh(){
   if(!state||state.actor.id!==owner||sessionExpired()||(dialog.open&&openedScope!==window.clubCheckin?.scope)){
     input.value='';board.close();dialog.close();return;
   }
+  voice?.check();
   if(!board.open)return;
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
@@ -121,18 +125,59 @@ el('fieldOpen').onclick=()=>{const s=officialTaskState();if(!s)return;owner=s.ac
 board.onclose=()=>{lock?.release();window.speechSynthesis?.cancel();};
 document.addEventListener('visibilitychange',()=>{refresh();wake();});
 el('fieldCall').onclick=speak;
-el('fieldCommand').onclick=()=>{
+const arrivalRows=()=>scopedArrivals(officialArrivalPlayers(),officialPrimaryClub());
+const voiceNames=()=>{
+  const seen=new Set(session.players.map(p=>String(p.id)));
+  return [...session.players,...arrivalRows().filter(c=>!c.playerId||!seen.has(String(c.playerId)))].map(p=>p.name);
+};
+const voice=window.VoiceDesk?.mount({
+  dialog,input,mode:'daily',names:voiceNames,
+  scope(){
+    const state=officialTaskState();
+    return !busy&&state&&!state.blocked&&state.actor.id===owner&&online()&&!sessionExpired()&&
+      openedScope===window.clubCheckin?.scope&&validDesk(location,checkinId,window.clubCheckin)&&
+      JSON.stringify([checkinId,openedScope,owner,lineup(),session.players.map(p=>[p.id,p.name,p.status]),arrivalRows().map(p=>[p.candidateKey,p.playerId,p.name])]);
+  },
+  reset(){el('fieldError').textContent='';},
+  review(){
+    plan(input.value,officialTaskState(),session.players,arrivalRows());
+    el('fieldReview').scrollIntoView({block:'nearest'});
+  }
+});
+function openDesk(speaking){
+  if(busy)return;
+  voice?.cancel();
   const state=officialTaskState();if(!state)return;
   owner=state.actor.id;opening=lineup();openedScope=window.clubCheckin?.scope;input.value='';
-  el('fieldError').textContent=window.clubCheckin?.gameDate?window.clubCheckin.gameDate+' · '+session.arrivalClub+' · 이 게임에 적용합니다.':'';dialog.showModal();input.focus();
-};
+  el('fieldError').textContent=window.clubCheckin?.gameDate?window.clubCheckin.gameDate+' · '+session.arrivalClub+' · 이 게임에 적용합니다.':'';if(!dialog.open)dialog.showModal();
+  dialog.querySelectorAll('details').forEach(node=>node.open=false);
+  dialog.scrollTop=0;
+  if(speaking&&voice)voice.start();else input.focus();
+}
+el('fieldCommand').onclick=()=>openDesk(false);
+el('fieldMic').onclick=()=>openDesk(true);
+dialog.addEventListener('close',()=>{if(!dialog.open)input.value='';});
 el('fieldForm').onsubmit=async e=>{
-  e.preventDefault();if(busy)return;
+  e.preventDefault();if(busy||!dialog.open||voice?.listening())return;
   try{
     if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
     if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
-    const rows=scopedArrivals(officialArrivalPlayers(),officialPrimaryClub());
-    const cmd=plan(input.value,officialTaskState(),session.players,rows);
+    voice?.checkInput();
+    const rows=arrivalRows();
+    let cmd;
+    try{cmd=plan(input.value,officialTaskState(),session.players,rows);}
+    catch(e){
+      if(!voice)throw e;
+      let line;
+      try{line=voice.translate(input.value);}
+      catch(err){
+        if(/동명이인|대진의 교체|권한|일시 정지|처리 확인/.test(e.message))throw e;
+        throw err;
+      }
+      if(line===input.value)throw e;
+      cmd=plan(line,officialTaskState(),session.players,rows);
+      input.value=line;
+    }
     const {kind,actor,ids,key,match}=cmd;
     if(actor!==owner||!officialActor(actor))throw Error('임원 권한이 변경됐습니다.');
     let run;

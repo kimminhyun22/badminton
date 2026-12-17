@@ -182,10 +182,12 @@ function clear(msg=''){
   status(msg,!!msg);
 }
 function reset(){
+  voice?.cancel();
   sourceRev=0;
   owner=rosterKey='';
   changeBox.replaceChildren();
   changeBox.hidden=true;
+  dialog.querySelectorAll('details').forEach(node=>node.open=false);
   el('More').hidden=true;
   el('Locks').value='';
   clear();
@@ -199,6 +201,7 @@ function build(){
   const {d,people}=op;
   // Retain the original connection even after opening the fragment removes it
   // from the address bar. Only an explicit in-app control starts a fresh action.
+  voice?.checkInput();
   let line=input.value.trim(),rev=sourceRev;
   if(/^https?:\/\//i.test(line)){
     const url=new URL(line),draft=readDraft(line);
@@ -206,6 +209,17 @@ function build(){
       url.searchParams.get('id')!==liveId||draft.start!==op.start)bad('다른 팀전의 링크입니다.');
     line=draft.line;
     rev=draft.rev;
+  }
+  if(!/^https?:\/\//i.test(input.value.trim())&&voice&&!queued){
+    let literal;
+    try{literal=parse(line);}catch(_){}
+    const known=n=>!n||people.some(p=>key(p.n)===key(n));
+    if(!literal||literal.kind!=='add'&&![literal.person,literal.out,literal.in].every(known)){
+      if(line.length>240||/[#@/:]/.test(line))bad('지시 한 가지 또는 지시 확인 링크를 입력하세요.');
+      if(literal){
+        try{line=voice.translate(line);}catch(_){/* Show the original roster validation. */}
+      }else line=voice.translate(line);
+    }
   }
   const proposed=plan(line,{d,people,locked:el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),matches:d.matches||[],rounds:_swappableRounds(d),
     late:_lateOn,options:(m,n)=>_substituteCandidates(d,m,n),started:m=>_isMatchUnderway(d,m),label:t=>liveTeamLabel(d,t)});
@@ -221,12 +235,12 @@ function valid(last){
   catch(_){return false;}
 }
 function review(){
-  if(busy)return;
+  if(busy||voice?.listening())return;
   clear();
   try{
     snapshot=build();
     const p=snapshot.plan;
-    preview.textContent=[p.place,p.title,p.note].filter(Boolean).join('\n');
+    preview.textContent=[p.place,p.title,p.note,p.command.action==='add'?'이름 철자와 급수를 확인하세요.':''].filter(Boolean).join('\n');
     preview.classList.toggle('warn',!!p.warning);
     apply.classList.toggle('warn',!!p.warning);
     apply.textContent=p.command.type==='team-official-expand'?'확인하고 대진 적용':p.warning?'주의사항 확인 후 교체':'확인하고 적용';
@@ -301,6 +315,7 @@ function showChanges(op){
     }
   }
   function pick(line){
+    voice?.cancel();
     if(busy||operator()?.id!==owner)return;
     sourceRev=guard.revision(operator().d);
     input.value=line;
@@ -308,6 +323,17 @@ function showChanges(op){
     preview.scrollIntoView({block:'center'});
   }
 }
+const voice=window.VoiceDesk?.mount({
+  dialog,input,mode:'team',
+  scope(){
+    const op=operator();
+    return op&&op.id===owner&&navigator.onLine!==false&&
+      JSON.stringify([op.id,guard.revision(op.d),op.d.currentRound,op.people.map(p=>[p.n,p.id])]);
+  },
+  names:()=>operator()?.people.map(p=>p.n)||[],
+  reset(){clear();sourceRev=guard.revision(operator().d);},
+  review
+});
 function open(op,draft){
   if(busy||!op)return;
   reset();
@@ -326,18 +352,32 @@ function refresh(){
   const op=operator(),d=window._lastLiveData,head=root.querySelector('.team-official-overview-head');
   if(dialog.open&&(!op||op.id!==owner||!head)){dialog.close();reset();}
   if(!op||!head){
-    el('Open')?.remove();
+    el('Entry')?.remove();
     if(d&&_viewerInfo(d))queued=null;
     return;
   }
   if(!el('Open')){
+    const entry=document.createElement('div');
+    entry.id='teamDeskEntry';
+    entry.className='voice-entry';
     const b=document.createElement('button');
     b.type='button';
+    b.setAttribute('aria-haspopup','dialog');
     b.id='teamDeskOpen';
-    b.innerHTML='<strong><svg aria-hidden="true" class="field-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8zM19 2v6m-3-3h6"/></svg>간편 지시<small hidden></small></strong><span>GPT · 피클 ›</span>';
+    b.innerHTML='<strong><svg aria-hidden="true" class="field-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8zM19 2v6m-3-3h6"/></svg>간편 지시<small hidden></small></strong>';
     b.onclick=()=>open(operator());
-    head.after(b);
+    entry.append(b);
+    if(voice){
+      const mic=document.createElement('button');
+      mic.type='button';mic.id='teamDeskMic';
+      mic.setAttribute('aria-haspopup','dialog');
+      mic.innerHTML='<svg class="mic-symbol" aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg>말로 지시';
+      mic.onclick=()=>{if(!busy&&operator()){open(operator());voice.start();}};
+      entry.append(mic);
+    }
+    head.after(entry);
   }
+  voice?.check();
   showChanges(op);
   if(!busy&&snapshot&&!valid(snapshot))clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
   if(queued&&!busy){
@@ -356,6 +396,7 @@ function receive(){
 input.oninput=()=>{sourceRev=0;clear();};
 el('Locks').oninput=()=>clear();
 el('Expand').onclick=()=>{
+  voice?.cancel();
   const op=operator();
   if(busy||!op||op.id!==owner)return;
   sourceRev=guard.revision(op.d);
@@ -387,7 +428,7 @@ apply.onclick=async()=>{
   if(busy)return;
   const last=snapshot;
   if(!valid(last))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
-  const controls=[input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),el('Prompt'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
+  const controls=[...dialog.querySelectorAll('[data-voice-mic]'),input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),el('Prompt'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
   busy=true;
   controls.forEach(b=>b.disabled=true);
   status('서버에 확인 중…');
@@ -395,7 +436,7 @@ apply.onclick=async()=>{
     const ok=await _sendTeamOfficialCommand('desk',last.plan.command,'',()=>valid(last));
     if(owner!==last.owner)return;
     clear();
-    if(ok){sourceRev=0;input.value='';status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));}
+    if(ok){voice?.cancel();sourceRev=0;input.value='';status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));}
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
   }finally{
     busy=false;

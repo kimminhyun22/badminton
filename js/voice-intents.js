@@ -1,0 +1,159 @@
+// Turn one Korean utterance into a desk draft. The desk still checks identity,
+// permission, current game state and feasibility before an operator approves.
+(function(root){
+'use strict';
+const fail=message=>{throw new Error(message);};
+const single='한 번에 한 가지 지시만 말해 주세요.';
+const identity='명단의 선수 이름을 정확히 말해 주세요. 동명이인은 직접 선택하세요.';
+const numbers=new Map();
+const digits='영일이삼사오육칠팔구';
+const small=['','한','두','세','네','다섯','여섯','일곱','여덟','아홉'];
+for(let n=1;n<=999;n++){
+  const h=Math.floor(n/100),t=Math.floor(n/10)%10,u=n%10;
+  const spell=(v,unit)=>v?(v===1?'':digits[v])+unit:'';
+  numbers.set(spell(h,'백')+spell(t,'십')+(u?digits[u]:''),n);
+  if(n<100)numbers.set(['','열','스물','서른','마흔','쉰','예순','일흔','여든','아흔'][t]+small[u],n);
+}
+function number(token,max){
+  const n=/^[1-9]\d{0,2}$/.test(token)?Number(token):numbers.get(token);
+  if(!n||n>max)fail('번호를 숫자로 확인해 주세요.');
+  return n;
+}
+const plain=x=>x.normalize('NFC').replace(/\s/g,'').toLowerCase();
+const tag='(?:님|선수|선수님)?(?:이|가|은|는|을|를|한테|께서)?';
+const suffix='(?:해|해줘|해주세요|해주라|해주실래요|부탁해|부탁해요|해줄래|해줄래요|시켜|시켜줘|시켜주세요)?';
+const target='([0-9일이삼사오육칠팔구십백한두세네다섯여일곱덟아홉열스물서른마흔쉰예순일흔든아흔]{1,6}?)';
+const teamLocation='(?:다음라운드|이번라운드)?(?:제)?'+target+'번(?:째)?(?:경기|게임)?(?:에서|에|의|는|은)?';
+const dailyLocation='(?:대기)?'+target+'(?:번)?(코트|순위)(?:에서|에|의|는|은)?';
+function expansion(s){
+  if(/^(?:출전(?:횟수|수)(?:를)?맞추기|추가대진|대진재조정)$/.test(s))return '출전 수 맞추기';
+  // Only accept promises that the scheduler itself guarantees.
+  const line=s.replace(/(?:이미)?(?:바꾼|교체한)경기(?:하고|와|랑)승패는유지해(?:줘|주세요)$/,'');
+  const parsed=line.match(new RegExp('^(?:(?:새로온사람|새로온선수|신규참가자|추가인원|신입)(?:까지|포함해서|도))?'+
+    '(?:모두|전원|다같이|다들|다|모든선수|모든사람|모두가|전부)?(?:가|이)?(?:최소)?'+
+    '(?:'+target+'(?:게임|경기|판)(?:씩)?(?:을|를)?(?:뛸수있게|뛰게|뛰도록|할수있게|하게|채우게|치게|하도록)?)?'+
+    '(?:남은)?(?:다시)?(?:대진표?|출전횟수|출전수|경기수|게임수)?(?:를|을)?(?:다시)?(?:맞추기|맞춰|재조정|재편성|조정|짜|편성)'+suffix+'(?:줘|주세요)?$'));
+  if(!parsed||(!parsed[1]&&!/(?:출전수|출전횟수|경기수|게임수|대진)/.test(line)))return '';
+  return parsed[1]?'전원 '+number(parsed[1],99)+'게임 맞추기':'출전 수 맞추기';
+}
+function winner(s){
+  const win=s.match(new RegExp('^'+teamLocation+'(청|홍)(?:팀)?(?:이|가)?(?:승리|승|이겼어|이겼어요|이김)(?:로|으로)?(?:결과를?)?(정정|수정|바꿔|변경|등록|기록|입력|처리|넣어)?'+suffix+'(?:줘|주세요)?$'));
+  if(!win)return '';
+  const fix=/^(정정|수정|바꿔|변경)$/.test(win[3]);
+  return number(win[1],999)+'번 '+win[2]+'팀 승'+(fix?' 정정':'');
+}
+const grades={에스:'S',에이:'A',비:'B',씨:'C',시:'C',디:'D',이:'E',초심:'초심'};
+function newcomer(s,lookup,spoken){
+  // Unlike a substitution, a new person need not exist in the roster.
+  // Some speakers give the grade after the action, e.g. “추가해 줘. 남자 C조야.”
+  s=s.replace(/(?:으로|로)?추가해(?:줘|주세요)((?:남자|남성|여자|여성)(?:(?:[2-6]0|[이삼사오육]십)대)?(?:[sabcde]|에스|에이|비|씨|시|디|이|초심)(?:조|급)?)(?:야|이야|예요|입니다)?$/,'$1추가');
+  const ending=/(?:으로|로)?(?:명단에)?(?:추가(?:등록)?|등록|넣어|넣기|참가신청)(?:해)?(?:줘|주세요|해주라)?$/;
+  if(!ending.test(s)||/(?:지각|복귀|도착|경기|승|승리)등록(?:해)?(?:줘|주세요)?$/.test(s))return '';
+  const line=s.replace(/^(?:신규참가자|추가참가자|신규선수|새참가자|게스트|신규)/,'').replace(ending,'');
+  // Split before the first explicit attribute; never guess a name by stripping
+  // the last syllable of an unfamiliar name as if it were a particle.
+  const first=/^(?:청팀|홍팀|남|여|[2-6]0대|[이삼사오육]십대|에스|에이|비조|씨조|시조|디조|이조|[sabcde]|초심)/;
+  const explicit=spoken.normalize('NFC').trim().toLowerCase().match(/^([가-힣]{2,4})[\s,·，]+(.+)$/);
+  let i=explicit&&line.startsWith(explicit[1])&&first.test(line.slice(explicit[1].length))?explicit[1].length:2;
+  while(i<line.length&&!first.test(line.slice(i)))i++;
+  if(i===line.length)return '';
+  const name=line.slice(0,i).replace(/(?:이|가|은|는)?(?:현장에)?(?:추가로)?(?:왔어|왔어요|도착했어)$/,'')
+    .replace(/(?:선수님|님|선수)(?:이|가|은|는|을|를)?$/,'').replace(/(?:을|를|는)$/,'');
+  let rest=line.slice(i),gender,age,team,grade;
+  while(rest){
+    const word=rest.match(/^(청팀|홍팀|남자|남성|남|여자|여성|여|[2-6]0대|[이삼사오육]십대|에스|에이|비|씨|시|디|이|[sabcde]|초심)(?:조|급|자)?(?:이고|고|로|으로|에(?!이|스))?/);
+    if(!word)fail('추가는 이름, 성별, 급수를 차례로 말해 주세요.');
+    const part=word[1];
+    rest=rest.slice(word[0].length);
+    if(/^[남여]/.test(part)&&!gender)gender=part[0];
+    else if(/^[청홍]/.test(part)&&!team)team=part;
+    else if(part.endsWith('대')&&!age)age=number(part.slice(0,-1),60)+'대';
+    else if((grades[part]||/^[sabcde]$/.test(part))&&!grade)grade=grades[part]||part.toUpperCase();
+    else fail('성별, 급수, 팀을 각각 한 번씩 말해 주세요.');
+  }
+  if(!gender||!grade)fail('추가할 이름과 성별, 급수를 말해 주세요.');
+  if(lookup.has(name)||(/[이가은]$/.test(name)&&lookup.has(name.slice(0,-1))))fail('이미 명단에 있는 선수입니다. 복귀할 때는 이름과 도착을 말해 주세요.');
+  if(!/^[가-힣a-z]{2,4}$/.test(name)||/대신|추가|등록|말고|지각|선수|신규|게스트|도착|현장|예약|교체|취소|제외|휴식|복귀|^신입$|[와과]$/.test(name))fail('추가할 한 분의 이름과 성별, 급수를 말해 주세요.');
+  return [name,team,gender,age,grade,'추가'].filter(Boolean).join(' ');
+}
+function status(s,mode){
+  const body=s.replace(new RegExp('^@'+tag),'');
+  if(body===s)return '';
+  const is=pattern=>new RegExp('^(?:지금|방금|이제|오늘|일단)?(?:'+pattern+')'+suffix+'$').test(body);
+  if(is('(?:지금)?(?:도착(?:했어|했어요|했대|했습니다|확인|처리|등록)?|왔어|왔어요|왔습니다)(?:다시(?:뛸수있게|뛰게|넣어|복귀))?'))return '도착';
+  if(is('(?:다시)?(?:복귀|출전|복귀처리|복귀등록|참가가능)'))return '복귀';
+  if(is('(?:잠깐|잠시)?(?:휴식|휴식처리|쉬게|쉴게|쉬는걸로)'))return '휴식';
+  if(mode==='daily'){
+    if(is('지각(?:자)?등록'))return '지각 등록';
+    if(is('참가등록|참석등록'))return '참가 등록';
+    if(/늦|지각/.test(body))fail('자유운동에서는 실제로 도착한 뒤 이름과 도착을 말해 주세요.');
+    return '';
+  }
+  if(is('(?:늦는대|늦어서|늦어요)?(?:도착할때까지|올때까지)(?:일단)?빼(?:줘|주세요)'))return '지각';
+  if(is('(?:(?:좀)?(?:늦는대|늦어|늦어요|늦는다고|늦는다고하니까|늦게와|늦게온대)(?:서|니까)?)?(?:일단)?(?:도착할때까지|올때까지)?(?:지각(?:처리|이야|이래|등록)?|일시제외|빼놔|빼둬|제외)')||is('늦는대|늦어|늦어요|늦게온대'))return '지각';
+  if(is('불참|불참처리|참가취소|취소|당일취소|못와|못온대'))return '당일 취소';
+  if(is('조퇴|조퇴처리|먼저갔어'))return '조퇴';
+  return '';
+}
+function interpret(text,mode,names){
+  if(!['team','daily'].includes(mode)||!Array.isArray(names))fail('현재 경기 명단을 확인해 주세요.');
+  if(typeof text!=='string'||text.length>240||/[\n\r@#]|https?:/i.test(text))fail(single);
+  const s=plain(text).replace(/[.,。!，·]/g,'').replace(/^(?:저기요|저기|잠깐만|부탁해요)/,'');
+  if(!s||!/^[a-z가-힣0-9]+$/.test(s))fail('지시를 한 문장으로 말해 주세요.');
+  if(/하지마|하지말|말고|아니|취소하지|안돼|안해|안하게|그리고|한뒤|한후|해주고|다음에/.test(s))fail(single);
+  if(/오면|도착하면|오거든|나중에|이따가|내일|하지않|말아|말자|지말|아닌|지않|못해|안왔|뛰지|모레/.test(s))fail('지금 처리할 내용만 말해 주세요.');
+  const team=mode==='team';
+  const lookup=new Map();
+  for(const name of names){
+    if(typeof name!=='string'||!name.trim())continue;
+    const key=plain(name);
+    if(/^[a-z가-힣0-9]{2,20}$/.test(key))lookup.set(key,lookup.has(key)?null:name);
+  }
+  if(team){
+    const simple=winner(s)||expansion(s);
+    if(simple)return simple;
+    if(/코트/.test(s))fail('청홍전에서는 코트 번호 대신 경기 번호를 말해 주세요.');
+    const add=newcomer(s,lookup,text);
+    if(add)return add;
+  }
+  const found=[];
+  let line=s;
+  const keys=[...lookup.keys()].filter(k=>s.includes(k)).sort((a,b)=>b.length-a.length);
+  if(keys.length){
+    line=s.replace(new RegExp(keys.join('|'),'g'),k=>{
+      const name=lookup.get(k);
+      if(keys.some(other=>other!==k&&k.startsWith(other)&&/^(이|가|은|는|을|를|님|선수)$/.test(k.slice(other.length))))fail(identity);
+      if(!name||!(/^[가-힣a-zA-Z0-9]{2,20}$/).test(name))fail(identity);
+      found.push(name);
+      return '@';
+    });
+  }
+  if(new Set(found).size!==found.length)fail('서로 다른 선수를 지정해 주세요.');
+  if(found.length===1){
+    if(team&&/^@(?:님)?(?:도|까지)(?:들어왔으니|왔으니|포함해서|넣어서|추가됐으니)/.test(line)){
+      const requested=expansion(line.replace(/^@(?:님)?(?:도|까지)(?:들어왔으니|왔으니|포함해서|넣어서|추가됐으니)/,''));
+      if(requested)return requested;
+    }
+    const action=status(line,mode);
+    if(action)return found[0]+' '+action;
+  }
+  const pair='@(?:님|선수)?(?:와|과|이랑|랑|하고)?@'+tag;
+  if(found.length===2){
+    // 'A를 B로 교체' conveys the direction, 'A B 교체' does not.
+    const directed=line.replace(/@(?:을|를)@(?:으로|로)(?=교체|변경|바꿔)/,'@대신@');
+    const sub=directed.match(new RegExp('^'+(team?teamLocation:dailyLocation)+'@'+tag+'(?:대신에?|빼고|빼고대신|자리에|에서)@'+tag+'(?:으로|로)?(?:교체(?:예약)?|변경|바꿔|바꿔줘|넣어|넣어줘|뛰게|출전|투입|예약)'+suffix+'(?:줘|주세요)?$'));
+    if(sub)return number(sub[1],team?999:99)+(team?'번':sub[2])+' '+found[0]+' 대신 '+found[1]+' 교체';
+    if(!team&&new RegExp('^'+pair+'(?:둘이|두사람)?(?:같은편|같은팀|한팀|파트너|한편|같이)?(?:으로|로)?(?:예약|묶어|맞춰|붙여|같이뛰게)'+suffix+'(?:줘|주세요)?$').test(line))return found.join(' ')+' 예약';
+  }
+  if(!team&&found.length===4&&new RegExp('^'+pair+'(?:대|대결|vs|브이에스|버서스)'+pair+'(?:으로|로)?(?:경기|대진)?(?:예약|편성|잡아)'+suffix+'(?:줘|주세요)?$').test(line))
+    return found[0]+' '+found[1]+' 대 '+found[2]+' '+found[3]+' 예약';
+  if(!found.length||(/교체|대신|예약/.test(line)&&found.length<2))fail(identity);
+  if(/해줘.+|해주세요.+|부탁해.+|(?:지각|도착|휴식|복귀|교체|등록|예약)하고(?!싶)|(?:지각|도착|휴식|복귀|교체|등록|예약).*(?:지각|도착|휴식|복귀|교체|예약)/.test(line))fail(single);
+  if(team&&/예약/.test(s))fail('청홍전은 경기 번호와 교체할 두 선수 이름이 필요합니다.');
+  const err=new Error(team?'경기 번호와 이름을 확인해 주세요. 예시처럼 한 가지씩 말해 주세요.':'이름과 요청을 확인해 주세요. 예약할 두 사람 또는 네 사람을 차례로 말해 주세요.');
+  err.code='unsupported';throw err;
+}
+const api={interpret};
+if(typeof module==='object'&&module.exports)module.exports=api;
+else root.VoiceIntents=api;
+})(typeof window==='undefined'?globalThis:window);

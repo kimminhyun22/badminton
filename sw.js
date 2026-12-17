@@ -1,5 +1,5 @@
 // network-first 서비스워커: PWA(홈 화면 설치본)도 항상 최신 코드를 받도록 함
-const CACHE = 'badminton-v1.10.824-field17';
+const CACHE = 'badminton-v1.10.825-field18';
 const FILES = [
   '/badminton/',
   '/badminton/index.html',
@@ -8,6 +8,9 @@ const FILES = [
   '/badminton/view.html',
   '/badminton/checkin.html',
   '/badminton/js/field-desk.js',
+  '/badminton/js/voice-model.js',
+  '/badminton/js/voice-intents.js',
+  '/badminton/js/voice-desk.js',
   '/badminton/js/club-games.js',
   '/badminton/js/club-checkin.js',
   '/badminton/board.html',
@@ -106,14 +109,14 @@ self.addEventListener('fetch', e => {
   // Revalidate them even if the browser still considers its HTTP cache fresh.
   const revalidate = url.origin === self.location.origin &&
     (url.pathname === '/badminton/js/auto-skill.js' ||
-     (['1.10.821','1.10.822','1.10.823','1.10.824'].includes(url.searchParams.get('v'))&&['/badminton/js/team.js','/badminton/js/daily.js'].includes(url.pathname)) ||
+     (['1.10.821','1.10.822','1.10.823','1.10.824','1.10.825'].includes(url.searchParams.get('v'))&&['/badminton/js/team.js','/badminton/js/daily.js'].includes(url.pathname)) ||
      url.pathname === '/badminton/js/roster-cloud.js' || url.pathname === '/badminton/js/club-games.js' ||
      url.pathname === '/badminton/js/club-checkin.js' ||
      url.pathname === '/badminton/css/team-desk.css' ||
      url.pathname === '/badminton/css/field-ui.css' ||
      url.pathname === '/badminton/functions/team-expand.js' ||
      url.pathname === '/badminton/functions/team-desk-guard.js' ||
-     /^\/badminton\/js\/(live-view|team-desk|club-board|club-staff|board-app|board-source|club-skill-batch|club-skill-notice|team-event-ui)\.js$/.test(url.pathname));
+     /^\/badminton\/js\/(live-view|team-desk|field-desk|voice-desk|voice-model|voice-intents|club-board|club-staff|board-app|board-source|club-skill-batch|club-skill-notice|team-event-ui)\.js$/.test(url.pathname));
   const networkRequest = revalidate ? new Request(e.request, { cache: 'no-cache' }) : e.request;
   e.respondWith(
     fetch(networkRequest)

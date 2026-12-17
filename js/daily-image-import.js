@@ -121,10 +121,20 @@ function config(){
   if(!value?.apiKey||!value?.projectId)throw new Error('Firebase 설정을 찾을 수 없습니다.');
   return value;
 }
-function appCheckKey(){
-  const value=document.querySelector('meta[name="firebase-app-check-site-key"]')?.content?.trim();
-  if(!value)throw new Error('AI 보안 설정을 찾을 수 없습니다.');
-  return value;
+async function appCheckKey(){
+  const tag=document.querySelector('meta[name="firebase-app-check-site-key"]');
+  const direct=tag?.content?.trim();
+  if(direct)return direct;
+  // Team imports share the public App Check site key with the main page.
+  // Read the single meta value as text. Never insert or execute the response.
+  if(tag?.dataset?.source==='index.html'){
+    const page=await fetch('index.html',{mode:'same-origin',redirect:'error',referrerPolicy:'no-referrer'});
+    if(page.ok){
+      const key=(await page.text()).match(/<meta name="firebase-app-check-site-key" content="([a-zA-Z0-9_-]{20,100})">/)?.[1];
+      if(key)return key;
+    }
+  }
+  throw new Error('AI 보안 설정을 찾을 수 없습니다.');
 }
 async function analyzer(){
   if(analyzerPromise)return analyzerPromise;
@@ -135,7 +145,7 @@ async function analyzer(){
     ]);
     const appName='kokmatch-daily-image-import';
     const app=getApps().find(item=>item.name===appName)||initializeApp(config(),appName);
-    initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(appCheckKey()),isTokenAutoRefreshEnabled:true});
+    initializeAppCheck(app,{provider:new ReCaptchaEnterpriseProvider(await appCheckKey()),isTokenAutoRefreshEnabled:true});
     const functions=functionsModule.getFunctions(app,'us-central1');
     return functionsModule.httpsCallable(functions,'analyzeDailyParticipantScreenshots',{timeout:165000});
   })().catch(error=>{analyzerPromise=null;throw error;});

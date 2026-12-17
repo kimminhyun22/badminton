@@ -235,3 +235,43 @@
   body #eventPanel :is(.event-active-player,.event-next-player).replaceable { min-height:52px }
   body.km-live-page .live-board .live-team-label,body.km-live-page .live-board .live-type { font-size:16px!important }
 }
+
+/* The mic and the text path remain independently reachable at 320px. */
+@media screen {
+  body .voice-entry {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch}
+  body #teamDeskEntry {margin:12px 0}
+  body #teamDeskEntry #teamDeskOpen {margin:0;padding:9px 12px;min-width:0;border-radius:14px;overflow-wrap:anywhere}
+  body #teamDeskOpen strong {display:block;font-size:16px}
+  body #teamDeskOpen small:not([hidden]) {font-size:13px}
+  body #officialQuickMenu #fieldCommand {min-width:0;text-align:center;align-items:center;font-size:15px;word-break:keep-all}
+  body #teamDeskEntry #teamDeskMic,body #officialQuickMenu #fieldMic,
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-mic] {
+    display:flex;align-items:center;flex-direction:row;justify-content:center;gap:6px;
+    background:#242429;color:white;border:1px solid #ff882a;box-shadow:0 0 0 1px #ff7b1d44,0 2px 12px #ff7b1d17;
+    border-radius:14px;min-height:50px;padding:10px 14px;font:inherit;font-size:16px;font-weight:700;
+    line-height:1.4;cursor:pointer;letter-spacing:-.3px;white-space:nowrap;touch-action:manipulation;
+  }
+  .mic-symbol {color:#ff983f;flex:none;pointer-events:none}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-mic] {width:100%;min-height:56px}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-mic][aria-pressed=true] {background:#fff2e7;color:#943b00;box-shadow:0 0 0 2px #ff7b1d55}
+  [data-voice-mic][aria-pressed=true] .mic-symbol {color:#a44100}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) .voice-area {display:grid;gap:8px;text-align:center;min-width:0}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) #voiceNotice {font-size:14px;color:#61616c;margin:0}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) [data-voice-status] {font-size:16px;font-weight:650;color:#923b00;margin:0;overflow-wrap:anywhere}
+  [data-voice-status]:empty,#fieldError:empty {display:none}
+  body :is(#teamDesk,#fieldDialog,#practiceVoice) .voice-disclosure {font-size:12px;color:#64646f;line-height:1.5}
+  #fieldForm {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow:auto;line-height:1.5;overflow-wrap:anywhere;word-break:keep-all}
+  #fieldForm .official-task-head {padding:0 0 10px}
+  #fieldForm p {margin:0}
+  #fieldForm button {border-radius:12px;color:var(--ui-ink);font-size:16px}
+  #fieldForm #fieldReview {background:#242429;color:white;min-height:48px}
+  #fieldForm input {color:#202025;border:1px solid #c8c8d0;border-radius:12px}
+  #fieldForm summary {cursor:pointer;padding:10px 0;min-height:44px}
+  #fieldForm details,#teamDesk details.voice-option {font-size:14px;color:#5f606a}
+  #fieldForm .voice-option button,#teamDesk .voice-option button {margin-bottom:8px;width:100%}
+  #fieldForm .voice-option small {font-size:13px}
+  @media(max-width:370px){
+    body #teamDeskEntry #teamDeskMic,body #officialQuickMenu #fieldMic {padding:8px;font-size:15px}
+    #teamDeskEntry #teamDeskOpen .field-icon {display:none}
+  }
+}
