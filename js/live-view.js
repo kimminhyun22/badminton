@@ -1,4 +1,4 @@
-const APP_VERSION='1.10.822';
+const APP_VERSION='1.10.823';
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 // ── 인앱 브라우저 처리 (카카오·밴드·네이버 등) ──
@@ -1255,12 +1255,13 @@ function _officialQualityHtml(d){
 function _officialJumpHtml(d){
   if(!_canFixResult(d))return '';
   const roster=_usesFixedTeams(d)?'팀 명단':'명단';
+  const icon=path=>'<svg class="field-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
   const cells=[
-    '<button type="button" onclick="jumpToLiveSection(\'mvp\')">🏆 MVP</button>',
-    '<button type="button" onclick="jumpToLiveSection(\'roster\')">🧑‍🤝‍🧑 '+esc(roster)+'</button>',
+    '<button type="button" onclick="jumpToLiveSection(\'mvp\')">'+icon('M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a5 5 0 0 0 5 5m11-6h4v1a5 5 0 0 1-5 5m-5 3v6m-4 1h8')+' MVP</button>',
+    '<button type="button" onclick="jumpToLiveSection(\'roster\')">'+icon('M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0m12-3a4 4 0 0 1 0 7m1 3a6 6 0 0 1 4 6')+' '+esc(roster)+'</button>',
     // 「지금 경기」는 뺐습니다 — 운영 현황 바로 아래가 이미 지금 경기라
     // 스스로에게 가는 버튼이었습니다(운영자 2026-08-12).
-    '<button type="button" onclick="jumpToLiveSection(\'bracket\')">🗂 전체 대진표</button>'
+    '<button type="button" onclick="jumpToLiveSection(\'bracket\')">'+icon('M3 4h18v16H3zM3 9h18M3 14h18M9 9v11')+' 전체 대진표</button>'
   ];
   // 「승패·미실시」 칸은 없앴습니다 — 승패는 이제 **경기 카드에서 바로** 누르고,
   // 다시 누르면 지워집니다(운영자 2026-08-12). 시트는 서로 다르게 입력된 경기를
@@ -1271,7 +1272,7 @@ function _officialJumpHtml(d){
   const last=_lastOfficialAction(d);
   if(last){
     acts.push('<button type="button" class="act" onclick="undoTeamOfficialAction()" title="'
-      +esc(last.label)+'">↩️ 되돌리기</button>');
+      +esc(last.label)+'">'+icon('M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2')+' 되돌리기</button>');
   }
   /* 마무리는 **끝이 보일 때** 뜹니다 — 경기가 다 끝났거나, 마지막 라운드에
      들어섰을 때. 예전에는 전부 끝나야만 떴는데, 카드에서 「미실시」를 뗀 뒤로는
@@ -1283,9 +1284,9 @@ function _officialJumpHtml(d){
   const lastRound=rounds.length?Math.max(...rounds):0;
   const onLastRound=!!(lastRound&&Number((d&&d.currentRound)||0)>=lastRound);
   if(_liveFinished(d)){
-    acts.push('<button type="button" class="act" onclick="finishTeamLive()">🔓 마무리 해제</button>');
+    acts.push('<button type="button" class="act" onclick="finishTeamLive()">'+icon('M4 10h16v11H4zM7 10V7a5 5 0 0 1 10 0m-5 8v2')+' 마무리 해제</button>');
   }else if(done||onLastRound){
-    acts.push('<button type="button" class="act" onclick="finishTeamLive()">🏁 팀전 마무리</button>');
+    acts.push('<button type="button" class="act" onclick="finishTeamLive()">'+icon('M5 21V4c5-5 9 5 15 0v10c-6 5-10-5-15 0')+' 팀전 마무리</button>');
   }
   return '<div class="team-official-jump">'+cells.join('')+'</div>'
     +(acts.length?'<div class="team-official-jump acts">'+acts.join('')+'</div>':'');
@@ -2562,7 +2563,9 @@ function buildLiveMatchCard(m,d,opts){
     +(imminent?'<div class="imminent-banner">대진 임박 · 다음 경기 준비해주세요</div>':'')
     +'<div class="live-match-top">'
       +courtTag
-      +'<span class="live-type '+tc+'">'+typeLabel+'</span>'
+      +'<span class="live-type '+tc+'">'
+      +(_canFixResult(d)&&Number(m.num)?'<span class="field-match-number">'+esc(String(m.num))+'번 경기</span> · ':'')
+      +typeLabel+'</span>'
     +'</div>'
     +'<div class="live-versus">'
       +'<div class="live-side blue'+(t1win?' win':'')+'">'
@@ -2645,7 +2648,7 @@ function _ensureScrollTopButton(){
   btn.type='button';
   btn.className='live-scroll-top';
   btn.setAttribute('aria-label','맨 위로 이동');
-  btn.innerHTML='↑<span>맨 위</span>';
+  btn.innerHTML='<svg aria-hidden="true" class="field-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11l7-7 7 7m-7-7v16"/></svg><span>맨 위</span>';
   btn.addEventListener('click',()=>_scrollToTop());
   document.body.appendChild(btn);
   const sync=()=>{

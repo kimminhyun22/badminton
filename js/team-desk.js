@@ -318,7 +318,7 @@ function refresh(){
     const b=document.createElement('button');
     b.type='button';
     b.id='teamDeskOpen';
-    b.innerHTML='<strong>간편 지시<small hidden></small></strong><span>GPT · 피클 ›</span>';
+    b.innerHTML='<strong><svg aria-hidden="true" class="field-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8zM19 2v6m-3-3h6"/></svg>간편 지시<small hidden></small></strong><span>GPT · 피클 ›</span>';
     b.onclick=()=>open(operator());
     head.after(b);
   }

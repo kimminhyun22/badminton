@@ -1,0 +1,237 @@
+/* Courtside UI. Keep visibility, page order, print and permissions with each mode. */
+@media screen {
+  body:is(.km-admin-page,.km-member-page,.km-board-page) {
+    --ui-bg:#f6f6f8; --ui-paper:#fff; --ui-ink:#1d1d21; --ui-muted:#61616c;
+    --ui-line:#dedee4; --ui-soft:#eeeef2;
+    /* Older components take their action colours from the green tokens. */
+    --ui-green:#242429; --ui-green-soft:#f0f0f4;
+    --ui-blue:#1657ad; --ui-blue-soft:#edf4ff; --ui-red:#af283e; --ui-red-soft:#fff0f2;
+    --bdr2:#d3d3da; --bl-softbdr:#dcdce2; --dim2:#696973; --shadow-md:0 8px 30px #1515220e;
+    --accent:#ff7b1d; --accent-ink:#a44100; --accent-soft:#fff4e9;
+    --accent-ring:0 0 0 1px var(--accent),0 0 12px #ff7b1d22;
+    --field-font:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,"Noto Sans KR",sans-serif;
+    font-family:var(--field-font); font-variant-numeric:tabular-nums;
+    -webkit-text-size-adjust:100%; text-size-adjust:100%;
+  }
+  body:is(.km-admin-page,.km-member-page,.km-board-page) :is(h1,h2,h3,button,input,select,textarea,summary) {
+    font-family:var(--field-font); font-variant-numeric:tabular-nums;
+  }
+  body:is(.km-admin-page,.km-member-page,.km-board-page) :is(button,a,summary,input,select,textarea,[tabindex]):focus-visible {
+    outline:3px solid #cb5500!important; outline-offset:2px;
+  }
+  .field-icon { flex:none; vertical-align:-.23em; pointer-events:none }
+  .km-admin-page .h-left .brand-live { color:var(--accent-ink) }
+  body.km-admin-page :is(.header-help-btn,.main-balance-entry) { min-height:44px; font-size:15px }
+  .km-admin-page .nav-bar .nav-tab.active { background:var(--ui-paper); color:var(--ui-ink); border-bottom-color:var(--accent) }
+  .km-admin-page .km-brand-icon,.km-member-brand .km-brand-icon { border-radius:9px }
+  #bottomNav .bnav-btn { min-height:52px; color:var(--ui-muted)!important }
+  #bottomNav .bnav-btn .bnav-icon { color:inherit; border-radius:10px; width:34px; height:29px }
+  #bottomNav .bnav-icon :is(img,svg) { width:22px; height:22px; stroke-width:1.85 }
+  #bottomNav .bnav-btn.active .bnav-icon {
+    background:var(--accent-soft)!important; color:var(--accent-ink)!important;
+    box-shadow:var(--accent-ring)!important; transform:none;
+  }
+  #bottomNav .bnav-btn.active .bnav-label { color:var(--accent-ink) }
+  #bottomNav .bnav-label { font-size:clamp(12px,3.2vw,13px)!important; line-height:1.35 }
+  body.km-admin-page :is(.modal-box,.modal-content) { border-radius:18px }
+  body.km-admin-page :is(.team-tool-btn,.team-home-btn,button.share-primary) img { width:20px; height:20px }
+  body.km-admin-page :is(.daily-dashboard-quick-action,.team-tool-btn,button.share-primary,.btn-gen,.bracket-save-action) {
+    border-radius:12px!important; font-weight:650; min-height:46px;
+  }
+  .km-admin-page .team-management-shortcuts button.team-tool-btn {
+    background:var(--ui-paper); color:var(--ui-ink); border-color:var(--ui-line); font-size:15px;
+  }
+  .km-admin-page .bracket-save-actions .bracket-save-action { color:var(--ui-ink); background:#fff; border:1px solid var(--ui-line); font-size:14px }
+  .bracket-save-action .bracket-save-count { background:var(--ui-soft); color:var(--ui-ink) }
+  #teamMonitorTools { gap:6px; align-items:center }
+  #teamMonitorTools :is(.sync-btn,.team-home-btn,.team-end-entry) {
+    min-height:44px; min-width:44px; font-size:14px; border-radius:12px; padding:7px clamp(6px,1.5vw,12px);
+  }
+  #teamMonitorTools :is(.sync-btn,.team-home-btn) { color:var(--ui-ink); background:#fff; border:1px solid var(--ui-line) }
+  #teamMonitorTools .sync-btn:is([aria-pressed=true],[aria-expanded=true]),#sec-bracket .res-tab.active {
+    color:var(--accent-ink)!important; background:var(--accent-soft)!important; border-color:var(--accent)!important;
+  }
+  #teamMonitorTiming { color:var(--ui-muted); font-size:14px }
+  #sec-bracket .res-tab { min-height:44px; font-size:15px }
+  #autoFlowCard .auto-flow-badge { background:var(--ui-soft); color:var(--ui-ink); border-color:var(--ui-line); font-size:13px }
+  #autoFlowCard #autoFlowBody .auto-flow-btn:not(.share-primary):enabled,
+  body.km-admin-page .btn-gen:enabled,body.km-board-page #showGame:enabled,body .club-board button.cb-open,body #teamDeskOpen {
+    background:var(--ui-green)!important; color:white!important; border:1px solid var(--ui-green)!important;
+    box-shadow:var(--accent-ring)!important; border-radius:14px!important; min-height:50px;
+  }
+  /* Frame the current group once. Team colour always comes from the side in the match. */
+  #tabBracket .round-current .match-grid {
+    outline:none; border-radius:18px; box-shadow:0 0 0 4px var(--ui-bg),0 0 0 5.5px var(--accent),0 0 15px #ff7b1d24;
+  }
+  #tabBracket :is(.round-now-badge,.round-badge,.round-next-badge) { font-size:13px; font-weight:700; animation:none }
+  #tabBracket .round-now-badge,body.km-live-page .current-panel .current-badge,
+  body.km-live-page .round.cur .round-badge,body.km-live-page .now {
+    color:var(--accent-ink)!important; background:var(--accent-soft)!important; border:1px solid var(--accent)!important;
+    font-size:14px!important; box-shadow:none!important; animation:none!important;
+  }
+  #tabBracket .match-card,body.km-live-page .live-board .live-match,#dailyMatchList .daily-court-card,
+  body.km-member-page #eventPanel .event-row.event-active {
+    border:1px solid var(--ui-line)!important; border-radius:16px!important; box-shadow:0 2px 5px #19192305!important;
+  }
+  #tabBracket .court-badge,body.km-live-page .live-board :is(.current-panel,.next-panel) .live-court {
+    color:var(--ui-ink)!important; font-size:20px!important; font-weight:750!important; line-height:1.2;
+  }
+  #tabBracket .mtb,body.km-live-page .live-board .live-type { font-size:14px!important; color:var(--ui-muted)!important; font-weight:600!important }
+  #tabBracket .tm-names { min-width:0; max-width:100% }
+  #tabBracket .tm-name,body.km-live-page .live-board :is(.current-panel,.next-panel) .live-player {
+    font-family:var(--field-font)!important; font-size:18px!important; font-weight:700!important; line-height:1.35!important; white-space:normal!important;
+    max-width:100%; overflow-wrap:anywhere; word-break:keep-all;
+  }
+  #tabBracket .tm-vs { color:var(--ui-muted)!important; font-size:13px!important }
+  #tabBracket .guest-badge { font-size:12px!important }
+  #tabBracket .win-btn:has(.win-dot.blue),.km-live-page .result-entry button.blue-win { --side:var(--ui-blue); --wash:var(--ui-blue-soft) }
+  #tabBracket .win-btn:has(.win-dot.red),.km-live-page .result-entry button.red-win { --side:var(--ui-red); --wash:var(--ui-red-soft) }
+  #tabBracket .win-row .win-btn,body.km-live-page .live-board .result-entry button {
+    background:var(--wash,var(--ui-soft))!important; color:var(--side,var(--ui-ink))!important;
+    border:1px solid transparent!important; min-height:48px!important; padding:9px 6px; border-radius:12px!important;
+    font-size:16px!important; font-weight:700; box-shadow:none!important;
+  }
+  #tabBracket .win-row .win-btn.active,body.km-live-page .live-board .result-entry button.on {
+    background:var(--side,var(--ui-green))!important; color:#fff!important;
+  }
+  #tabBracket .win-dot { width:10px; height:10px; box-shadow:none; background:currentColor }
+  #tabBracket .win-btn.active .win-dot { width:7px; height:13px; border:solid currentColor; border-width:0 2px 2px 0; border-radius:0; transform:rotate(45deg); background:none }
+  #tabBracket .win-label { font-size:inherit; min-width:0; flex:0 1 auto; white-space:normal; overflow-wrap:anywhere }
+
+  /* Shared link, after the officer has selected their name. */
+  body.km-live-page .team-official-overview {
+    background:var(--ui-soft); border:1px solid var(--ui-line); border-radius:18px; box-shadow:none;
+  }
+  .team-official-overview .team-official-overview-head b { font-size:18px; font-weight:750 }
+  .team-official-overview .team-official-overview-head :is(em,span),
+  .team-official-overview .team-official-overview-hint,.team-official-overview .team-official-pace-sub {
+    color:var(--ui-muted); font-size:13px; font-weight:550; line-height:1.45;
+  }
+  body .team-official-overview .team-official-pace-bar>span { background:var(--accent) }
+  body .team-official-overview-stat b { font-size:20px; font-weight:750 }
+  body .team-official-overview-stat span { font-size:13px; font-weight:600 }
+  body .team-official-overview-stat.active,body.km-member-page .official-overview-stat.active {
+    border-color:var(--accent); box-shadow:inset 0 0 0 .5px var(--accent); transform:none;
+  }
+  body .team-official-jump button {
+    display:flex; align-items:center; justify-content:center; gap:5px; min-height:46px;
+    background:#fff; border:1px solid var(--ui-line); color:var(--ui-ink); font-size:14px; font-weight:650; border-radius:12px;
+  }
+  body .team-official-jump button.act { background:var(--ui-paper); color:var(--ui-ink); border-color:var(--bdr2) }
+  body #teamDeskOpen { margin-bottom:12px; text-align:left }
+  #teamDeskOpen .field-icon { color:#ff9c4b; margin-right:7px }
+  #teamDeskOpen span { color:#ececf0; font-weight:550 }
+  body #teamDesk { color:var(--ui-ink); box-shadow:0 15px 65px #15152230 }
+  body #teamDesk::backdrop,body #boardIdentity::backdrop { background:#15151c66 }
+  #teamDesk :is(button,input,textarea,select),#teamDesk #teamDeskChanges select {
+    border-color:var(--bdr2); color:var(--ui-ink); border-radius:12px;
+  }
+  #teamDesk :is(#teamDeskReview,#teamDeskApply:not(.warn),#teamDeskExpand) {
+    background:var(--ui-green); color:white; border-color:var(--ui-green); min-height:48px;
+  }
+  #teamDesk #teamDeskApply:not(.warn) { box-shadow:var(--accent-ring) }
+  #teamDesk :is(#teamDeskPreview:not(.warn),#teamDeskMore,#teamDeskChanges>div) { background:var(--ui-soft); border-color:var(--ui-line) }
+  #teamDesk #teamDeskMore strong,#teamDesk #teamDeskStatus:not(.error) { color:var(--ui-ink) }
+  body #teamDesk #teamDeskOwner,#teamDesk details { color:var(--ui-muted) }
+  #teamDesk summary { min-height:44px; padding-block:10px }
+  body.km-live-page .live-match .live-side { min-width:0; border-radius:12px }
+  body.km-live-page .live-board .live-team-label { display:block!important; font-size:13px!important; font-weight:650 }
+  .km-live-page .live-board .live-side.blue .live-team-label { color:var(--ui-blue)!important }
+  .km-live-page .live-board .live-side.red .live-team-label { color:var(--ui-red)!important }
+  .km-live-page .live-board .live-player.swap { min-height:44px; padding:9px 3px }
+  .km-live-page .live-board .live-player .ready-badge { font-size:12px }
+  .km-live-page .live-board .live-court.editable { display:inline-flex; align-items:center; min-height:44px }
+  .km-live-page .live-board .live-match-top { flex-wrap:wrap; gap:4px 8px }
+  .km-live-page .live-board .live-type { white-space:normal; overflow-wrap:anywhere }
+  .km-live-page .live-board .live-type .field-match-number { color:var(--ui-ink); font-weight:700 }
+  .km-live-page .bracket-pick button,.km-live-page .team-member-att,.km-live-page .team-sub-head button,
+  .km-live-page .team-official-overview-detail-head button { min-width:44px; min-height:44px; font-size:14px }
+  .km-live-page :is(.bracket-name,.bracket-court) { font-size:14px; overflow-wrap:anywhere }
+  .km-live-page .bracket-name { white-space:normal; word-break:keep-all }
+  .km-live-page .bracket-name.swap { min-height:44px; align-content:center }
+  .km-live-page .bracket-pick button.blue.on { background:var(--ui-blue); border-color:var(--ui-blue) }
+  .km-live-page .bracket-pick button.red.on { background:var(--ui-red); border-color:var(--ui-red) }
+  body.km-live-page.team-live-view .round.cur { border-color:var(--ui-line)!important; box-shadow:none!important }
+  .km-live-page .team-member-badge { font-size:12px }
+  .km-live-page .team-sub-cand small { font-size:13px }
+  body.km-live-page .live-scroll-top { width:52px; height:52px; background:var(--ui-green); color:white; box-shadow:var(--shadow-md) }
+  body.km-live-page .live-scroll-top span { font-size:12px; font-weight:650 }
+
+  /* Daily play, entry and the tablet launcher. */
+  body.km-daily-page {
+    --ad-ink:var(--ui-ink); --ad-mut:var(--ui-muted); --ad-hairline:var(--ui-line);
+    --ad-blue:var(--ui-green); --ad-blue-tint:var(--ui-green-soft); --ad-blue-deep:var(--ui-ink);
+  }
+  .km-daily-page .daily-layout {
+    --ml-green:var(--bdr2); --ml-green-deep:var(--ui-green); --ml-green-soft:var(--ui-green-soft);
+  }
+  #operationModeCard .participant-prep-register {
+    border:1px solid var(--ui-line); border-radius:14px; background:white; min-height:60px;
+  }
+  #operationModeCard .participant-prep-register span { background:var(--ui-green); box-shadow:var(--accent-ring) }
+  #operationModeCard .operation-option { background:white; border:1px solid var(--ui-line); border-radius:14px; box-shadow:none }
+  #operationModeCard .operation-option.active { border-color:var(--accent); background:var(--accent-soft) }
+  #operationModeCard :is(.operation-option b,.participant-prep-register b) { font-size:16px }
+  #operationModeCard :is(.operation-option span,.participant-prep-register small,.participant-prep-label,.participant-prep-hint) { font-size:13px; line-height:1.45 }
+  #dailyQuickShareBtn,#dailyQuickStopBtn,#teamMonitorTools button.share-primary { font-size:14px!important }
+  #dailyStartGuide .daily-start-step.current { color:var(--ui-ink); background:var(--accent-soft); border-color:var(--accent) }
+  #dailyStartGuide .daily-start-step.current .daily-start-step-num { color:white; background:var(--ui-green) }
+  #dailyMatchList .daily-court-actions .daily-mini-btn { min-height:48px; min-width:0; font-size:16px!important; font-weight:700 }
+  #dailyMatchList .daily-court-actions .daily-mini-btn.primary-action { color:white; background:var(--ui-green); border-radius:12px!important }
+  #dailyMatchList .daily-icon-btn { min-width:44px; min-height:44px; width:44px; height:44px }
+  #dailyMatchList .daily-icon-btn .daily-ic { width:20px; height:20px; stroke-width:1.9 }
+  #dailyMatchList :is(.daily-active-player,.daily-court-title-btn) { min-height:44px }
+  body #officialQuickMenu:not([hidden]) { background:var(--ui-soft)!important; border:1px solid var(--ui-line) }
+  body #officialQuickMenu button { color:var(--ui-ink) }
+  body #officialQuickMenu button:enabled .official-quick-icon { background:white; color:var(--ui-ink) }
+  body #officialQuickMenu button:enabled:is(:hover,:active) { background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent) }
+  body #officialQuickMenu small { color:var(--ui-muted) }
+  body.km-member-page #eventPanel .event-row.event-active .event-active-meta .event-official-cancel,
+  #eventPanel :is(.event-active-player,.event-next-player).replaceable { min-height:44px }
+  body #eventPanel .event-official-complete { min-height:48px; font-size:16px }
+  body.km-rsvp-page .member.select-card { border-color:var(--ui-line); border-radius:14px!important; color:var(--ui-ink) }
+  body.km-rsvp-page .member.select-card .name { font-size:18px; font-weight:700 }
+  body.km-rsvp-page .select-card .select-badge { color:var(--ui-ink); border-color:var(--ui-line); background:var(--ui-soft); font-size:13px }
+  body.km-rsvp-page .select-card.recent .select-badge { background:var(--accent-soft); border-color:var(--accent); color:var(--accent-ink) }
+  body.km-board-page { background:var(--ui-bg); color:var(--ui-ink) }
+  .km-board-page :is(.brand,.club,button,input,form) { border-color:var(--ui-line) }
+  .km-board-page :is(.club .pick,#actions button,#install summary,#message:not(.error),#boardIdentity) { color:var(--ui-ink) }
+  .km-board-page :is(.pick small,p) { color:var(--ui-muted) }
+  .km-board-page .pick:after { color:var(--accent-ink) }
+  .km-board-page #gameLink { background:var(--ui-bg) }
+  .km-board-page button:active:not(:disabled) { background:var(--accent-soft) }
+  .km-board-page #boardIdentity button[type=submit] { background:var(--ui-green); border-color:var(--ui-green) }
+  body #clubPublicBoard,body #clubPublicBoard::backdrop,body #clubPublicBoard header {
+    background:#18181c; color:#fafafa; border-color:#39393f; font-family:var(--field-font);
+  }
+  body #clubPublicBoard button { background:#f5f5f7; color:#1d1d21; font-family:var(--field-font) }
+  body #clubPublicBoard button:last-child { color:white; background:#343439 }
+  body #clubPublicBoard :is(.cb-details,small,.cb-finished) { color:#c1c1cb }
+  body #clubPublicBoard h2,body #clubPublicBoard b { color:#fafafa }
+  body #clubPublicBoard h2:first-of-type { color:#ffa45f }
+  body #clubPublicBoard>div>div { border-color:#39393f }
+  body #clubPublicBoard>div:not(.cb-next) { border-radius:15px; box-shadow:var(--accent-ring); padding-inline:.3em }
+  body #clubPublicBoard>div>div:last-child { border-bottom:0 }
+  body #clubPublicBoard .cb-next { background:#212125; border-radius:15px; padding-inline:.3em }
+  body #clubPublicBoard .cb-next .cb-hold b { color:#f8cd8c }
+  body #clubPublicBoard .cb-ready { background:#303036; border-radius:10px }
+}
+
+@media screen and (max-width:420px) {
+  body .team-official-jump:not(.acts) button { flex-direction:column; font-size:13px; padding:9px 2px }
+  #teamMonitorTools :is(.sync-btn,.team-home-btn,.team-end-entry) { flex:1 1 auto; font-size:13px; padding-inline:5px }
+  #teamMonitorTiming:not(:empty) { flex-basis:100% }
+  #tabBracket .win-row .win-btn { gap:4px!important }
+}
+@media screen and (min-width:700px) and (min-height:600px) {
+  #tabBracket .tm-name,body.km-live-page .live-board :is(.current-panel,.next-panel) .live-player {
+    font-size:clamp(26px,3.65vw,34px)!important; line-height:1.28!important;
+  }
+  #tabBracket .court-badge,body.km-live-page .live-board :is(.current-panel,.next-panel) .live-court {
+    font-size:clamp(30px,3.8vw,38px)!important;
+  }
+  body.km-live-page :is(.current-grid,.next-list) { grid-template-columns:repeat(2,minmax(0,1fr))!important }
+  #tabBracket .win-row .win-btn,body.km-live-page .live-board .result-entry button { min-height:54px!important; font-size:18px!important }
+  body #eventPanel :is(.event-active-player,.event-next-player).replaceable { min-height:52px }
+  body.km-live-page .live-board .live-team-label,body.km-live-page .live-board .live-type { font-size:16px!important }
+}
