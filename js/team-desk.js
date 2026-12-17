@@ -1,6 +1,7 @@
 // Team LIVE accepts a single draft. Only a present operator can review and send it.
 (function(){
 'use strict';
+const expand=typeof module==='object'&&module.exports?require('../functions/team-expand'):window.TeamExpand;
 const bad=msg=>{throw Error(msg);};
 const key=s=>String(s||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
 const name='([가-힣A-Za-z][가-힣A-Za-z0-9]{0,19})';
@@ -16,8 +17,11 @@ function parse(value){
     return {kind:'sub',num:+m[1],out:m[2],in:m[3]};
   if((m=match(num+'(청|홍)(?: *팀)? *(?:승리|승)(?: *(정정))?')))
     return {kind:'win',num:+m[1],win:m[2]==='청'?'t1':'t2',fix:!!m[3]};
-  if((m=match(name+' (청|홍)(?: *팀)? (남|여)(?:성)? ([sSaAbBcCdDeE]|초심)(?:조|급)? (?:추가|신규 등록|등록)')))
-    return {kind:'add',person:m[1],team:m[2]==='청'?'blue':'red',gender:m[3]==='남'?'M':'F',grade:m[4]==='초심'?'E':m[4].toUpperCase()};
+  if((m=match('(?:전원 *)?([1-9][0-9]?) *게임 *맞추기')))return {kind:'expand',goal:+m[1]};
+  if(/^(?:출전 *수 *맞추기|추가 *대진|대진 *재조정)$/.test(line))return {kind:'expand'};
+  if((m=match(name+' (?:(청|홍)(?: *팀)? )?(남|여)(?:성)? (?:(20대|30대|40대|50대|60대[+]?) )?([sSaAbBcCdDeE]|초심)(?:조|급)? (?:추가|신규 등록|등록)')))
+    return {kind:'add',person:m[1],team:m[2]?(m[2]==='청'?'blue':'red'):'',gender:m[3]==='남'?'M':'F',
+      ...(m[4]?{ageGroup:m[4]==='60대'?'60대+':m[4]}:{}),grade:m[5]==='초심'?'E':m[5].toUpperCase()};
   if(line.includes('예약'))bad('청홍전은 새 조를 예약하지 않습니다. 다음 경기의 번호와 교체할 두 사람을 알려 주세요.');
   bad('아래 예시처럼 한 줄로 입력하세요. 코트 번호 대신 경기 번호를 써 주세요.');
 }
@@ -26,8 +30,8 @@ function invitation(origin,id,start){
   const path=new URL('view.html',origin);
   path.searchParams.set('id',id);
   return '민턴LIVE 청홍전 진행을 도와줘. 한 번에 지시 하나를 아래 형식 중 하나로 바꿔 줘. 모호하면 질문해. 경기 번호는 코트 번호와 달라. 선수 이름, 청홍, 성별, 급수를 추측하지 마. 예시는 실행하지 마.\n'+
-    '7번 청팀 승 / 7번 홍팀 승 정정 / 7번 김하늘 대신 이봄 교체 / 김하늘 지각 / 김하늘 도착 / 김하늘 당일 취소 / 김하늘 조퇴 / 강산 홍팀 남 C 추가\n'+
-    '지각은 일시 제외, 도착은 복귀야. 불참·당일 취소·조퇴는 선수를 제외하고 남은 경기마다 별도 교체가 필요해. 경기 취소나 명부 삭제 요청과 구별해. 명단 밖 선수는 이름·팀·성별·급수(S A B C D E)가 있어야 추가할 수 있어. 다음 경기 교체 예약은 경기 번호와 두 이름으로 교체 형식을 써. 다른 지시는 지원하지 않아.\n'+
+    '7번 청팀 승 / 7번 홍팀 승 정정 / 7번 김하늘 대신 이봄 교체 / 김하늘 지각 / 김하늘 도착 / 김하늘 당일 취소 / 김하늘 조퇴 / 강산 홍팀 남 C 추가 / 이봄 여 40대 B 추가 / 출전 수 맞추기\n'+
+    '지각은 일시 제외, 도착은 복귀야. 불참·당일 취소·조퇴는 선수를 제외하고 남은 경기마다 별도 교체가 필요해. 경기 취소나 명부 삭제 요청과 구별해. 신규는 이름·성별·급수가 필요해. 연령대가 있으면 성별 뒤에 써. 팀을 생략하면 자동 추천해. 추가 인원을 모두 등록한 뒤 전원 출전을 맞추려면 “출전 수 맞추기”를 보내. 다음 경기 교체 예약은 경기 번호와 두 이름으로 교체 형식을 써. 다른 지시는 지원하지 않아.\n'+
     '요청이 오면 정리한 한 줄과 클릭 가능한 [지시 확인](주소) 링크를 줘. 아래 주소 끝에 그 한 줄만 UTF-8 URL 인코딩해서 붙이고 주소의 #과 &는 그대로 유지해. 다른 경기 주소는 쓰지 마. 임원이 직접 확인해야 적용되니 완료했다고 말하지 마.\n'+path.href+'#team='+start+'&desk=';
 }
 function readDraft(url){
@@ -39,7 +43,7 @@ function readDraft(url){
 }
 function player(people,query){
   const rows=people.filter(p=>key(p.n)===key(query));
-  if(rows.length!==1)bad(rows.length?'동명이인입니다. 명단에서 직접 확인하세요.':'해당 선수가 없습니다. 신규 등록은 이름·팀·성별·급수가 필요합니다.');
+  if(rows.length!==1)bad(rows.length?'동명이인입니다. 명단에서 직접 확인하세요.':'해당 선수가 없습니다. 신규 등록은 이름·성별·급수가 필요합니다.');
   return rows[0];
 }
 function openGames(matches,n){
@@ -53,12 +57,42 @@ function plan(line,ctx){
   const cmd=parse(line),{people,matches,rounds,late,options,started,label}=ctx;
   const target=q=>player(people,q);
   const identity=p=>[p.n,p.id||p.memberId||'',p.team];
+  if(cmd.kind==='expand'){
+    if(!expand||!ctx.d)bad('최신 팀전 링크에서 다시 열어 주세요.');
+    if(cmd.goal&&cmd.goal!==Number(ctx.d.gamesPerPlayer))bad('이 대회의 목표는 1인 '+ctx.d.gamesPerPlayer+'게임입니다.');
+    const locked=ctx.locked||[],p=expand.plan(ctx.d,{locked});
+    const longer=p.end-p.last,minutes=longer*({15:9,21:12,25:15}[ctx.d.pointSystem]||15);
+    const extra=p.totals.filter(x=>x.after>p.goal);
+    const lines=[matches.length+' → '+p.matches.length+'경기 · '+p.last+' → '+p.end+'라운드'+
+      (longer?' · 약 '+minutes+'분 연장 필요':' · 라운드 연장 없음')];
+    const deficits=p.totals.filter(x=>x.before<p.goal);
+    lines.push(...deficits.map(x=>x.n+' '+x.before+' → '+x.after+'게임 ('+
+      p.matches.filter(m=>!m.voided&&[...m.t1,...m.t2].includes(x.n)).sort((a,b)=>a.round-b.round).map(m=>m.num+'번').join(' · ')+')'));
+    lines.push(extra.length?'추가 출전 '+extra.map(x=>x.n+' '+x.after+'회').join(', '):'출전 대상 모두 같은 횟수입니다.');
+    lines.push('현재 라운드·기록·시작한 경기 유지'+(p.reserved.length?' · 고정 '+p.reserved.join(', ')+'번':''));
+    if(p.away.length)lines.push('제외 '+p.away.join(', ')+' · 해당 자리는 그대로입니다. 불참이 확정되면 먼저 교체하세요.');
+    const risk=p.gaps.some(g=>g.risk);
+    lines.push('변경 경기 최대 전력 차  합계 '+Math.max(...p.gaps.map(g=>g.raw)).toFixed(2)+' · 파트너 보정 '+Math.max(...p.gaps.map(g=>g.adj)).toFixed(2));
+    if(risk)lines.push('주의 · 권장 전력 차를 넘는 경기가 있습니다.');
+    if(p.consecutive||p.repeats)lines.push('전체 연속 출전 '+p.consecutive+'회 · 파트너 반복 '+p.repeats+'회');
+    for(const m of [...p.modified].sort((a,b)=>a.round-b.round||a.court-b.court)){
+      const old=matches.find(o=>o.num===m.num);
+      const diff=old?[...old.t1,...old.t2].map((n,i)=>n===[...m.t1,...m.t2][i]?'':n+'→'+[...m.t1,...m.t2][i]).filter(Boolean).join(' · '):'신규';
+      lines.push(m.num+'번 '+m.round+'R '+m.court+'코트 · '+diff+'\n'+m.t1.join('·')+' 대 '+m.t2.join('·'));
+    }
+    lines.push('적용 후 한 번에 되돌릴 수 없습니다.'+(longer?' 종료 가능 시간을 확인하세요.':''));
+    return {title:'출전 대상 '+p.totals.length+'명 · 최소 '+p.goal+'게임',note:lines.join('\n'),warning:!!(longer||risk||p.away.length),
+      command:{type:'team-official-expand',expected:p.key,locked}};
+  }
   if(cmd.kind==='add'){
     if(people.some(p=>key(p.n)===key(cmd.person)))bad('이미 명단에 있는 선수입니다. 지각을 해제하려면 이름 뒤에 도착을 입력하세요.');
-    const {team,grade,gender,person}=cmd;
+    const {grade,gender,person,ageGroup}=cmd;
     const level={S:7,A:6,B:5,C:4,D:3,E:2}[grade]-(gender==='F'?1:0);
-    return {title:person+' · '+label(team)+' 명단 추가',note:(gender==='F'?'여':'남')+' · '+(grade==='E'?'초심':grade+'조')+' · 이번 팀전만 등록합니다. 출전하려면 경기에서 교체해 주세요.',
-      command:{type:'team-official-roster',action:'add',playerName:person,team,gender,grade,level}};
+    const team=cmd.team||(ctx.d&&expand?.recommend(ctx.d,{level,gender,ageGroup}));
+    if(!team)bad('청팀 또는 홍팀을 지정해 주세요.');
+    const after=ctx.d?.expansionSupport===1?'추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':'출전하려면 경기에서 교체해 주세요.';
+    return {title:person+' · '+label(team)+(cmd.team?'':' 추천')+' 명단 추가',note:(gender==='F'?'여':'남')+' · '+(ageGroup?ageGroup+' · ':'')+(grade==='E'?'초심':grade+'조')+' · 이번 팀전만 등록합니다. '+after,
+      command:{type:'team-official-roster',action:'add',playerName:person,team,gender,grade,level,...(ageGroup?{ageGroup}:{})}};
   }
   if(cmd.kind==='late'){
     const p=target(cmd.person);
@@ -147,6 +181,8 @@ function reset(){
   owner=rosterKey='';
   changeBox.replaceChildren();
   changeBox.hidden=true;
+  el('More').hidden=true;
+  el('Locks').value='';
   clear();
   input.value=el('Copy').value='';
   el('Copy').hidden=true;
@@ -163,7 +199,7 @@ function build(){
       url.searchParams.get('id')!==liveId||draft.start!==op.start)bad('다른 팀전의 링크입니다.');
     line=draft.line;
   }
-  return {owner,line,plan:plan(line,{people,matches:d.matches||[],rounds:_swappableRounds(d),
+  return {owner,line,plan:plan(line,{d,people,locked:el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),matches:d.matches||[],rounds:_swappableRounds(d),
     late:_lateOn,options:(m,n)=>_substituteCandidates(d,m,n),started:m=>_isMatchUnderway(d,m),label:t=>liveTeamLabel(d,t)})};
 }
 function valid(last){
@@ -179,10 +215,11 @@ function review(){
     preview.textContent=[p.place,p.title,p.note].filter(Boolean).join('\n');
     preview.classList.toggle('warn',!!p.warning);
     apply.classList.toggle('warn',!!p.warning);
-    apply.textContent=p.warning?'주의사항 확인 후 교체':'확인하고 적용';
+    apply.textContent=p.command.type==='team-official-expand'?'확인하고 대진 적용':p.warning?'주의사항 확인 후 교체':'확인하고 적용';
     preview.hidden=apply.hidden=false;
     input.blur();
-    apply.scrollIntoView({block:'nearest'});
+    if(p.command.type==='team-official-expand')preview.scrollIntoView({block:'start'});
+    else apply.scrollIntoView({block:'nearest'});
   }catch(err){clear(err.message);}
 }
 // The shared exclusion flag is reversible. No replacements are implied by it.
@@ -191,12 +228,22 @@ function showChanges(op){
   const list=changes(op.people,matches,_lateOn);
   const total=list.reduce((sum,x)=>sum+x.games.length,0);
   const summary='제외 '+list.length+'명 · 남은 '+total+'자리';
+  let shortage=null;
+  if(expand&&op.d.expansionSupport===1&&op.d.currentRound){
+    try{shortage=expand.summary(op.d);}catch(_){}
+  }
+  const deficit=shortage?.short.length||0;
   const badge=el('Open')?.querySelector('small');
   if(badge){
-    badge.hidden=!list.length;
-    badge.textContent=list.length?summary:'';
+    badge.hidden=!list.length&&!deficit;
+    badge.textContent=[list.length?summary:'',deficit?'출전 부족 '+deficit+'명':''].filter(Boolean).join(' · ');
   }
   if(!dialog.open||op.id!==owner||busy)return;
+  el('More').hidden=!deficit;
+  if(deficit){
+    el('Short').textContent=shortage.short.map(x=>x.n+' '+x.games.length+'/'+shortage.goal+'회').join(' · ');
+    el('Expand').textContent='전원 '+shortage.goal+'게임 맞추기';
+  }
   const stamp=JSON.stringify([op.id,op.people,matches,list,op.d.currentRound]);
   if(stamp===rosterKey)return;
   rosterKey=stamp;
@@ -291,6 +338,12 @@ function receive(){
   refresh();
 }
 input.oninput=()=>clear();
+el('Locks').oninput=()=>clear();
+el('Expand').onclick=()=>{
+  if(busy)return;
+  input.value='출전 수 맞추기';
+  review();
+};
 input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();review();}};
 el('Review').onclick=review;
 el('Close').onclick=()=>dialog.close();
@@ -316,7 +369,7 @@ apply.onclick=async()=>{
   if(busy)return;
   const last=snapshot;
   if(!valid(last))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
-  const controls=[input,el('Review'),apply,el('Close'),el('Prompt'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
+  const controls=[input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),el('Prompt'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
   busy=true;
   controls.forEach(b=>b.disabled=true);
   status('서버에 확인 중…');
@@ -324,7 +377,7 @@ apply.onclick=async()=>{
     const ok=await _sendTeamOfficialCommand('desk',last.plan.command,'',()=>valid(last));
     if(owner!==last.owner)return;
     clear();
-    if(ok){input.value='';status('적용 완료 · '+last.plan.title);}
+    if(ok){input.value='';status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));}
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
   }finally{
     busy=false;

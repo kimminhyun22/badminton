@@ -17,6 +17,7 @@
 
 const fieldSubstitution = require('./team-field-substitution');
 
+const expansion = require('./team-expand');
 const SUPPORTED_TYPES = new Set([
   'team-official-substitute',
   'team-official-result',
@@ -26,6 +27,7 @@ const SUPPORTED_TYPES = new Set([
   'team-official-court',
   'team-official-finish',
   'team-official-roster',
+  'team-official-expand',
   'team-official-undo'
 ]);
 
@@ -720,6 +722,10 @@ function applyRoster(session, request, now, operation){
       n: name, l: level, g: text(request.gender || ''), gr: grade,
       isGuest: true, addedByOfficial: true
     };
+    if(Object.hasOwn(AGE_BONUS,request.ageGroup))row.a=request.ageGroup;
+    if(!session.late&&(session.attendanceSeeded||session.attendanceMode==='rsvp')){
+      session.attendance={...(session.attendance||{}),[attendanceKey(name)]:{name,ts:now,source:'official-add'}};
+    }
     if(fixedTeams){
       members[side] = Array.isArray(members[side]) ? members[side] : [];
       members[side].push(row);
@@ -732,7 +738,7 @@ function applyRoster(session, request, now, operation){
       members.all.push(row);
     }
     pushRosterEdit(session, {at:number(now, Date.now()), action:'add', name,
-      team:fixedTeams ? side : '', level, grade, gender:text(request.gender || ''),
+      team:fixedTeams ? side : '', level, grade, gender:text(request.gender || ''), ...(row.a?{ageGroup:row.a}:{}),
       by:text(request.actorPlayerName || '')});
     pushLog(session, {at:number(now, Date.now()), by:text(request.actorPlayerName || ''),
       type:'roster', label:`${name} 명단 추가${fixedTeams ? ` (${side === 'red' ? '홍' : '청'}팀)` : ''}`,
@@ -813,6 +819,26 @@ function applyUndo(session, request, now, operation){
 }
 
 /* 명령 하나를 실행합니다. `silent` 면 기록을 남기지 않습니다(되돌리기 전용). */
+function applyExpansion(session,request,now,operation){
+  if(!usesFixedTeams(session)||session.expansionSupport!==1)return '최신 팀전으로 게시한 뒤 사용할 수 있습니다.';
+  if(now>=number(session.expiresAt,0)||session.finishedAt)return '종료된 경기입니다.';
+  if(!request.expected||typeof request.expected!=='string')return '대진을 먼저 확인하세요.';
+  let p;
+  try{p=expansion.plan(session,{locked:request.locked});}
+  catch(err){return err.message||'대진을 조정할 수 없습니다.';}
+  if(request.expected!==p.key)return '대진 또는 선수 상태가 변경됐습니다. 다시 확인하세요.';
+  const previous=session.expansion;
+  session.expansion={v:1,revision:(previous?.revision||0)+1,baseCount:previous?.baseCount||session.matches.length,
+    matchStartedAt:session.matchStartedAt,at:now,scoreVersion:'team-field-v1',locked:p.pins,delayed:p.delayed};
+  session.matches=p.matches;
+  session.quality=null;
+  recountSession(session);
+  pushLog(session,{at:now,by:text(request.actorPlayerName),type:'expand',
+    label:'전원 최소 '+p.goal+'게임 · '+p.added.length+'경기 추가 · 기존 '+(p.modified.length-p.added.length)+'경기 조정'});
+  operation.result={expansion:{revision:session.expansion.revision,added:p.added.length,rounds:p.end}};
+  return '';
+}
+
 function runCommand(session, request, now, operation, options = {}){
   const before = Array.isArray(session.officialLog) ? session.officialLog.length : 0;
   let reason;
@@ -831,6 +857,8 @@ function runCommand(session, request, now, operation, options = {}){
       reason = applyCourt(session, request, now, operation); break;
     case 'team-official-finish':
       reason = applyFinish(session, request, now, operation); break;
+    case 'team-official-expand':
+      reason = applyExpansion(session, request, now, operation); break;
     case 'team-official-roster':
       reason = applyRoster(session, request, now, operation); break;
     case 'team-official-undo':

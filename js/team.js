@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.821';
+const APP_VERSION = '1.10.822';
 
 /* ═══ GLOBALS ═══ */
 const LV_LABEL={7:'S',6:'S',5:'A',4:'B',3:'C',2:'D',1:'E',0:'E'};
@@ -3848,7 +3848,7 @@ function _teamValidateLiveDataForCurrent(data){
     return false;
   }
   const ownerRsvpId=_currentBracketRsvpId();
-  if(ownerRsvpId&&data.rsvpId&&data.rsvpId!==ownerRsvpId){
+  if((ownerRsvpId&&data.rsvpId&&data.rsvpId!==ownerRsvpId)||!_teamExpansionMatches(data)){
     alert(_teamLiveMismatchMessage());
     _teamResetLocalLiveState(_liveId);
     return false;
@@ -3869,6 +3869,7 @@ function _teamValidateLiveDataForCurrent(data){
 /* 현재 대진·스코어를 직렬화 (뷰어가 읽을 형태) */
 function _buildLiveState(){
   _teamRefreshQualityPhase();
+  if(_teamQualitySummary?.bracketKey&&_teamQualitySummary.bracketKey!==_teamLiveSignature())_teamQualitySummary=null;
   const isTeam=!!(currentSettings && currentSettings.teamMode);
   const matchMode=isTeam?'team':'free';
   const _s=(v)=>(v==null?'':String(v));
@@ -3925,6 +3926,7 @@ function _buildLiveState(){
          반영하는데 교체는 급수 숫자만 봐서, 30대 C를 40대 C로 바꿔도 "그대로"로
          나왔습니다(운영자 2026-08-12 실전 제보). */
       ...(Number.isFinite(p.skillRating)?{skillRating:p.skillRating}:{}),id:memberId,n:p.name||'',l:p.level||0,g:p.gender||'',gr:p.grade||'',a:p.ageGroup||'',
+      ...(p.addedByOfficial?{addedByOfficial:true}:{}),
       isGuest:!!p.isGuest,
       isClubOfficial:!!p.isClubOfficial,
       partnerName:p.partnerName||getPartnerOf(p.name)||'',
@@ -3946,6 +3948,7 @@ function _buildLiveState(){
     kind:'teamLive',
     appMode:'teamLive',
     matchMode,
+    expansionSupport:1,
     title: (isTeam? (bn2+' vs '+wn2):'팀전 자유 대진'),
     eventLabel:_teamLiveEventLabel(),
     bracketKey:_teamLiveSignature(),
@@ -4213,14 +4216,84 @@ function _syncLiveWinsFromData(data){
         (`_teamValidateLiveDataForCurrent`)
 
    그래서 서버를 진실로 보고 로컬을 맞춘다. 다만 **구조가 같을 때만** — 경기
-   수·번호·라운드·코트가 그대로이고 바뀐 이름이 오늘 명단 안에 있을 때만
-   받아 적는다. 정말 다른 대진이면 기존 경고가 그대로 떠야 하기 때문이다. */
+   번호와 라운드를 보존하고 오늘 명단의 이름만 쓴다. 경기 수의 증가는
+   서버가 같은 중계의 증설로 표시한 경우에만 별도로 확인한다. */
 const _TEAM_MATCH_SLOTS=[['team1A','t1',0],['team1B','t1',1],['team2C','t2',0],['team2D','t2',1]];
+let _teamExpansionAnchor=null;
+let _teamSeenWins='';
+function _teamWinKey(matches){
+  return JSON.stringify(matches.map(m=>[m.num,m.win||'',m.winAt||0]));
+}
+
+// 재접속 전에는 저장본에서 가져온 시작 시각을 쓴다. 같은 코드로 열린 다른
+// 운동이나, 뒤늦게 수신한 옛 대진이 명단과 승패를 바꾸지 못하게 한다.
+function _teamExpansionMatches(data){
+  const e=data?.expansion,previous=_teamExpansionAnchor;
+  if(!e){
+    if(previous?.revision)return false;
+    if(!data?.matches||typeof _liveId==='undefined')return true;
+    const expected=_liveMatchStartedAt||previous?.matchStartedAt;
+    return (!expected||!data.matchStartedAt||expected===data.matchStartedAt)&&
+      (!previous?.liveId||previous.liveId===_liveId)&&
+      (!data.rsvpId||!_currentBracketRsvpId()||data.rsvpId===_currentBracketRsvpId());
+  }
+  const rows=data.matches,started=_liveMatchStartedAt||previous?.matchStartedAt;
+  if(!currentSettings?.teamMode||data.matchMode!=='team'||!Array.isArray(rows)||!Array.isArray(data.rosterEdits||[])||
+      !Number.isSafeInteger(started)||started<=0||started!==data.matchStartedAt||started!==e.matchStartedAt||
+      (previous?.liveId&&previous.liveId!==_liveId)||(_currentBracketRsvpId()||null)!==(data.rsvpId||null)||
+      e.v!==1||!Number.isSafeInteger(e.revision)||e.revision<1||e.revision<(previous?.revision||0)||
+      !Number.isSafeInteger(e.baseCount)||e.baseCount<1||e.baseCount>currentMatches.length||
+      (previous?.revision?previous.baseCount!==e.baseCount:currentMatches.length!==e.baseCount)||
+      rows.length<currentMatches.length||(previous?.revision===e.revision&&rows.length!==currentMatches.length))return false;
+  const names=new Set(currentParticipants.map(p=>_teamLiveSigName(p.name)));
+  for(const edit of data.rosterEdits||[]){
+    const n=_teamLiveSigName(edit?.name);
+    if(edit?.action==='add')names.add(n);
+    else if(edit?.action==='remove')names.delete(n);
+  }
+  const occupied=new Set(),nums=new Set(),players=new Set();
+  for(const row of rows){
+    if(!row||!Number.isSafeInteger(row.num)||row.num<1||row.num>rows.length||nums.has(row.num)||
+        !Number.isSafeInteger(row.round)||row.round<1||!Number.isSafeInteger(row.court)||row.court<1||
+        !['여복','남복','혼복','보정','종목 미확인'].includes(row.type)||
+        row.court>currentSettings.courts||!Array.isArray(row.t1)||row.t1.length!==2||
+        !Array.isArray(row.t2)||row.t2.length!==2)return false;
+    nums.add(row.num);
+    const local=currentMatches[row.num-1];
+    if(local&&(row.num!==local.matchNumber||row.round!==local.round))return false;
+    const court=row.round+'/'+row.court;
+    if(occupied.has(court))return false;
+    occupied.add(court);
+    for(const name of [...row.t1,...row.t2]){
+      const n=_teamLiveSigName(name);
+      const seat=row.round+'/'+n;
+      if(!n||!names.has(n)||(!row.voided&&players.has(seat)))return false;
+      if(!row.voided)players.add(seat);
+    }
+  }
+  return data.bracketKey===_teamLiveSignatureFromData(data);
+}
+
+function _teamRecountAssignments(){
+  const byName=new Map();
+  for(const p of currentParticipants){
+    byName.set(p.name,p);
+    p.gamesPlayed=p.lastRoundPlayed=p.menDoublesPlayed=p.womenDoublesPlayed=p.mixedDoublesPlayed=p.adjustmentPlayed=0;
+  }
+  for(const m of currentMatches){
+    if(m.voided)continue;
+    const kind=m.type==='남복'?'menDoublesPlayed':m.type==='여복'?'womenDoublesPlayed':m.type==='혼복'?'mixedDoublesPlayed':'adjustmentPlayed';
+    for(const [slot] of _TEAM_MATCH_SLOTS){
+      const p=byName.get(m[slot]?.name);
+      if(p){p.gamesPlayed++;p[kind]++;p.lastRoundPlayed=Math.max(p.lastRoundPlayed,m.round);}
+    }
+  }
+}
 function _teamAdoptServerMatches(data){
   const rows=(data&&Array.isArray(data.matches))?data.matches:null;
   const skip={applied:false,changed:0,swaps:[]};
   if(!rows||!rows.length||!currentMatches.length)return skip;
-  if(rows.length!==currentMatches.length)return skip;
+  if(rows.length!==currentMatches.length&&(!data.expansion||!_teamExpansionMatches(data)))return skip;
   const byNum=new Map();
   rows.forEach((row,i)=>{ if(row)byNum.set(Number(row.num)||(i+1),row); });
   const plan=[];
@@ -4242,6 +4315,20 @@ function _teamAdoptServerMatches(data){
       if(!player)return skip;
       plan.push({index:i,slot,player,out:(local[slot]&&local[slot].name)||'',in:player.name});
     }
+  }
+  // 새 경기 번호는 뒤에 붙이되 라운드와 코트는 서버 값을 따른다.
+  // 기존 승패는 배열 인덱스에 연결되어 있으므로 원본 배열을 정렬하지 않는다.
+  const appended=[];
+  for(let num=currentMatches.length+1;num<=rows.length;num++){
+    const row=byNum.get(num);
+    const next={matchNumber:num,round:row.round,court:row.court,type:row.type,
+      isFiller:!!row.isFiller,team1Side:'청팀',voided:!!row.voided};
+    for(const [slot,side,pos] of _TEAM_MATCH_SLOTS){
+      next[slot]=currentParticipants.find(p=>_teamLiveSigName(p.name)===_teamLiveSigName(row[side][pos]));
+      if(!next[slot])return skip;
+    }
+    _teamRecalcMatchLevels(next);
+    appended.push(next);
   }
   // 임원이 바꾼 코트·종목·미실시 상태를 다음 게시에 보존한다.
   let metadataChanges=0;
@@ -4267,7 +4354,8 @@ function _teamAdoptServerMatches(data){
     local[slot]=player;
   });
   for(const index of new Set(plan.map(change=>change.index)))_teamRecalcMatchLevels(currentMatches[index]);
-  return {applied:true,changed:plan.length+metadataChanges,swaps:plan.map(p=>({out:p.out,in:p.in}))};
+  currentMatches.push(...appended);
+  return {applied:true,added:appended.length,changed:plan.length+metadataChanges+appended.length,swaps:plan.map(p=>({out:p.out,in:p.in}))};
 }
 /**
  * 임원이 현장에서 고친 **명단**을 관리자도 따라갑니다.
@@ -4291,10 +4379,13 @@ function _teamAdoptServerRoster(data){
     if(edit.action==='add'){
       if(has(name)) return;
       const side=String(edit.team||'')==='red'?'red':'blue';
-      const teamLabel=side==='red'?(teamNames&&teamNames.white||'홍팀'):(teamNames&&teamNames.blue||'청팀');
-      const player={name,level:Number(edit.level)||4,grade:String(edit.grade||''),
-        gender:String(edit.gender||''),isGuest:true,isClubOfficial:false,
-        team:currentSettings&&currentSettings.teamMode?teamLabel:''};
+      const source=(data.members?.[side]||data.members?.all||[]).find(p=>_teamLiveSigName(p.n||p.name)===_teamLiveSigName(name));
+      const player={name,memberId:String(source?.id||source?.memberId||''),
+        level:Number(source?.l??edit.level)||4,grade:String(source?.gr||edit.grade||''),
+        gender:String(source?.g||edit.gender||''),ageGroup:source?.a||source?.ageGroup||edit.ageGroup||'',addedByOfficial:true,
+        ...(Number.isFinite(source?.skillRating)?{skillRating:source.skillRating}:{}),
+        isGuest:true,isClubOfficial:false,
+        team:currentSettings&&currentSettings.teamMode?(side==='red'?'홍팀':'청팀'):''};
       _teamEnsureMemberId(player);
       currentParticipants.push(player);
       if(teamAssignment){
@@ -4321,10 +4412,19 @@ function _teamAdoptServerRoster(data){
 
 /* 받아 적은 뒤 화면·점수·저장까지 맞춥니다. 바뀐 게 없으면 아무것도 하지 않습니다. */
 function _teamAdoptServerMatchesAndRender(data,opts={}){
+  if(!_teamExpansionMatches(data))return {applied:false,changed:0,swaps:[],blocked:true};
   // 명단이 먼저입니다. 대진에 실린 새 이름을 관리자가 알아야 교체가 반영됩니다.
   const roster=_teamAdoptServerRoster(data);
   const outcome=_teamAdoptServerMatches(data);
+  if(data?.expansion&&outcome.applied){
+    const e=data.expansion;
+    _teamExpansionAnchor={liveId:_liveId,matchStartedAt:e.matchStartedAt,revision:e.revision,baseCount:e.baseCount};
+  }
+  outcome.rosterChanged=roster.applied;
   if(!outcome.changed && !roster.applied)return outcome;
+  _teamRecountAssignments();
+  if(typeof _teamQualitySummary!=='undefined')_teamQualitySummary=null;
+  if(roster.applied&&typeof renderTeamList==='function'&&teamAssignment)renderTeamList();
   if(currentMatches.length)renderResults(currentMatches,currentParticipants,currentSettings);
   updateScores();   // 팀 합계 재계산 + 저장 예약 + (중계 중이면) 바뀐 명단으로 재게시
   saveState();
@@ -4335,7 +4435,9 @@ function _teamAdoptServerMatchesAndRender(data,opts={}){
       if(roster.removed.length)bits.push(`제외 ${roster.removed.join(', ')}`);
       showWarn(`임원이 명단을 고쳤습니다 — ${bits.join(' · ')}. 관리자 명단도 맞췄습니다.`);
     }
-    if(outcome.swaps.length){
+    if(outcome.added){
+      showWarn('임원이 '+outcome.added+'경기를 추가했습니다. 총 '+currentMatches.length+'경기로 맞췄습니다.');
+    }else if(outcome.swaps.length){
       const preview=outcome.swaps.slice(0,3).map(s=>`${s.out}→${s.in}`).join(', ');
       const more=outcome.swaps.length>3?` 외 ${outcome.swaps.length-3}건`:'';
       showWarn(`임원이 현장에서 대체 투입했습니다 — ${preview}${more}. 대진을 서버 기준으로 맞췄습니다.`);
@@ -4358,6 +4460,8 @@ function _bindLiveAdminListener(){
   _liveAdminRef=_fbDb.ref('live/'+_liveId);
   _liveAdminHandler=snap=>{
     const data=(snap&&snap.exists&&snap.exists())?(snap.val()||{}):{};
+    if(!Array.isArray(data.matches)||!_teamExpansionMatches(data))return;
+    _teamSeenWins=_teamWinKey(data.matches);
     if(globalThis.KokTeamPredictionRecap?.setOfficialFinish(!!data.finishedAt))scheduleSave();
     _liveLate=data.late||_teamLegacyLateMap(data);
     _liveParty=data.party||{};
@@ -4370,8 +4474,9 @@ function _bindLiveAdminListener(){
     // 반영하는 동안은 게시를 멈춘다(서버가 진실이므로 되쏠 이유가 없다).
     _liveApplyingServer=true;
     try{
-      _teamAdoptServerMatchesAndRender(data);
+      const outcome=_teamAdoptServerMatchesAndRender(data);
       _syncLiveWinsFromData(data);
+      if(outcome.rosterChanged||outcome.added)_teamSyncLiveRsvp();
     }finally{ _liveApplyingServer=false; }
     _renderLiveOpsSummary();
     renderTeamTemporaryOperatorPanel();
@@ -4412,8 +4517,16 @@ async function startLiveBroadcast(){
     _liveParty={...(sameRsvp?_liveParticipantStateMap(prevData.party||{}):{}),...(activeRsvpOwns?_rsvpPartyMap():{})};
     _liveResultInputs=prevData.resultInputs||{};
     _liveResultConflicts=prevData.resultConflicts||{};
+    if(prevData.expansion||prevData.expansionSupport===1){
+      _teamSeenWins=_teamWinKey(prevData.matches);
+      _liveApplyingServer=true;
+      try{_syncLiveWinsFromData(prevData);}finally{_liveApplyingServer=false;}
+    }
     const state={..._buildLiveState(),late:_liveLate||{},party:_liveParty||{}};
-    await liveRef.update(state);
+    if(currentSettings.teamMode&&(prevData.expansionSupport===1||prevData.expansion)){
+      if(!await _teamPublishCurrent(liveRef,state))throw Error('임원이 대진을 변경했습니다. 다시 연결해 주세요.');
+    }else await liveRef.update(state);
+    if(typeof _teamWinKey==='function')_teamSeenWins=_teamWinKey(state.matches);
     globalThis.KokTeamPredictionRecap?.restore(prediction,true,!!prevData.finishedAt);
   }catch(e){
     _liveOn=previousLiveOn;_liveMatchStartedAt=previousStartedAt;_teamFinishedAt=previousFinishedAt;
@@ -4425,6 +4538,7 @@ async function startLiveBroadcast(){
   _updateLiveUI();
   saveState();
   await rsvpPushEventState();
+  if(typeof _teamSyncLiveRsvp==='function')await _teamSyncLiveRsvp();
 }
 
 function _teamStoredLiveMatchesCurrentBracket(savedId){
@@ -4521,6 +4635,7 @@ async function _tryResumeLive(opts={}){
       // Firebase의 win 데이터로 winOverride 복원 (앱 재시작으로 초기화됐어도 승패 유지)
       // round+court 기준으로 win 매핑 (인덱스 불일치 방지)
       const fbMatches=data.matches||[];
+      _teamSeenWins=_teamWinKey(fbMatches);
       Object.keys(winOverride).forEach(k=>delete winOverride[k]);
       Object.keys(liveWinAt).forEach(k=>delete liveWinAt[k]);
       const fbWinMap={};
@@ -4536,7 +4651,8 @@ async function _tryResumeLive(opts={}){
       });
       if(currentMatches.length) renderResults(currentMatches,currentParticipants,currentSettings);
 
-      await pushLiveState(); // 복원된 승패로 Firebase 업데이트
+      const posted=await pushLiveState(); // 기존 중계도 증설 지원을 알린다.
+      if(posted)await _teamSyncLiveRsvp();
       const base=location.origin+location.pathname.replace(/[^/]*$/,'');
       const url=base+'view.html?id='+_liveId;
       alert(`✅ 중계 재개됐어요!
@@ -4564,6 +4680,67 @@ async function resumeTeamLiveBroadcast(){
 /* 오래된 실시간 데이터 정리는 서버(cleanupExpiredLive)가 맡습니다.
    클라이언트가 live 전체를 읽던 경로를 없앴습니다(개인정보 노출 차단). */
 
+// 이전 관리자 탭에서 임원의 확정 대진을 지우지 않도록 읽기와 저장을 한 번에 한다.
+// 임원의 증설 기록과 운영 로그는 서버에만 있고 관리자 게시본에는 없다.
+async function _teamPublishCurrent(ref,state,rolesOnly=false){
+  const revision=_teamExpansionAnchor?.revision||0;
+  const seenWins=_teamSeenWins,desiredWins=_teamWinKey(state.matches);
+  const roster=m=>['blue','red','all'].flatMap(k=>(m?.[k]||[]).map(p=>k+'|'+p.id+'|'+p.n)).sort();
+  const members=JSON.stringify(roster(state.members));
+  const result=await _teamExistingTransaction(ref,server=>{
+    if(!server||server.matchStartedAt!==state.matchStartedAt||(server.rsvpId||null)!==(state.rsvpId||null)||
+       (server.expansion&&server.expansion.matchStartedAt!==state.matchStartedAt)||
+       (server.expansion?.revision||0)!==revision||!Array.isArray(server.matches)||
+       server.matches.length!==state.matches.length||_teamLiveSignatureFromData(server)!==state.bracketKey||
+       JSON.stringify(roster(server.members))!==members)return;
+    if(rolesOnly)return {...server,officials:state.officials,members:state.members,updatedAt:state.updatedAt};
+    const serverWins=_teamWinKey(server.matches);
+    if(serverWins!==seenWins&&serverWins!==desiredWins)return;
+    const matches=state.matches.map((m,i)=>{
+      const old=server.matches[i];
+      if(old.num!==m.num||!!old.voided!==!!m.voided)return null;
+      if((old.win||null)!==m.win)return m;
+      return {...old,...m};
+    });
+    if(matches.includes(null))return;
+    const next={...server,...state,members:{...state.members},matches,officials:server.officials||null,
+      resultInputs:server.resultInputs||null,resultConflicts:server.resultConflicts||null};
+    for(const side of ['blue','red']){
+      const byId=new Map((server.members[side]||[]).map(m=>[m.id,m]));
+      next.members[side]=state.members[side].map(m=>({...m,isTemporaryOperator:!!byId.get(m.id)?.isTemporaryOperator}));
+    }
+    if(server.lateMode==='explicit'){next.late=server.late||null;next.party=server.party||null;}
+    return next;
+  });
+  if(result.committed&&!rolesOnly&&_teamSeenWins===seenWins)_teamSeenWins=desiredWins;
+  return result.committed;
+}
+
+// 구독하지 않는 경로도 빈 캐시 때문에 중단되지 않도록 트랜잭션 동안만 구독한다.
+async function _teamExistingTransaction(ref,update){
+  const retain=()=>{};
+  ref.on('value',retain);
+  try{
+    const initial=await ref.once('value');
+    if(!initial.exists())return {committed:false};
+    return await ref.transaction(update,undefined,false);
+  }finally{ref.off('value',retain);}
+}
+
+// 회원 링크에서는 liveId뿐 아니라 신청 화면의 명단에도 새 참가자가 있어야 입장할 수 있다.
+async function _teamSyncLiveRsvp(){
+  if(!_liveOn||!_liveId||!_fbDb||!_rsvpOwnsCurrentEvent())return;
+  const payload=_rsvpEventPayload(),members=_rsvpEventMembers();
+  const ref=_fbDb.ref(_rsvpPath()+'/session');
+  try{
+    await _teamExistingTransaction(ref,session=>{
+      if(!session||session.liveId!==payload.liveId||session.matchStartedAt!==payload.matchStartedAt||
+          session.matchCount>payload.matchCount)return;
+      return {...session,members,matchCount:payload.matchCount,roundCount:payload.roundCount,updatedAt:Date.now()};
+    });
+  }catch(e){showWarn('회원 링크 명단 갱신을 확인하지 못했습니다.');}
+}
+
 /* 실시간 상태 갱신 (점수 입력 시 자동 호출) */
 async function pushLiveState(){
   // 서버에서 받은 걸 화면에 반영하는 중에는 **되쏘지 않는다.** 그대로 두면
@@ -4571,8 +4748,20 @@ async function pushLiveState(){
   // 생기고, 그 찰나에 다른 조작이 끼면 진짜로 지워진다.
   if(_liveApplyingServer) return;
   if(!_liveOn || !_liveId || !_fbDb) return;
-  try{ await _fbDb.ref('live/'+_liveId).update(_buildLiveState()); }catch(e){ /* 조용히 무시 */ }
-  rsvpPushEventState();
+  if(!currentSettings.teamMode){
+    try{await _fbDb.ref('live/'+_liveId).update(_buildLiveState());}catch(e){return false;}
+    rsvpPushEventState();
+    return true;
+  }
+  try{
+    if(!await _teamPublishCurrent(_fbDb.ref('live/'+_liveId),_buildLiveState())){
+      showWarn('중계 내용이 바뀌어 덮어쓰지 않았습니다. 최신 대진을 확인해 주세요.');
+      return false;
+    }
+  }catch(e){ showWarn('중계 저장을 확인하지 못했습니다. 연결 상태를 확인해 주세요.');return false; }
+  if(_teamExpansionAnchor?.revision)await _teamSyncLiveRsvp();
+  else rsvpPushEventState();
+  return true;
 }
 
 function _showCopyFallback(label,text){
@@ -4580,6 +4769,8 @@ function _showCopyFallback(label,text){
 }
 
 function _teamResetLocalLiveState(liveId){
+  _teamExpansionAnchor=null;
+  _teamSeenWins='';
   _teamClearStoredLiveId(liveId);
   _unbindLiveAdminListener();
   _liveLate={};
@@ -5430,7 +5621,7 @@ function renderResults(matches,participants,settings){
   window._currentPlayRound = _currentPlayRound; // 플로팅 버튼에서 참조
 
   const bracketHtml=Object.keys(byRound).sort((a,b)=>a-b).map(r=>{
-    const ms=byRound[r];
+    const ms=byRound[r].slice().sort((a,b)=>a.court-b.court);
     const cards=ms.map(m=>{
       const idx=matches.indexOf(m);
       const tc=m.type==='여복'?'women':m.type==='남복'?'men':m.type==='보정'?'adjust':'mixed';
@@ -6384,7 +6575,7 @@ function _teamEnrichAssignmentProfiles(assignment,...sources){
       club:p.club||src.club||'',
       isGuest:!!(p.isGuest||src.isGuest),
       isClubOfficial:Object.prototype.hasOwnProperty.call(src,'isClubOfficial')?!!src.isClubOfficial:!!p.isClubOfficial,
-      ageGroup:p.ageGroup||src.ageGroup||'40대',
+      ageGroup:p.ageGroup||src.ageGroup||(p.addedByOfficial?'':'40대'),
       partnerName:p.partnerName||src.partnerName||null
     };
   };
@@ -6491,7 +6682,8 @@ function saveState(){
       memberId:p.memberId||'',name:p.name,...(Number.isFinite(p.skillRating)?{skillRating:p.skillRating}:{}), level:p.level,grade:p.grade||'',gender:p.gender,team:p.team,...(p.clubId?{clubId:p.clubId}:{}),club:p.club||'',
       partnerName:p.partnerName||getPartnerOf(p.name)||null,
       partnerId:p.partnerId||(getPartnerInfo(p.name)||{}).id||null,
-      isGuest:!!p.isGuest,isClubOfficial:!!p.isClubOfficial,ageGroup:p.ageGroup||'40대',
+      isGuest:!!p.isGuest,isClubOfficial:!!p.isClubOfficial,ageGroup:p.ageGroup||(p.addedByOfficial?'':'40대'),
+      ...(p.addedByOfficial?{addedByOfficial:true}:{}),
       gamesPlayed:p.gamesPlayed,
       womenDoublesPlayed:p.womenDoublesPlayed,
       menDoublesPlayed:p.menDoublesPlayed,
@@ -6503,13 +6695,14 @@ function saveState(){
     settings:_teamAutoFormatSettings(currentSettings,currentParticipants),scores,
     winOverride:JSON.parse(JSON.stringify(winOverride)),
     liveWinAt:JSON.parse(JSON.stringify(liveWinAt)),
-    liveId:_liveOn?(_liveId||_teamStoredLiveId()||null):null,
-    liveOn:!!_liveOn,
+    liveId:_liveOn?(_liveId||_teamStoredLiveId()||null):_teamExpansionAnchor?.liveId||null,
+    liveOn:!!(_liveOn||_teamExpansionAnchor?.liveId),
     predictionBaseline:globalThis.KokTeamPredictionRecap?.snapshot(),
     predictionOfficialFinish:globalThis.KokTeamPredictionRecap?.officialFinish(),
     finishedAt:_teamFinishedAt,
     plannedOperators:!_liveOn?_teamNormalizeTemporaryOperators(temporaryOperators):[],
-    liveMatchStartedAt:_liveMatchStartedAt||null,
+    liveMatchStartedAt:_liveMatchStartedAt||_teamExpansionAnchor?.matchStartedAt||null,
+    liveExpansion:_teamExpansionAnchor?.revision?_teamExpansionAnchor:null,
     lockedBeforeRound:_lockedBeforeRound,
     pointSystem:_pointSystem
   };
@@ -6705,6 +6898,15 @@ function restoreState(opts={}){
     },p));
     _attachPartnerNames(currentParticipants);
     _restoreJoinerGoals(currentParticipants,state.settings);
+    // 예전 저장 형식은 소속 팀과 참가자에 각각 회원 정보를 담는다.
+    // 현장에서 입력한 연령이 없을 때도 복원하면서 임의 보정하지 않는다.
+    if(teamAssignment){
+      for(const p of currentParticipants.filter(p=>p.addedByOfficial)){
+        const bucket=p.team==='홍팀'?'white':'blue';
+        const i=teamAssignment[bucket].findIndex(x=>x.memberId===p.memberId);
+        if(i>=0)teamAssignment[bucket][i]=p;
+      }
+    }
     currentMatches=state.matches.map(m=>{
       const findP=name=>currentParticipants.find(p=>p.name===name)||{name,level:3,gender:'M',team:'',ageGroup:'40대',grade:'',memberId:'',club:''};
       return{
@@ -6726,6 +6928,8 @@ function restoreState(opts={}){
     Object.assign(winOverride,state.winOverride||{});
     Object.keys(liveWinAt).forEach(k=>delete liveWinAt[k]);
     Object.assign(liveWinAt,state.liveWinAt||{});
+    _teamExpansionAnchor=state.liveOn&&state.liveId&&state.liveMatchStartedAt
+      ?{liveId:state.liveId,matchStartedAt:state.liveMatchStartedAt,revision:state.liveExpansion?.revision||0,baseCount:state.liveExpansion?.baseCount||0}:null;
     if(state.liveOn&&state.liveId)_teamSaveLiveId(state.liveId);
     if(state.pointSystem){ _pointSystem=state.pointSystem; document.querySelectorAll('.pseg-btn').forEach(b=>b.classList.toggle('active',+b.dataset.pt===_pointSystem)); }
 
@@ -7943,11 +8147,15 @@ async function setTeamTemporaryOperator(memberId,enabled){
     if(!_liveOn){saveState();return true;}
     if(!_fbDb&&!_fbInit())throw new Error('실시간 서버에 연결하지 못했습니다.');
     const state=_buildLiveState();
-    await _fbDb.ref('live/'+_liveId).update({
-      officials:state.officials,
-      members:state.members,
-      updatedAt:Date.now()
-    });
+    if(currentSettings.teamMode){
+      if(!await _teamPublishCurrent(_fbDb.ref('live/'+_liveId),state,true))throw Error('팀전이 변경되었습니다.');
+    }else{
+      await _fbDb.ref('live/'+_liveId).update({
+        officials:state.officials,
+        members:state.members,
+        updatedAt:Date.now()
+      });
+    }
     _teamSyncMatchModeSession();
     return true;
   }catch(error){
@@ -8889,7 +9097,7 @@ function _rsvpEventMembers(){
       name:p.name,
       grade,
       gender,
-      ageGroup:p.ageGroup||src.ageGroup||'40대',
+      ageGroup:p.ageGroup||src.ageGroup||(p.addedByOfficial?'':'40대'),
       club,
       isGuest:!!(p.isGuest||src.isGuest),
       isClubOfficial:Object.prototype.hasOwnProperty.call(src,'isClubOfficial')?!!src.isClubOfficial:!!p.isClubOfficial

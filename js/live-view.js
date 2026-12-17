@@ -1,4 +1,4 @@
-const APP_VERSION='1.10.821';
+const APP_VERSION='1.10.822';
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 // ── 인앱 브라우저 처리 (카카오·밴드·네이버 등) ──
@@ -1583,13 +1583,15 @@ function addTeamPlayer(){
   if(!_canFixResult(d))return alert('단장·부단장·클럽 임원·운영진만 처리할 수 있어요.');
   if(document.getElementById('fieldRosterDialog'))return;
   const dialog=document.createElement('dialog');
+  const auto=!!(d.expansionSupport===1&&_usesFixedTeams(d)&&window.TeamExpand);
   dialog.id='fieldRosterDialog';
   dialog.className='team-roster-dialog';
   dialog.setAttribute('aria-labelledby','fieldRosterTitle');
   dialog.innerHTML=`<form class="team-roster-form">
     <h2 id="fieldRosterTitle">선수 추가</h2>
     <label>이름<input name="playerName" required autocomplete="off" autofocus></label>
-    ${_usesFixedTeams(d)?`<label>팀<select name="side"><option value="blue">${esc(liveTeamLabel(d,'blue'))}</option><option value="red">${esc(liveTeamLabel(d,'red'))}</option></select></label>`:''}
+    ${_usesFixedTeams(d)?`<label>팀<select name="side">${auto?'<option value="">자동 추천</option>':''}<option value="blue">${esc(liveTeamLabel(d,'blue'))}</option><option value="red">${esc(liveTeamLabel(d,'red'))}</option></select></label>`:''}
+    ${auto?'<label>연령대 (선택)<select name="ageGroup"><option value="">미입력</option><option>20대</option><option>30대</option><option>40대</option><option>50대</option><option>60대+</option></select></label>':''}
     <label>급수 점수<input name="level" type="number" min="1" step="any" value="4" required></label>
     <label>등급 (선택)<input name="grade" placeholder="예: C" autocomplete="off"></label>
     <label>성별 (선택)<select name="gender"><option value="">미입력</option><option value="F">여성</option><option value="M">남성</option></select></label>
@@ -1606,12 +1608,15 @@ function addTeamPlayer(){
     e.preventDefault();
     if(save.disabled)return;
     const playerName=form.elements.playerName.value.trim();
+    const level=Number(form.elements.level.value),gender=form.elements.gender.value;
+    const ageGroup=form.elements.ageGroup?.value||'';
+    const team=form.elements.side?.value||(auto?TeamExpand.recommend(window._lastLiveData,{level,gender,ageGroup}):'');
     if(!playerName){form.elements.playerName.focus();return;}
     save.disabled=cancel.disabled=true;
     try{
       const ok=await _sendTeamOfficialCommand('trs',{type:'team-official-roster',action:'add',playerName,
-        team:form.elements.side?.value||'',level:Number(form.elements.level.value),
-        grade:form.elements.grade.value.trim(),gender:form.elements.gender.value},playerName+' 선수를 명단에 넣었습니다.');
+        team,level,grade:form.elements.grade.value.trim().toUpperCase(),gender,...(ageGroup?{ageGroup}:{})},
+        playerName+' 선수를 '+(auto?liveTeamLabel(d,team)+' ':'')+'명단에 넣었습니다.'+(auto?' 추가 인원을 모두 등록한 뒤 간편 지시에서 출전 수를 맞추세요.':''));
       if(ok)dialog.close();
     }finally{save.disabled=cancel.disabled=false;}
   };
