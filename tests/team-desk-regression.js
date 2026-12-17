@@ -51,3 +51,23 @@ a(view.includes('id="teamDeskApply" hidden'));
 a(view.indexOf('js/team-desk.js')>view.indexOf('js/live-view.js'));
 a(fs.readFileSync('js/live-view.js','utf8').includes('_teamGrantName!==viewer.n||!stillValid()'));
 console.log('team operator drafts, scope, preview guards and field actions passed');
+const {changes}=require('../js/team-desk');
+const unavailable=n=>n==='가람';
+const affected={matches:[...ctx.matches,{...m,num:4,round:4,win:'t1'},{...m,num:5,round:5,voided:true}]};
+for(const action of ['당일 취소','불참','조퇴','참가 취소']){
+  const choice=run('가람 '+action,affected);
+  a.deepEqual(choice.command,{type:'team-official-late',playerName:'가람',late:true});
+  a.match(choice.note,/1번 · 2번 · 3번/);
+  a.doesNotMatch(choice.note,/4번|5번/);
+}
+a.deepEqual(changes(ctx.people,affected.matches,unavailable)[0].games.map(m=>m.num),[1,2,3]);
+a.deepEqual(changes(ctx.people,affected.matches,()=>false),[]);
+const vacancy='3번 가람 대신 마루 교체';
+a.throws(()=>run(vacancy));
+a.equal(run(vacancy,{late:unavailable}).command.matchNum,3);
+a.throws(()=>run(vacancy,{late:()=>true}));
+a.notDeepEqual(run(sub,{late:unavailable}),run(sub),'return must invalidate a vacancy draft even in the current round');
+a.throws(()=>run('4번 가람 대신 마루 교체',{...affected,late:unavailable}));
+a.throws(()=>run('5번 가람 대신 마루 교체',{...affected,late:unavailable}));
+a.throws(()=>run('가람 모든 경기 삭제'));
+console.log('same-day absence, return, remaining seats and historical results passed');
