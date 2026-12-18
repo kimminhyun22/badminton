@@ -1,4 +1,4 @@
-// Team LIVE accepts a single draft. Only a present operator can review and send it.
+// Team LIVE accepts a single draft. Only an authorized operator can review and send it.
 (function(){
 'use strict';
 const expand=typeof module==='object'&&module.exports?require('../functions/team-expand'):window.TeamExpand;
@@ -316,7 +316,8 @@ function boardOperator(){
   const start=Number(d.matchStartedAt||d.createdAt),v=_viewerInfo(d);
   if(!v||!v.n||!Number.isSafeInteger(start)||start<=0||Date.now()>=Number(d.expiresAt||start+48*3600000))return null;
   const people=_fieldMembers(d);
-  if(people.filter(p=>key(p.n)===key(v.n)).length!==1)return null;
+  const expected=v.operatorOnly&&v.isClubOfficial?0:1;
+  if(people.filter(p=>key(p.n)===key(v.n)).length!==expected)return null;
   return {d,v,people,start,id:JSON.stringify([liveId,start,v.id||v.memberId,v.n])};
 }
 function status(msg,error=false){

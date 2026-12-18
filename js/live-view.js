@@ -1,4 +1,4 @@
-const APP_VERSION='1.10.839';
+const APP_VERSION='1.10.840';
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 // ── 인앱 브라우저 처리 (카카오·밴드·네이버 등) ──
@@ -495,7 +495,7 @@ function buildPartySpotlight(d){
      명단만 읽고 지나갑니다. 이름을 고른 사람에게만 붙입니다. */
   const me=_viewerInfo(d);
   const meOn=me?_partyOn(me.n):false;
-  const joinBtn=me
+  const joinBtn=me&&!me.operatorOnly
     ? '<button type="button" class="party-join'+(meOn?' on':'')+'"'
         +' onclick="toggleMemberParty('+JSON.stringify(me.n).replace(/"/g,'&quot;')+',\''+(me.team||'')+'\')">'
         +(meOn?'신청함 · 누르면 취소':'나도 신청하기')+'</button>'
@@ -817,11 +817,12 @@ function _koInitials(text){
 }
 
 function _viewerSearchText(p,d){
-  const team=p.team==='blue'?liveTeamLabel(d,'blue'):p.team==='red'?liveTeamLabel(d,'red'):'참가자';
+  const team=p.operatorOnly?'':p.team==='blue'?liveTeamLabel(d,'blue'):p.team==='red'?liveTeamLabel(d,'red'):'참가자';
   return [p.n,_koInitials(p.n),team,_viewerRoleText(p)].join(' ').toLowerCase();
 }
 
-function _allLiveMembers(d){
+// 명부 임원은 이름 선택에만 추가합니다. 참가·대기·교체 후보는 실제 선수만 셉니다.
+function _allLiveMembers(d,includeOperators=false){
   const members=d&&d.members?d.members:{};
   const rows=[];
   const officials=d&&d.officials?d.officials:{};
@@ -837,12 +838,50 @@ function _allLiveMembers(d){
   };
   const add=(p,team)=>{
     const isTemporaryOperator=temporaryOperators.some(operator=>matchesTemporaryOperator(p,operator));
-    rows.push({...p,team,isTemporaryOperator});
+    rows.push({...p,team,isTemporaryOperator,operatorOnly:false});
   };
   _normalizeMembers(members.blue||[]).forEach(p=>add(p,'blue'));
   _normalizeMembers(members.red||[]).forEach(p=>add(p,'red'));
   _normalizeMembers(members.all||[]).forEach(p=>add(p,'all'));
+  const club=Array.isArray(officials.clubOfficials)?officials.clubOfficials:[];
+  if(!club.length)return rows;
+  const nameKey=n=>String(n||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
+  const idOf=p=>String(p.id||p.memberId||'');
+  // ID와 이름이 각각 한 사람을 가리킬 때만 합칩니다. 이름으로만 권한을 잇지 않습니다.
+  const byId=new Map(),byName=new Map();
+  const index=(map,k,row)=>{
+    if(k)map.set(k,map.has(k)?null:row);
+  };
+  for(const p of rows){
+    index(byId,idOf(p),p);
+    index(byName,nameKey(p.n),p);
+  }
+  const names=new Map(),ids=new Map();
+  for(const item of club){
+    const id=typeof item?.memberId==='string'?item.memberId.trim():'';
+    const n=typeof item?.name==='string'?item.name.trim():'';
+    const key=nameKey(n);
+    if(!id||!key)continue;
+    if(names.get(key)?.id===id)continue;
+    const row={id,n};
+    index(names,key,row);
+    index(ids,id,row);
+  }
+  for(const [key,row] of names){
+    if(!row||ids.get(row.id)!==row)continue;
+    const player=byId.get(row.id);
+    if(player&&byName.get(key)===player){
+      player.isClubOfficial=true;
+    }else if(includeOperators&&!byId.has(row.id)&&!byName.has(key)){
+      rows.push({...row,team:'',isClubOfficial:true,operatorOnly:true});
+    }
+  }
   return rows;
+}
+
+function _viewerById(d,id,name){
+  const hits=_allLiveMembers(d,true).filter(p=>String(p.id||p.memberId||'')===id);
+  return hits.length===1&&(!name||_sameName(hits[0].n,name))?hits[0]:null;
 }
 
 function _viewerInfo(d){
@@ -850,11 +889,8 @@ function _viewerInfo(d){
     hydrateLiveViewerName(d);
   }
   if(!_viewerName) return null;
-  if(_viewerMemberId){
-    const byId=_allLiveMembers(d).find(p=>String(p.id||p.memberId||'')===_viewerMemberId);
-    if(byId)return byId;
-  }
-  return _allLiveMembers(d).find(p=>p.n===_viewerName)||null;
+  if(_viewerMemberId)return _viewerById(d,_viewerMemberId,_viewerName);
+  return _findViewerByName(d,_viewerName);
 }
 
 function _sameName(a,b){
@@ -864,7 +900,8 @@ function _sameName(a,b){
 function _findViewerByName(d,name){
   const target=String(name||'').trim();
   if(!target)return null;
-  return _allLiveMembers(d).find(p=>_sameName(p.n,target))||null;
+  const hits=_allLiveMembers(d,true).filter(p=>_sameName(p.n,target));
+  return hits.length===1?hits[0]:null;
 }
 
 function _recentStoredViewerName(){
@@ -878,7 +915,7 @@ function _recentStoredViewerName(){
 function hydrateLiveViewerName(d){
   if(_viewerNameCleared) return;
   if(_viewerParamMember){
-    const hit=_allLiveMembers(d).find(p=>String(p.id||p.memberId||'')===_viewerParamMember);
+    const hit=_viewerById(d,_viewerParamMember,_viewerParamName);
     if(hit){
       _viewerName=hit.n;
       _viewerMemberId=String(hit.id||hit.memberId||'');
@@ -886,15 +923,17 @@ function hydrateLiveViewerName(d){
         localStorage.setItem(_viewerStorageKey(),_viewerName);
         localStorage.setItem(_viewerStorageKey()+'_member',_viewerMemberId);
       }catch(e){}
-      return;
     }
+    return;
   }
   try{
     const storedMember=localStorage.getItem(_viewerStorageKey()+'_member')||'';
-    const hit=storedMember&&_allLiveMembers(d).find(p=>String(p.id||p.memberId||'')===storedMember);
-    if(hit){
-      _viewerName=hit.n;
-      _viewerMemberId=storedMember;
+    if(storedMember){
+      const hit=_viewerById(d,storedMember,localStorage.getItem(_viewerStorageKey()));
+      if(hit){
+        _viewerName=hit.n;
+        _viewerMemberId=storedMember;
+      }
       return;
     }
   }catch(e){}
@@ -905,7 +944,7 @@ function hydrateLiveViewerName(d){
   ];
   for(const name of candidates){
     const hit=_findViewerByName(d,name);
-    if(hit){
+    if(hit&&!hit.operatorOnly){
       _viewerName=hit.n;
       _viewerMemberId=String(hit.id||hit.memberId||'');
       try{
@@ -919,6 +958,7 @@ function hydrateLiveViewerName(d){
 
 function _viewerRoleText(p){
   if(!p) return '';
+  if(p.operatorOnly)return '클럽 임원 · 운영 전용';
   if(p.isLeader) return p.isClubOfficial?'단장 · 클럽 임원':'단장';
   if(p.isSub) return p.isClubOfficial?'부단장 · 클럽 임원':'부단장';
   if(p.isClubOfficial) return '클럽 임원';
@@ -1838,7 +1878,7 @@ function _viewerStatusButtons(current){
 }
 
 function buildViewerIdentity(d){
-  const all=_allLiveMembers(d);
+  const all=_allLiveMembers(d,true);
   if(!all.length) return '';
   const current=_viewerInfo(d);
   if(current){
@@ -1847,17 +1887,17 @@ function buildViewerIdentity(d){
     return '<section class="viewer-identity">'
       +'<div class="viewer-identity-row">'
         +'<div class="viewer-identity-main">'
-          +'<div class="viewer-identity-k">내 경기</div>'
+          +(current.operatorOnly?'<div class="viewer-identity-k">운영자</div>':'<div class="viewer-identity-k">내 경기</div>')
           +'<div class="viewer-identity-name">'+esc(current.n)+'님</div>'
-          +'<div class="viewer-identity-role">'+esc(team)+' · '+esc(_viewerRoleText(current))+'</div>'
+          +'<div class="viewer-identity-role">'+(current.operatorOnly?'':esc(team)+' · ')+esc(_viewerRoleText(current))+'</div>'
           +(partnerText?'<div class="viewer-identity-partner">'+esc(partnerText)+'</div>':'')
         +'</div>'
         +'<button type="button" onclick="setLiveViewerName(\'\')">변경</button>'
       +'</div>'
-      +_viewerNextHtml(d,current)
-      +_viewerStatusButtons(current)
-      +_viewerRecordHtml(d,current.n)
-      +_viewerScheduleHtml(d,current)
+      +(current.operatorOnly?'':_viewerNextHtml(d,current)
+        +_viewerStatusButtons(current)
+        +_viewerRecordHtml(d,current.n)
+        +_viewerScheduleHtml(d,current))
     +'</section>';
   }
   /* 참가자는 이름 하나만 누르면 끝이어야 합니다 (운영자 2026-08-14
@@ -1874,10 +1914,9 @@ function buildViewerIdentity(d){
   const filtered=q?sorted.filter(p=>_viewerSearchText(p,d).includes(q)):[];
   const cards=filtered.map(p=>{
     const teamCls=p.team==='blue'?'blue':p.team==='red'?'red':'';
-    const nameArg=JSON.stringify(p.n).replace(/"/g,'&quot;');
-    const memberArg=JSON.stringify(String(p.id||p.memberId||'')).replace(/"/g,'&quot;');
-    // 팀은 색으로, 역할은 단장·부단장만. 나머지 설명은 이름 고르기에 필요 없습니다.
-    const role=p.isLeader?'단장':p.isSub?'부단장':'';
+    const nameArg=esc(JSON.stringify(p.n));
+    const memberArg=esc(JSON.stringify(String(p.id||p.memberId||'')));
+    const role=p.operatorOnly?'운영 전용':p.isLeader?'단장':p.isSub?'부단장':'';
     return '<button type="button" class="viewer-name-card '+teamCls+'" onclick="setLiveViewerName('+nameArg+','+memberArg+')">'
       +'<b>'+esc(p.n)+'</b>'
       +(role?'<span>'+esc(role)+'</span>':'')
@@ -1888,7 +1927,7 @@ function buildViewerIdentity(d){
         +(cards||'<div class="viewer-empty-result">「'+esc(_viewerSearchTerm)+'」 로 찾은 이름이 없습니다.</div>')
       +'</div>'
     : '<div class="viewer-search-guide">내 이름을 찾으려면 <b>초성</b>이나 <b>이름</b>을 입력해 주세요'
-      +'<small>예) ㄱㅁㅎ · 김민 · 민현 — 오늘 '+all.length+'명</small></div>';
+      +'<small>예) ㄱㅁㅎ · 김민 · 민현 — 오늘 '+all.filter(p=>!p.operatorOnly).length+'명</small></div>';
   return '<section class="viewer-identity">'
     +'<div class="viewer-picker">'
       +'<div class="viewer-picker-title">내 이름 찾기</div>'
@@ -2016,7 +2055,7 @@ function _balanceMark(c){
 }
 // 서명된 운영 권한 — 본인 이름을 고르면 서버가 내주고, 조작마다 함께 보냅니다.
 // 이름만 실어 보내던 이전 단계의 위조 여지를 없앱니다(민턴LIVE 와 같은 구조).
-let _teamGrantToken='', _teamGrantName='', _teamGrantExpiresAt=0, _teamGrantPending=null;
+let _teamGrantToken='', _teamGrantName='', _teamGrantMemberId='', _teamGrantExpiresAt=0, _teamGrantPending=null;
 let _teamGrantError='';   // 서버가 알려 준 거절 사유(현장 진단용)
 /* 기기 식별자 — 서버(`cleanClientId`)가 **16자 이상**만 받습니다. 그보다 짧으면
    교체를 눌렀을 때 「임원 기기 연결 정보를 다시 확인해 주세요」로 거절됩니다.
@@ -2051,9 +2090,14 @@ async function ensureTeamOfficialGrant(d){
   const viewer=_viewerInfo(d);
   const name=viewer&&(viewer.n||viewer.name)||'';
   if(!name||!_canSubstitute(d))return '';
-  const fresh=_teamGrantToken&&_teamGrantName===name&&Date.now()<_teamGrantExpiresAt-60_000;
+  const memberId=String(viewer.id||viewer.memberId||'');
+  const sameViewer=()=>_teamGrantName===name&&_teamGrantMemberId===memberId;
+  const fresh=_teamGrantToken&&sameViewer()&&Date.now()<_teamGrantExpiresAt-60_000;
   if(fresh)return _teamGrantToken;
-  if(_teamGrantPending)return _teamGrantPending;
+  if(_teamGrantPending){
+    const token=await _teamGrantPending;
+    if(sameViewer())return token;
+  }
   if(!liveId||!window.firebase||!firebase.functions){
     // 사유 없이 조용히 실패하면 현장에서 원인을 알 수 없습니다.
     _teamGrantError=!liveId?'팀전 링크를 읽지 못했습니다.':'서버 연결 모듈이 로드되지 않았습니다.';
@@ -2065,8 +2109,13 @@ async function ensureTeamOfficialGrant(d){
       const res=await callable({liveId,clientId:_teamClientId(),name});
       const data=res&&res.data;
       if(data&&data.ok&&data.grantToken){
+        if((memberId&&data.memberId&&memberId!==String(data.memberId))||(viewer.operatorOnly&&!data.memberId)){
+          _teamGrantError='서버 임원 정보가 달라졌습니다. 명단에서 다시 선택해 주세요.';
+          return '';
+        }
         _teamGrantToken=data.grantToken;
         _teamGrantName=data.playerName||name;
+        _teamGrantMemberId=memberId;
         _teamGrantExpiresAt=Number(data.expiresAt)||0;
         _teamGrantError='';
         return _teamGrantToken;
@@ -2450,9 +2499,10 @@ function _isSelf(d,name){
 }
 function buildTeamRosterCard(d){
   if(!d.members) return '';
-  const blue=_normalizeMembers(d.members.blue||[]);
-  const red=_normalizeMembers(d.members.red||[]);
-  const solo=_normalizeMembers(d.members.all||[]);
+  const players=_allLiveMembers(d);
+  const blue=players.filter(p=>p.team==='blue');
+  const red=players.filter(p=>p.team==='red');
+  const solo=players.filter(p=>p.team==='all');
   const showTeam=!!(_usesFixedTeams(d) && (blue.length||red.length));
   const showSolo=!showTeam && !!solo.length;
   if(!showTeam && !showSolo) return '';

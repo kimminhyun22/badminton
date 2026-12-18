@@ -3586,3 +3586,10 @@ body{background:var(--bg)!important;}
 .team-event-skill-notice{padding:14px 16px;margin:0 0 14px;background:var(--card,#fff);border:1px solid var(--bdr,#dce3e0);border-radius:12px;color:var(--txt,#24352e);font-size:14px;line-height:1.6}
 .team-event-skill-notice p{margin:0 0 8px;overflow-wrap:anywhere}
 .team-event-skill-notice button{white-space:normal;min-height:42px}
+
+/* A reservation stays with a match, including its court and round. */
+#tabBracket .team-pin{font:inherit;font-size:13px;font-weight:700;color:var(--txt2,#58585e);border:1px solid var(--bdr2,#ddd);background:transparent;border-radius:9px;min-width:48px;min-height:36px;padding:5px 8px;display:inline-flex;align-items:center;justify-content:center;letter-spacing:-.03em}
+#tabBracket button.team-pin{cursor:pointer;touch-action:manipulation}
+#tabBracket .team-pin[aria-pressed=true],#tabBracket span.team-pin{color:#993d00;background:#fff5eb;border-color:#ff9438}
+#tabBracket .match-top:has(.team-pin){flex-wrap:wrap;gap:4px}
+.pin-count{font-size:13px;margin:0 0 8px;color:#994100;font-weight:650}
