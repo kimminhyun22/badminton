@@ -150,10 +150,18 @@ function refresh(){
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
   const choices=calls(state,true);
-  announcer?.check(choices,{board:state,
+  // A phone command may be received on an operator's own display. Publish
+  // the same court readiness as the read-only pad, without guessing a court.
+  const receiverBoard={...state,operationStarted:!!live,paused:!!session.event.paused,
+    next:state.next.map(q=>{
+      const waiting=!!live&&ready(q,officialQueueReadyForHandoff);
+      const target=waiting&&q.cueState==='free'&&Number(q.targetCourt);
+      return {...q,ready:waiting,court:target&&!state.active.some(m=>+m.court===target)?target:null};
+    })};
+  announcer?.check(choices,{board:receiverBoard,
     broadcast:!isSampleMode()&&officialServerCapable()?{
       key:[checkinId,session.createdAt,session.rolloverAt,owner,boardScope].join(':'),
-      send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)
+      operatorGame:checkinId,send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)
     }:null,
     game:window.clubCheckin?.gameDate||session.gameDate||'',
     ready:online()&&!document.hidden,paused:!!session.event.paused,

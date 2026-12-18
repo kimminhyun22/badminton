@@ -966,7 +966,7 @@ function paintBoard(op){
   window.clubBoardView.show(view,{
     connected,onClose:forgetBoard,
     broadcast:!new URLSearchParams(location.search).has('sample')&&(globalThis.VaultPlay||window.firebase?.functions)?
-      {key:id,send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)}:null,
+      {key:id,operatorGame:liveId,send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)}:null,
     onVoice:voice&&!finished?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
       // Keep the user gesture alive for iOS and stack the review above the board.

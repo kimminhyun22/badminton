@@ -560,7 +560,22 @@
     const connect=tool('연결',join);
     form.append(code,connect);
     code.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();join();}};
-    bar.append(link,form);button.after(off,status);
+    // Keep setup visible before the first court, including on short screens.
+    const dock=document.createElement('section');
+    const self=tool('이 기기로 방송',activate);
+    self.className='pa-self';
+    const help=document.createElement('small');
+    dock.className='pa-picker';
+    dock.style.cssText='display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;margin:8px 0 4px';
+    help.style.cssText='font:500 14px/1.4 system-ui;color:#c9c9cf;flex:1 1 145px';
+    self.style.cssText+=';background:#ff9b51;color:#19191d;font-weight:750;border-color:#ffad71';
+    form.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap';
+    form.setAttribute('aria-label','스피커 연결');
+    dock.append(self,help,form);
+    show(dock,false);
+    if(typeof button.parentElement?.after==='function')button.parentElement.after(dock);
+    else bar.prepend(dock);
+    bar.append(link);button.after(off,status);
     status.style.cssText+=';max-width:93%;position:fixed;bottom:max(102px,env(safe-area-inset-bottom));right:14px;z-index:4;background:#222226f5;border:1px solid #ff923d70;border-radius:12px;padding:8px 12px;pointer-events:none';
     off.style.fontSize='14px';
     const fit=document.createElement('style');
@@ -568,7 +583,24 @@
     off.className='pa-stop';bar.append(fit);
     for(const el of [off,status,link,form])show(el,false);
     let current,route,unit,generation=0,checking,pending,linkCode,linked=false;
-    let schedule,timeout,lastTip,setting=false,paired=false;
+    let schedule,timeout,lastTip,setting=false,paired=false,opening;
+    function picker(){
+      const direct=!!(route?.operatorGame&&route?.send),viewer=!!route?.receive&&!direct;
+      show(dock,direct||viewer);
+      if(!direct&&!viewer)return;
+      self.disabled=!!opening||!current?.ready||(!unit&&direct&&linked);
+      self.textContent=unit?'방송 해제':opening?'연결 중…':direct&&linked?'스피커 연결됨':
+        viewer&&!form.hidden?'입력 닫기':'이 기기로 방송';
+      self.setAttribute('aria-pressed',String(!!unit));
+      self.style.opacity=self.disabled&&!linked?'.65':'1';
+      help.textContent=unit?'이 기기로 방송 중 · 화면을 켜 두세요':direct?
+        (linked?'이 화면에서 코트를 눌러 호명하세요':'스피커를 연결한 기기에서만 누르세요'):
+        (form.hidden?'임원 폰의 6자리 번호로 연결':'폰 대진판의 스피커 연결 번호를 입력하세요');
+      if(direct){
+        show(link,!unit&&!linked&&!opening);
+        link.textContent=linkCode?'연결 취소':'조회용 패드 연결 번호';
+      }else show(link,false);
+    }
     const messages={busy:'방송 중 · 먼저 중지하세요',duplicate:'중복 호명 생략',playing:'스피커 재생 중',
       error:'재생 실패 · 대진과 음성 확인',ended:'방송 완료',stopped:'방송 중지됨',
       superseded:'이전 요청 취소됨',unconfirmed:'재생 미확인 · 연결 확인',offline:'스피커 연결 확인',pairing:'아이패드에서 연결하세요'};
@@ -584,6 +616,11 @@
     };
     function refresh(s){
       if(!route?.send)return;
+      if(unit?.direct){
+        if(s.state!=='connected'||s.session!==unit.session)disconnect('방송 연결이 끝났습니다');
+        else picker();
+        return;
+      }
       const was=linked;
       linked=s.state==='connected';
       show(off,linked);
@@ -596,9 +633,10 @@
       }else if(s.state==='pairing'&&linkCode)hint('아이패드에 입력 · '+linkCode);
       else if(was)hint('스피커 연결 끊김 · 다시 연결하세요');
       else if(linkCode){linkCode='';hint('연결 번호 만료');}
+      picker();
     }
     async function statusCheck(){
-      if(!route?.send||checking||setting||pending||document.hidden||!dialog.open)return;
+      if(!route?.send||checking||setting||pending||unit||opening||document.hidden||!dialog.open)return;
       const g=generation,task=checking=route.send({action:'status'});
       try{const info=await task;if(checking===task&&g===generation&&!setting&&!pending)refresh(info);}
       catch{if(checking===task&&g===generation&&linked)hint('스피커 연결 확인 중');}
@@ -606,7 +644,8 @@
     }
     async function command(kind,choice){
       open(false);
-      if(unit){
+      if(opening)return;
+      if(unit&&!unit.direct){
         if(kind==='stop'){controls.stop();if(current.ended)pa.cancel();}
         else tip('임원 폰에서 방송해 주세요');
         return;
@@ -641,7 +680,9 @@
         clearTimeout(lastTip);hint('방송 확인 중…');
         const [s,rows]=await Promise.all([route.send({action:'status'}),choice?selectors(choice):[]]);
         if(!valid())return;
+        const receiving=unit;
         refresh(s);
+        if(receiving&&receiving!==unit)return;
         if(s.state==='local'&&!paired){
           if(choice&&!route.lines){await controls.wait(choice,valid,1300);if(!valid())return;}
           hint('');
@@ -661,14 +702,51 @@
         if(pending===id)pending=null;
       }
     }
+    // An officer may also be the receiver. Only a tap unlocks iOS audio.
+    // Do not expose a pairing number or promote an ordinary spectator.
+    const validOpen=(u,g)=>opening===u&&g===generation&&dialog.open&&!document.hidden&&current?.ready;
+    function release(u){
+      if(u.gameId)request(u,'release').catch(()=>{});
+      u.ctx?.close().catch(()=>{});
+    }
+    async function activate(){
+      if(unit||!route?.operatorGame)return pair();
+      if(!route.send||setting||pending||opening||linked||!current?.ready||document.hidden||!dialog.open)return;
+      const g=generation,u={device:nonce(),seq:0,direct:true,gameId:route.operatorGame,send:route.send};
+      clearTimeout(lastTip);checking=null;opening=u;picker();hint('');
+      try{
+        u.ctx=new (window.AudioContext||window.webkitAudioContext)();
+        await u.ctx.resume();
+        if(!validOpen(u,g)||u.ctx.state!=='running')throw Error('audio');
+        const result=await u.send({action:'activate',device:u.device});
+        if(result?.activated)u.session=result.session;
+        if(!validOpen(u,g))return;
+        if(!result?.activated){
+          if(result?.state==='connected'){
+            refresh(result);tip('다른 기기에서 방송 중입니다');return;
+          }
+          throw Error('receiver');
+        }
+        if(result.state!=='connected'||!result.session||u.ctx.state!=='running')throw Error('audio');
+        u.seq=result.seq||0;
+        controls.stop();pa.cancel();controls.remote(false);
+        unit=u;linked=paired=true;linkCode='';show(link,false);show(off,true);
+        tip('이 기기로 방송 중');poll(u);
+      }catch{
+        if(validOpen(u,g))hint('방송을 연결하지 못했습니다. 임원 로그인과 소리 설정을 확인하세요.');
+      }finally{
+        if(unit!==u)release(u);
+        if(opening===u){opening=null;picker();}
+      }
+    }
     async function pair(){
       clearTimeout(lastTip);
       if(unit)return disconnect();
       if(!route?.send){
-        show(form,form.hidden);if(!form.hidden)code.focus();
+        show(form,form.hidden);picker();if(!form.hidden)code.focus();
         return;
       }
-      if(setting||pending)return;
+      if(setting||pending||opening)return;
       // A status read started before linking can arrive after the new code.
       checking=null;
       setting=true;const g=generation;
@@ -684,15 +762,21 @@
     async function request(u,action,data={}){
       // Keep the receiver tied to the same private game and authority even
       // if the dialog closes or changes route while a request is in flight.
-      if(/^[PN][a-f0-9]{32}$/.test(u.gameId)){
+      const vault=/^[PN][a-f0-9]{32}$/.test(u.gameId);
+      if(u.direct){
+        data={...data,operatorReceiver:true,session:u.session};
+        if(action!=='release')return u.send({action,device:u.device,...data});
+        // Only revoke this receiver. Closing a dialog drops its sender grant.
+        if(!u.gameId)return;
+      }else if(vault){
         if(typeof u.request!=='function')throw Error('receiver');
         return u.request({action,...data,gameId:u.gameId,device:u.device});
       }
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),14000);
       try{
-        const res=await fetch('https://us-central1-kokmatch-23b31.cloudfunctions.net/courtBroadcast',{
+        const res=await fetch('https://us-central1-kokmatch-23b31.cloudfunctions.net/'+(vault?'vaultBroadcast':'courtBroadcast'),{
           method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',referrerPolicy:'no-referrer',
-          signal:controller.signal,body:JSON.stringify({data:{action,...data,gameId:u.gameId,device:u.device}})});
+          keepalive:action==='release',signal:controller.signal,body:JSON.stringify({data:{action,...data,gameId:u.gameId,device:u.device}})});
         const body=await res.json();
         if(!res.ok||!body.result)throw Error('receiver');
         return body.result;
@@ -701,23 +785,25 @@
     function disconnect(reason='스피커 연결 해제'){
       const old=unit;unit=null;clearTimeout(timeout);
       if(!old)return;
-      controls.stop();pa.cancel();old.ctx.close().catch(()=>{});
-      request(old,'release').catch(()=>{});
-      link.textContent='이 기기로 방송';hint(reason);
+      controls.stop();pa.cancel();release(old);
+      if(old.direct){
+        paired=linked=false;checking=null;pending=null;pa.setRemote(false);show(off,false);
+      }
+      link.textContent='이 기기로 방송';picker();hint(reason);
       button.disabled=!current?.ready;
     }
     async function join(){
       if(connect.disabled||unit||!route?.receive||!current?.ready)return;
       if(!/^\d{6}$/.test(code.value))return hint('연결 번호 6자리를 입력하세요');
       const g=generation,u={device:nonce(),seq:0,request:route.request};
-      connect.disabled=true;
+      connect.disabled=true;opening=u;picker();
       try{
         u.ctx=new (window.AudioContext||window.webkitAudioContext)();
         const [gameId]=await Promise.all([route.receive(),u.ctx.resume()]);
-        if(g!==generation||u.ctx.state!=='running')throw Error('closed');
+        if(!validOpen(u,g)||u.ctx.state!=='running')throw Error('closed');
         u.gameId=gameId;
         await request(u,'join',{code:code.value});
-        if(g!==generation||!dialog.open||document.hidden){
+        if(!validOpen(u,g)){
           request(u,'release').catch(()=>{});throw Error('closed');
         }
         controls.stop();pa.cancel();unit=u;
@@ -726,7 +812,7 @@
       }catch{
         u.ctx?.close().catch(()=>{});
         if(g===generation)hint('번호·경기를 확인하고 다시 연결하세요');
-      }finally{connect.disabled=false;}
+      }finally{if(opening===u){opening=null;connect.disabled=false;picker();}}
     }
     const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     async function poll(u){
@@ -802,7 +888,8 @@
       else await controls.notice(msg.kind,remote);
     }
     function reset(){
-      generation++;disconnect();clearInterval(schedule);clearTimeout(lastTip);schedule=null;
+      generation++;opening=null;connect.disabled=false;disconnect();clearInterval(schedule);clearTimeout(lastTip);schedule=null;
+      show(dock,false);
       if(paired)controls.remote(false);
       route=checking=pending=null;linkCode='';setting=paired=linked=false;show(form,false);code.value='';
       pa.setRemote(false);open(false);show(off,false);show(link,false);hint('');
@@ -810,6 +897,7 @@
     dialog.addEventListener('close',reset);
     window.addEventListener('pagehide',reset);
     document.addEventListener('visibilitychange',()=>{
+      if(document.hidden&&opening){opening=null;connect.disabled=false;picker();}
       if(document.hidden&&unit)disconnect('화면이 닫혀 연결 해제');
       if(!document.hidden)statusCheck();
     });
@@ -826,14 +914,15 @@
           }
         }
       }else route=state.broadcast;
+      picker();
       if(unit&&!state.ready)controls.stop();
       if(unit?.sentArmed&&!pa.armed()&&unit.seq){
         unit.sentArmed=false;
         request(unit,'ack',{seq:unit.seq,phase:'ended',armed:false}).catch(()=>{});
       }
       for(const b of extras)b.disabled=!state.ready;
-      if(unit&&!controls.active())button.disabled=true;
-    },receiver:()=>!!unit};
+      if(unit&&!unit.direct&&!controls.active())button.disabled=true;
+    },receiver:()=>!!unit,passive:()=>!!unit&&!unit.direct};
   }
   function create(button,status){
     const music=background(button,status);
@@ -1019,7 +1108,7 @@
       pa.bind(remotePanel.command);
     }
     return {toggle:c=>remotePanel?remotePanel.command('call',c):toggle(c),
-      receiving:()=>remotePanel?.receiver(),stop:()=>stop(),playing:()=>!!active,
+      receiving:()=>remotePanel?.passive(),stop:()=>stop(),playing:()=>!!active,
       caption(s){caption=s;if(!active)button.textContent=s;},
       choose(choices,phrase){
         const lead=choices.length?key(choices[0]):'';
