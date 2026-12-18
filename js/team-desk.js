@@ -945,16 +945,32 @@ function closeBoard(){
   forgetBoard();
   window.clubBoardView.clear();
 }
-async function broadcast(request,lines=false){
+function broadcast(request,lines=false){
+  return sendPA(request,lines,()=>boardOwner);
+}
+async function sendPA(request,lines,ownerNow){
   const op=boardOperator();
-  if(!op||boardOwner!==op.id||!connected||document.hidden)throw Error('board');
+  if(!op||ownerNow()!==op.id||!connected||document.hidden)throw Error('board');
   const grantToken=await ensureTeamOfficialGrant(op.d);
-  if(!grantToken||_teamGrantName!==op.v.n||boardOwner!==op.id||boardOperator()?.id!==op.id)throw Error('operator');
+  if(!grantToken||_teamGrantName!==op.v.n||ownerNow()!==op.id||boardOperator()?.id!==op.id||!connected||document.hidden)throw Error('operator');
   if(globalThis.VaultPlay)return globalThis.VaultPlay.broadcast(request,lines);
   const send=lines?firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000}):
     firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
   return (await send({...request,mode:'team',gameId:liveId,start:op.start,grantToken})).data;
 }
+const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
+  const op=boardOperator();
+  if(!op||!el('Board')||!root.querySelector('.team-official-overview-head'))return;
+  const ended=_liveFinished(op.d),scope=globalThis.VaultPlay?.scope;
+  const b=boardData(op.d,ended?0:_teamOfficialOverviewData(op.d).currentRound,_lateOn).board;
+  const sample=new URLSearchParams(location.search).has('sample');
+  const lines=ended||b.paused?[]:CourtCall.team(b,m=>m.ready&&!m.restPass);
+  const active=ended||b.paused?[]:CourtCall.team({...b,next:[],active:b.active.filter(m=>!m.done)},()=>false);
+  const courts=[...new Map([...lines,...active].map(c=>[c.m.court,c])).values()].sort((a,b)=>a.m.court-b.m.court);
+  return {key:JSON.stringify([op.id,scope]),ready:!sample&&connected,sample,team:true,ended,
+    choice:CourtCall.batch(lines),courts,send:data=>sendPA(data,false,
+      ()=>el('Board')&&globalThis.VaultPlay?.scope===scope?op.id:'')};
+});
 function paintBoard(op){
   if(!boardOwner)return;
   if(boardOwner!==op?.id||!el('Board'))return closeBoard();
@@ -1001,6 +1017,7 @@ function openBoard(){
 }
 function connection(value){
   connected=value;
+  mainSync?.();
   if(!value&&dialog.open&&boardOwner){dialog.close();reset();}
   paintBoard(boardOperator());
 }
@@ -1036,6 +1053,7 @@ function refresh(){
     }else{
       el('Board')?.remove();closeBoard();
     }
+    mainSync?.();
     if(d&&_viewerInfo(d))queued=null;
     return;
   }
@@ -1069,6 +1087,7 @@ function refresh(){
     head.append(entry);
     displayStage();
   }
+  mainSync?.();
   paintBoard(op);
   voice?.check();
   attendanceWait?.();

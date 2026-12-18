@@ -472,3 +472,80 @@
   body #teamDeskEntry #teamDeskOpen strong {font-size:18px}
   body.km-member-page :is(#teamDeskOpen,#fieldCommand,#fieldBoardMic,.cb-voice)::after {font-size:16px}
 }
+
+/* Official main screen. The native sheet and the full board use separate top layers. */
+@media screen {
+  body.km-member-page:has(.pa-main:not([hidden])) {
+    --pa-edge:max(var(--dock-edge),calc(50% - 290px));
+    --pa-width:clamp(100px,29vw,132px);
+    padding-bottom:var(--dock-space)!important;
+  }
+  body.km-member-page:has(.pa-main:not([hidden])):has(#teamDeskOpen,#fieldCommand) :is(#teamDeskEntry #teamDeskOpen,#officialQuickMenu #fieldCommand) {
+    left:var(--pa-edge);right:auto;margin:0;
+    width:calc(100% - 2 * var(--pa-edge) - var(--pa-width) - 9px);
+  }
+  body.km-member-page:has(.pa-main:not([hidden])) :is(#teamDeskOpen,#fieldCommand)::after {display:none}
+  body:has(.pa-main.active) :is(#teamDeskOpen,#fieldCommand),
+  body:has(dialog[open],.team-sub-panel.show,.complete-picker-backdrop:not(.hidden)) .pa-main {visibility:hidden}
+  body.km-member-page:has(#teamDeskOpen):has(.pa-main:not([hidden])) #liveScrollTop.show {bottom:calc(var(--dock-base) + 66px)}
+  body .pa-main {
+    position:fixed;bottom:var(--dock-base);right:var(--pa-edge);width:var(--pa-width);
+    z-index:65;--pa-height:52px;
+  }
+  body .pa-main.active,body:not(:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand)) .pa-main {
+    width:calc(100% - 2 * var(--pa-edge));
+  }
+  body .pa-main[hidden],body .pa-main [hidden]{display:none!important}
+  body .pa-main button,body dialog.pa-main-sheet button {
+    display:flex;flex-direction:row;justify-content:center;align-items:center;gap:7px;
+    font:700 16px/1.25 var(--field-font);margin:0;min-width:44px;min-height:46px;box-sizing:border-box;
+    border:1px solid #dbdce4;background:white;color:#19191e;border-radius:13px;padding:6px;
+    touch-action:manipulation;cursor:pointer;letter-spacing:-.025em;word-break:keep-all;
+  }
+  body .pa-main button.pa-main-open,body dialog.pa-main-sheet button[data-pa=call] {
+    background:#fff6ec;color:#8c3900;border-color:#ff831c;width:100%;min-height:var(--pa-height,50px);
+  }
+  body .pa-main button.pa-main-open {border-radius:18px;font-size:17px;box-shadow:0 0 10px #ff851621}
+  body .pa-main .pa-main-now {
+    display:flex;align-items:center;gap:9px;min-height:var(--pa-height);background:#242429;color:white;
+    padding:4px 5px 4px 14px;border:1px solid #ff882a;border-radius:18px;font:700 16px/1.3 var(--field-font);
+  }
+  body .pa-main-now svg,body dialog.pa-main-sheet svg {color:#e56700;flex-shrink:0}
+  body .pa-main-now svg {color:#ffa660}
+  body .pa-main button.pa-main-stop {margin-left:auto;background:#ff9d55;color:#1b1410;border:0;min-width:78px}
+  body .pa-main-now small,body dialog.pa-main-sheet small {
+    display:block;margin-top:3px;color:#626575;font:550 13px/1.35 var(--field-font);
+  }
+  body .pa-main-now small {color:#ececf1}
+  body:has(dialog.pa-main-sheet[open]) {overflow:hidden}
+  body dialog.pa-main-sheet {
+    position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,520px);max-width:100%;
+    max-height:92vh;max-height:92dvh;overflow:auto;overscroll-behavior:contain;
+    box-sizing:border-box;background:#f9f9fc;color:#19191e;border:0;border-radius:24px 24px 0 0;
+    padding:16px 15px calc(16px + env(safe-area-inset-bottom,0px));text-align:left;
+    font:600 16px/1.3 var(--field-font);
+  }
+  body dialog.pa-main-sheet::backdrop {background:#10101c55}
+  body dialog.pa-main-sheet header {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+  body dialog.pa-main-sheet strong {font-size:20px}
+  body dialog.pa-main-sheet button[data-pa=close] {font:400 23px/1 system-ui;background:#edeef2;border:0;min-height:44px}
+  body dialog.pa-main-sheet button:disabled {cursor:default;opacity:.55}
+  body dialog.pa-main-sheet button:enabled:active {background:#ffe3ca}
+  body dialog.pa-main-sheet button:not([data-pa=close]):enabled:hover {border-color:#ff831c}
+  body dialog.pa-main-sheet h3 {font:650 14px/1.3 var(--field-font);color:#595b66;margin:16px 0 8px}
+  body dialog.pa-main-sheet p {margin:10px 0 0;color:#944208;font-size:14px}
+  body dialog.pa-main-sheet p:empty {display:none}
+  body dialog.pa-main-sheet .pa-courts {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  body dialog.pa-main-sheet .pa-courts button {flex:1 0 60px;gap:3px;padding-inline:2px;font-size:15px}
+  body dialog.pa-main-sheet .pa-courts svg {width:16px;color:inherit}
+  body dialog.pa-main-sheet .pa-notices {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  body dialog.pa-main-sheet .pa-notices button {min-height:66px;text-align:left;justify-content:flex-start;padding:8px 10px}
+}
+@media screen and (max-width:360px) {
+  body dialog.pa-main-sheet .pa-notices button {font-size:15px;gap:4px;padding-inline:6px}
+  body dialog.pa-main-sheet .pa-courts button {flex-basis:52px}
+  body dialog.pa-main-sheet .pa-courts svg {display:none}
+}
+@media screen and (min-width:768px) {
+  body .pa-main {--pa-height:56px}
+}

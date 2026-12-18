@@ -1117,6 +1117,189 @@
         if(announced.size>150&&!remotePanel?.receiver())for(const id of announced)if(!available.has(id))announced.delete(id);
       }};
   }
-  globalThis.CourtCall={create,daily,team,batch,warm};
-  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack,team,batch,extend,boardRows,batches,warm};
+  // The phone sends selectors only. Audio, playback and acknowledgements stay on the paired board.
+  const sameTarget=(a,b)=>!!a&&!!b&&a.session===b.session&&a.seq===b.seq;
+  const onAir=(s,ended)=>s?.state==='connected'&&
+    (s.phase==='playing'||s.phase==='pending'||(ended&&s.armed));
+  const whichCourt=c=>Number(c.place??c.m.court)||0;
+  const cueKey=c=>c&&JSON.stringify((c.series||[c]).map(x=>
+    [x.m.round,whichCourt(x),x.rank,x.m.t1,x.m.t2]));
+  function mainSender(read){
+    if(typeof HTMLDialogElement==='undefined'||!document.body?.append)return;
+    const dock=document.createElement('div'),sheet=document.createElement('dialog');
+    dock.className='pa-main';dock.hidden=true;
+    const symbol=path=>'<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+    const sound=symbol('M3 9h4l5-5v16l-5-5H3z M16 8q4 4 0 8 M19 5q7 7 0 14');
+    dock.innerHTML='<button type="button" class="pa-main-open" aria-haspopup="dialog">'+
+      symbol('M2 9v6h5l12 5V4L7 9H2 M7 9v6 M4 15l2 6h3l-2-6 M22 10v4')+'방송</button>'+
+      '<div class="pa-main-now" hidden>'+symbol('M3 10v4 M8 5v14 M13 2v20 M18 7v10 M22 11v2')+
+      '<div role="status"><strong></strong><small></small></div><button type="button" class="pa-main-stop">■ 중지</button></div>';
+    sheet.className='pa-main-sheet';sheet.setAttribute('aria-label','방송');
+    sheet.innerHTML='<header><div><strong>방송</strong><small role="status"></small></div>'+
+      '<button type="button" aria-label="닫기" data-pa="close">×</button></header>'+
+      '<div class="pa-choices"></div><p role="alert"></p>';
+    document.body.append(dock,sheet);
+    const open=dock.firstElementChild,now=dock.lastElementChild,stop=now.querySelector('button');
+    const status=sheet.querySelector('small'),note=sheet.querySelector('p'),grid=sheet.querySelector('.pa-choices');
+    let key,menuKey,target,job,timer,epoch=0,checking=false,sending=false,stopWanted=false;
+    const active=()=>sheet.open||!!job;
+    const current=()=>{const c=read();return c&&c.key===key?c:null;};
+    function invalidate(){
+      clearTimeout(timer);epoch++;checking=sending=stopWanted=false;
+    }
+    function bar(label,detail){
+      const show=!!label;
+      dock.classList.toggle('active',show);now.hidden=!show;open.hidden=show;
+      now.querySelector('strong').textContent=label||'';
+      now.querySelector('small').textContent=detail||'';
+      stop.disabled=stopWanted||!!job?.stopping;
+    }
+    function menu(c){
+      const linked=target?.state==='connected'&&c.ready;
+      status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
+        !target?'스피커 확인 중…':linked?'아이패드 스피커 · 기본 2회':
+        target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
+      const stamp=JSON.stringify([!!linked,!!target?.armed,!!c.ended,cueKey(c.choice),c.courts.map(cueKey)]);
+      if(stamp===menuKey)return;
+      menuKey=stamp;
+      grid.replaceChildren();
+      const add=(parent,kind,title,icon,sub,choice,disabled=false)=>{
+        const b=document.createElement('button'),text=document.createElement('span');
+        b.type='button';b.dataset.pa=kind;b.disabled=!linked||disabled;
+        b.innerHTML=icon;text.textContent=title;
+        if(sub){const s=document.createElement('small');s.textContent=sub;text.append(s);}
+        b.append(text);parent.append(b);
+        b.onclick=()=>send(kind,title,choice);
+      };
+      if(!c.ended){
+        add(grid,'call',c.team?'전체 호명':'다음 호명',sound,'',c.choice,!c.choice);
+        const courts=document.createElement('div');courts.className='pa-courts';
+        for(const row of c.courts)add(courts,'court',whichCourt(row)+'코트',sound,'',row);
+        grid.append(courts);
+        if(!c.choice){const info=document.createElement('small');info.textContent='지금 호명할 다음 대진이 없습니다';grid.append(info);}
+      }
+      const heading=document.createElement('h3');heading.textContent='안내방송';grid.append(heading);
+      const items=document.createElement('div');items.className='pa-notices';grid.append(items);
+      if(!c.ended)add(items,'warmup','시작 예고',symbol('M2 17h20 M5 21h14 M7 17a5 5 0 0 1 10 0 M12 3v4 M4 7l2 2 M20 7l-2 2 M1 13h2 M21 13h2'),'연습 마무리');
+      add(items,'notice','전체 공지',symbol('M11 5a4 4 0 1 0 .1 7.9A4 4 0 0 0 11 5 M2 21q0-7 8-7t8 7 M17 5q6 3 1 7 M20 15q3 2 3 6'),'중앙으로 모이기');
+      if(!c.ended)add(items,'finish','마감 10분 전',symbol('M12 2a10 10 0 1 0 .1 0 M12 6v6l4 2'),'경기 마무리');
+      add(items,target?.armed?'disarm':c.ended?'closing':'arm',target?.armed?'예약 취소':c.ended?'종료 안내':'종료 방송 예약',
+        symbol('M5 22V4q4-3 8-1t7 0v11q-4 2-8 0t-7 1'),target?.armed?'종료 방송':'정리 후 음악');
+    }
+    function show(noteText=''){
+      const c=current();if(!c||document.hidden)return;
+      job=null;bar();note.textContent=noteText;menu(c);
+      if(!sheet.open)sheet.showModal();
+    }
+    function schedule(ms){
+      clearTimeout(timer);
+      if(active()&&!document.hidden&&!sending)timer=setTimeout(check,ms);
+    }
+    function update(s,c){
+      target=s;
+      if(onAir(s,c.ended)){
+        if(!sameTarget(s,job)){
+          job={...s,title:c.ended&&s.armed?'종료 방송':'안내방송'};
+          stopWanted=false;
+        }
+        job.stopping=false;
+        if(sheet.open)sheet.close();
+        bar(job.title,s.phase==='playing'?'스피커 재생 중':'스피커 확인 중…');
+        if(stopWanted&&s.phase==='playing')return halt();
+      }else if(job){
+        job=null;stopWanted=false;bar();
+        if(s.state!=='connected'||s.phase==='error')show('스피커에서 재생을 확인하지 못했습니다.');
+      }else if(sheet.open)menu(c);
+      schedule(job?1450:4000);
+    }
+    async function check(){
+      const c=current();
+      if(!c||!active()||checking||sending||document.hidden)return;
+      if(!c.ready){target=null;if(sheet.open)menu(c);if(!c.sample)schedule(2200);return;}
+      const e=epoch;checking=true;
+      let s;
+      try{s=await c.send({action:'status'});}catch{s={state:'error'};}
+      if(e!==epoch)return;
+      checking=false;
+      const fresh=current();
+      if(!fresh||!fresh.ready||document.hidden||!active())return;
+      if(job&&s.state==='error'){bar(job.title,'연결 확인 중…');return schedule(2000);}
+      update(s,fresh);
+    }
+    async function send(kind,title,choice){
+      const c=current(),s=target;
+      if(!sheet.open||!c?.ready||document.hidden||sending||s?.state!=='connected')return;
+      const reserve=kind==='arm'||kind==='disarm';
+      invalidate();sending=true;
+      const e=epoch,valid=()=>e===epoch&&current()?.ready&&!document.hidden;
+      note.textContent='';
+      if(!reserve){
+        job={title,session:s.session,seq:s.seq+1};
+        sheet.close();bar(title,'스피커 요청 중…');
+      }else note.textContent='예약 확인 중…';
+      let result;
+      try{
+        const rows=choice?await selectors(choice):[];
+        if(!valid())return sync();
+        const fresh=current();
+        if(choice&&!((kind==='court'?fresh.courts:[fresh.choice]).some(x=>cueKey(choice)===cueKey(x)))){
+          sending=false;stopWanted=false;show('대진이 바뀌었습니다. 다시 선택하세요.');return check();
+        }
+        result=await fresh.send({action:'send',kind:choice?'call':kind,id:nonce(),session:s.session,after:s.seq,rows});
+      }catch{result={state:'unconfirmed'};}
+      if(!valid())return sync();
+      sending=false;
+      if(result.state==='playing'&&job){
+        update({...job,state:'connected',phase:'playing',armed:result.armed},current());return;
+      }
+      const messages={busy:'다른 임원이 방송을 변경했습니다.',error:'재생 실패 · 대진과 스피커를 확인하세요.',
+        duplicate:'중복 방송을 건너뛰었습니다.',unconfirmed:'재생 여부를 확인 중입니다.',offline:'스피커 연결을 확인하세요.'};
+      job=null;stopWanted=false;bar();target=null;
+      if(sheet.open||messages[result.state]){
+        if(!reserve||sheet.open)show(messages[result.state]||(result.state==='ended'?
+          (result.armed?'종료 방송을 예약했습니다.':'예약을 취소했습니다.'):'연결을 다시 확인하세요.'));
+        check();
+      }
+    }
+    async function halt(){
+      if(!job||job.stopping)return;
+      if(sending){stopWanted=true;bar(job.title,'중지 요청 중…');return;}
+      const c=current();
+      if(!c?.ready||document.hidden){bar(job.title,'연결 후 중지해 주세요');return;}
+      // Never issue a delayed stop against a different receiver or a newer sequence.
+      invalidate();sending=true;job.stopping=true;bar(job.title,'중지 요청 중…');
+      const e=epoch;
+      let r;
+      try{r=await c.send({action:'send',kind:'stop',id:nonce(),session:job.session,after:job.seq,rows:[]});}
+      catch{r={state:'unconfirmed'};}
+      if(e!==epoch)return;
+      sending=false;job.stopping=false;
+      if(r.state==='stopped'||r.state==='ended'){job=null;target=null;bar();return;}
+      bar(job.title,'중지 여부 확인 중…');check();
+    }
+    function reset(){
+      invalidate();job=target=menuKey=null;bar();if(sheet.open)sheet.close();
+    }
+    function sync(){
+      const c=read();
+      if(key!==c?.key){reset();key=c?.key;}
+      dock.hidden=!c;
+      if(!c)return;
+      if(!c.ready&&(target||sending||checking)){invalidate();target=null;if(job){job.stopping=false;bar(job.title,'연결 확인 중…');}}
+      if(sheet.open)menu(c);
+      if(active()&&!target&&!checking&&!sending)schedule(0);
+    }
+    open.onclick=()=>{reset();show();check();};
+    stop.onclick=halt;
+    sheet.querySelector('[data-pa=close]').onclick=()=>sheet.close();
+    sheet.onclose=()=>{if(!job&&!sheet.open&&!sending)invalidate();};
+    window.addEventListener('pagehide',reset);
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden){invalidate();target=null;if(job)job.stopping=false;}
+      else{sync();check();}
+    });
+    return sync;
+  }
+  globalThis.CourtCall={create,daily,team,batch,warm,mainSender};
+  if(typeof module==='object'&&module.exports)module.exports={mainSender,mix,parsePack,team,batch,extend,boardRows,batches,warm};
 })();

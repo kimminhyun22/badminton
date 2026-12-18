@@ -83,11 +83,15 @@ const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
 const announcer=globalThis.CourtCall?.create(el('fieldCall'),el('fieldStatus'));
 async function broadcast(data,lines=false){
-  if(!board.open||!online()||document.hidden||!officialServerReady()||selectedOfficialPlayer()?.id!==owner)throw Error('operator');
+  if(!board.open)throw Error('board');
+  return sendPA(data,lines,owner);
+}
+async function sendPA(data,lines,actorId){
+  if(!online()||document.hidden||!officialServerReady()||selectedOfficialPlayer()?.id!==actorId)throw Error('operator');
   if(window.clubCheckin)return window.clubCheckin.broadcast(data,lines);
   const send=lines?firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000}):
     firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
-  return (await send({...data,mode:'daily',gameId:checkinId,actorId:owner,grantToken:officialGrantToken})).data;
+  return (await send({...data,mode:'daily',gameId:checkinId,actorId,grantToken:officialGrantToken})).data;
 }
 function calls(state,all=false){
   if(!announcer||document.hidden||state.blocked||!online())return [];
@@ -128,6 +132,18 @@ function displayOnly(){
      !(ev.operationStarted===false&&actor.isClubOfficial&&['invited','planned'].includes(actor.status)))return;
   return {actor,active:[],next:[],blocked:ended?'경기 완료':'운동 준비 중',ended};
 }
+const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
+  if(!session||sessionExpired())return;
+  const state=officialTaskState()||displayOnly();
+  if(!state)return;
+  const sample=isSampleMode(),id=state.actor.id;
+  const rows=calls(state,true),assigned=rows.filter(c=>c.place||c.m.court);
+  const court=c=>Number(c.place||c.m.court);
+  const courts=assigned.filter((c,i)=>assigned.findIndex(x=>court(c)===court(x))===i).sort((a,b)=>court(a)-court(b));
+  return {key:JSON.stringify([checkinId,session.createdAt,session.rolloverAt,id,window.clubCheckin?.scope]),
+    ready:!sample&&online()&&officialServerReady(),sample,ended:state.ended,choice:calls(state)[0],
+    courts,send:data=>sendPA(data,false,id)};
+});
 let boardScope;
 const paEntry=document.createElement('button');
 paEntry.type='button';paEntry.hidden=true;
@@ -138,6 +154,7 @@ if(paEntry.style)paEntry.style.cssText='width:100%;min-height:48px;font:650 16px
 paEntry.onclick=()=>el('fieldOpen').onclick();
 function refresh(){
   if(paEntry.parentElement&&(!session||sessionExpired()))paEntry.remove();
+  mainSync?.();
   if(!board.open&&!dialog.open)return;
   const live=officialTaskState(),state=live||(board.open&&displayOnly());
   if(!state||state.actor.id!==owner||sessionExpired()||(dialog.open&&openedScope!==window.clubCheckin?.scope)||
