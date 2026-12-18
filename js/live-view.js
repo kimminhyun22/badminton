@@ -1333,7 +1333,7 @@ function _officialLogHtml(d){
 }
 var _officialLogOpen=false;
 
-function jumpToLiveSection(key){
+function jumpToLiveSection(key,round){
   const open=el=>{ if(el&&el.tagName==='DETAILS'&&!el.open){ el.open=true;
     if(el.id==='teamRoster')_teamRosterOpen=true;
     if(el.id==='fullBracket')_viewerDetailsOpen.fullBracket=true; } };
@@ -1344,6 +1344,7 @@ function jumpToLiveSection(key){
   else el=document.querySelector('.current-panel')||document.querySelector('.next-panel');
   if(!el)return;
   open(el);
+  if(key==='bracket'&&round)el=document.getElementById('round_all_'+round)||el;
   _smoothScroll(()=>el.scrollIntoView({behavior:'smooth',block:'start'}),
                 ()=>el.scrollIntoView());
 }
@@ -1364,7 +1365,7 @@ function _teamSwapKey(d,rows){
   const seats=rows.map(m=>[m.num,m.round,m.court,m.t1,m.t2,[...(m.t1||[]),...(m.t2||[])].map(_lateOn)]);
   return JSON.stringify([d.matchStartedAt||d.createdAt,v?.id||v?.memberId,v?.n,seats]);
 }
-function openTeamSwapPicker(){
+function openTeamSwapPicker(filter={}){
   const d=window._lastLiveData,rows=_teamSwapMatches(d);
   if(!rows.length||document.getElementById('teamSwapPicker'))return;
   const picker=document.createElement('dialog');
@@ -1376,6 +1377,7 @@ function openTeamSwapPicker(){
   picker.onclose=()=>picker.remove();
   const list=picker.querySelector('.swap-games');
   for(const m of rows){
+    if(!Object.keys(filter).every(k=>Number(m[k])===filter[k]))continue;
     const game=document.createElement('section');
     const title=document.createElement('h3');
     title.textContent=m.round+'라운드 · '+m.court+'코트 · '+m.num+'번 경기';
@@ -1654,13 +1656,13 @@ async function finishTeamLive(){
  * 명단 고치기 — 갑자기 한 명 더 오거나, 못 오게 됐을 때.
  * 뺄 때는 서버가 「아직 안 끝난 경기에 이름이 있으면」 막습니다(대체 투입이 먼저).
  */
-function addTeamPlayer(){
+function addTeamPlayer(prefill={}){
   const d=window._lastLiveData;
   if(!_canFixResult(d))return alert('단장·부단장·클럽 임원·운영진만 처리할 수 있어요.');
   if(_usesFixedTeams(d)&&!_teamQuickActive(d))return;
   if(document.getElementById('fieldRosterDialog'))return;
   const dialog=document.createElement('dialog');
-  const auto=!!(d.expansionSupport===1&&_usesFixedTeams(d)&&window.TeamExpand);
+  const auto=!!(d.expansionSupport===1&&_usesFixedTeams(d)&&window.TeamExpand&&window.teamDeskRegistration);
   dialog.id='fieldRosterDialog';
   if(_usesFixedTeams(d))dialog.dataset.quickOwner=_teamSwapKey(d,[]);
   dialog.className='team-roster-dialog';
@@ -1670,15 +1672,23 @@ function addTeamPlayer(){
     <label>이름<input name="playerName" required autocomplete="off" autofocus></label>
     ${_usesFixedTeams(d)?`<label>팀<select name="side">${auto?'<option value="">자동 추천</option>':''}<option value="blue">${esc(liveTeamLabel(d,'blue'))}</option><option value="red">${esc(liveTeamLabel(d,'red'))}</option></select></label>`:''}
     ${auto?'<label>연령대 (선택)<select name="ageGroup"><option value="">미입력</option><option>20대</option><option>30대</option><option>40대</option><option>50대</option><option>60대+</option></select></label>':''}
+    ${auto?`<label>성별<select name="gender" required><option value="">선택</option><option value="F">여성</option><option value="M">남성</option></select></label>
+    <label>급수<select name="grade" required><option value="">선택</option><option>S</option><option>A</option><option>B</option><option>C</option><option>D</option><option value="E">초심</option></select></label>`:`
     <label>급수 점수<input name="level" type="number" min="1" step="any" value="4" required></label>
     <label>등급 (선택)<input name="grade" placeholder="예: C" autocomplete="off"></label>
     <label>성별 (선택)<select name="gender"><option value="">미입력</option><option value="F">여성</option><option value="M">남성</option></select></label>
-    <div class="team-roster-form-actions"><button type="button">취소</button><button type="submit">명단에 추가</button></div>
+    `}
+    <div class="team-roster-form-actions"><button type="button">취소</button><button type="submit">${auto?'등록 후 대진 보기':'명단에 추가'}</button></div>
   </form>`;
   document.body.appendChild(dialog);
   const form=dialog.querySelector('form');
   const save=form.querySelector('[type="submit"]');
   const cancel=form.querySelector('[type="button"]');
+  if(prefill.name)form.elements.playerName.value=prefill.name;
+  for(const k of ['gender','grade','ageGroup','side']){
+    const value=k==='side'?prefill.team:prefill[k];
+    if(value&&form.elements[k])form.elements[k].value=value;
+  }
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(save.disabled)e.preventDefault();};
   dialog.onclose=()=>dialog.remove();
@@ -1688,16 +1698,22 @@ function addTeamPlayer(){
     const current=window._lastLiveData;
     if(dialog.dataset.quickOwner&&(!_teamQuickActive(current)||dialog.dataset.quickOwner!==_teamSwapKey(current,[])))return dialog.close();
     const playerName=form.elements.playerName.value.trim();
-    const level=Number(form.elements.level.value),gender=form.elements.gender.value;
+    const gender=form.elements.gender.value,grade=form.elements.grade.value.trim().toUpperCase();
+    const level=auto?window.teamDeskRegistration.level(grade,gender):Number(form.elements.level.value);
+    if(!Number.isFinite(level)||level<1)return alert('성별과 급수를 확인하세요.');
     const ageGroup=form.elements.ageGroup?.value||'';
     const team=form.elements.side?.value||(auto?TeamExpand.recommend(window._lastLiveData,{level,gender,ageGroup}):'');
     if(!playerName){form.elements.playerName.focus();return;}
+    if(_fieldMembers(current).some(p=>_fieldNameKey(p.n)===_fieldNameKey(playerName)))return alert('이미 명단에 있는 선수입니다. 팀 명단을 확인하세요.');
     save.disabled=cancel.disabled=true;
     try{
-      const ok=await _sendTeamOfficialCommand('trs',{type:'team-official-roster',action:'add',playerName,
-        team,level,grade:form.elements.grade.value.trim().toUpperCase(),gender,...(ageGroup?{ageGroup}:{})},
-        playerName+' 선수를 '+(auto?liveTeamLabel(d,team)+' ':'')+'명단에 넣었습니다.'+(auto?' 추가 인원을 모두 등록한 뒤 AI 지시에서 출전 수를 맞추세요.':''));
-      if(ok)dialog.close();
+      const cmd={type:'team-official-roster',action:'add',playerName,team,level,grade,gender,...(ageGroup?{ageGroup}:{})};
+      const valid=()=>dialog.open&&_teamQuickActive(window._lastLiveData)&&dialog.dataset.quickOwner===_teamSwapKey(window._lastLiveData,[]);
+      const ok=await _sendTeamOfficialCommand('trs',cmd,'',auto?valid:undefined);
+      if(!ok||!dialog.open)return;
+      dialog.close();
+      if(!auto||!window.teamDeskRegistration.after(cmd,dialog.dataset.quickOwner))
+        alert(playerName+' 선수를 명단에 넣었습니다. 출전할 경기를 확인하세요.');
     }finally{save.disabled=cancel.disabled=false;}
   };
   dialog.showModal();

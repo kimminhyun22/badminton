@@ -8,6 +8,14 @@ const guard=typeof module==='object'&&module.exports?require('../functions/team-
 const bad=msg=>{throw Error(msg);};
 const key=s=>String(s||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
 const name='([가-힣A-Za-z][가-힣A-Za-z0-9]{0,19})';
+function entryLevel(grade,gender){
+  return {S:7,A:6,B:5,C:4,D:3,E:2}[grade]-(gender==='F'?1:0);
+}
+function entryGoal(d){
+  const goal=Number(d?.gamesPerPlayer);
+  return d?.expansionSupport===1&&d.matchMode==='team'&&d.matchStartedAt&&d.currentRound&&
+    Number.isSafeInteger(goal)&&goal>=1&&goal<=12&&d.matches?.some(m=>!m.win&&!m.voided)?goal:0;
+}
 function parse(value){
   if(typeof value!=='string'||value.length>120||/[\r\n]/.test(value))bad('지시를 한 줄씩 입력해 주세요.');
   const line=value.normalize('NFC').trim().replace(/[.!。]$/,'').replace(/(?:해줘|해주세요|해 주세요)$/,'').trim().replace(/[ \t]+/g,' ');
@@ -167,11 +175,12 @@ function plan(line,ctx){
   if(cmd.kind==='add'){
     if(people.some(p=>key(p.n)===key(cmd.person)))bad('이미 명단에 있는 선수입니다. 지각을 해제하려면 이름 뒤에 도착을 입력하세요.');
     const {grade,gender,person,ageGroup}=cmd;
-    const level={S:7,A:6,B:5,C:4,D:3,E:2}[grade]-(gender==='F'?1:0);
+    if(/^(?:선수|신규|명단|게스트|참가자|추가|한명|신입|청팀|홍팀|등록|누군가|아무개|회원|당일|오늘|지금|방금)$/.test(person))bad('추가할 선수의 이름을 확인하세요.');
+    const level=entryLevel(grade,gender);
     const team=cmd.team||(ctx.d&&expand?.recommend(ctx.d,{level,gender,ageGroup}));
     if(!team)bad('청팀 또는 홍팀을 지정해 주세요.');
-    const after=ctx.d?.expansionSupport===1?'추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':'출전하려면 경기에서 교체해 주세요.';
-    return {title:person+' · '+label(team)+(cmd.team?'':' 추천')+' 명단 추가',note:(gender==='F'?'여':'남')+' · '+(ageGroup?ageGroup+' · ':'')+(grade==='E'?'초심':grade+'조')+' · 이번 팀전만 등록합니다. '+after,
+    const after=entryGoal(ctx.d)?'':' 출전할 경기는 별도로 배정하세요.';
+    return {title:person+' · '+label(team)+(cmd.team?'':' 추천')+' 명단 추가',note:(gender==='F'?'여':'남')+' · '+(ageGroup?ageGroup+' · ':'')+(grade==='E'?'초심':grade+'조')+' · 이번 팀전만 등록합니다.'+after,
       command:{type:'team-official-roster',action:'add',playerName:person,team,gender,grade,level,...(ageGroup?{ageGroup}:{})}};
   }
   if(cmd.kind==='late'){
@@ -437,6 +446,11 @@ function teamAction(request,op){
         Number(m.num)===request.matchNum:Number(m.round)===ctx.rounds[1]));
       if(!games.length)bad('교체할 수 있는 경기 번호와 라운드를 확인하세요.');
     }
+    if(action==='swap'&&names.length===1&&!request.explicit&&!request.matchNum&&!request.nextRound&&
+       !games.some(m=>[...m.t1,...m.t2].includes(names[0]))){
+      const ctx=deskContext(op);
+      games=ctx.matches.filter(m=>!m.win&&!m.voided&&Number(m.round)===ctx.rounds[1]);
+    }
     if(action==='swap'&&names.length===2){
       const slots=names.map(n=>games.find(m=>[...m.t1,...m.t2].includes(n)));
       if(slots.every(Boolean))bad(slots[0]===slots[1]?'두 선수 모두 이미 이 경기에 있습니다. 다른 교체 선수를 지정하세요.':
@@ -450,6 +464,7 @@ function teamAction(request,op){
       }
       if(!list.length)bad(absent?'이미 제외된 선수입니다. 복귀할 수 있어요.':'이미 출전 가능한 선수입니다.');
     }else{
+      if(match&&names.length===1)request.slotLabel=match.round+'라운드 · '+match.court+'코트 · '+match.num+'번 경기';
       if(incoming&&!request.mutual&&_lateOn(incoming))bad(incoming+' 님은 제외 상태입니다. 도착 또는 복귀 후 교체하세요.');
       const ctx=deskContext(op);
       if(!match){
@@ -506,7 +521,7 @@ function teamAction(request,op){
   if(action==='unbook'||player)pendingChoices={scope:stamp.scope,list,request,text:stamp.text,at:Date.now()};
   if(pendingCourt||pendingChoices){input.value='';stamp.text='';}
   preview.hidden=false;
-  preview.textContent=action==='swap'?(names.length===1?names[0]+' 님 대신 들어갈 선수를 입력하거나 선택하세요.':'교체할 경기를 선택하세요.'):
+  preview.textContent=action==='swap'?(names.length===1?(request.slotLabel?request.slotLabel+'\n':'')+names[0]+' 님 대신 들어갈 선수를 입력하거나 선택하세요.':'교체할 경기를 선택하세요.'):
     action==='status'?'변경할 상태를 입력하거나 선택하세요.':action==='finish'?'어느 팀이 이겼나요?':'취소할 예약 한 건을 선택하세요.';
   for(const [index,item] of list.entries()){
     const b=document.createElement('button');
@@ -563,10 +578,12 @@ function build(){
     proposed.cover=into;
     proposed.note+='\n지각을 먼저 적용하고 '+into+' 님이 들어갈 경기를 선택합니다. 교체는 별도 확인 후 적용됩니다.';
   }
-  if(suggestion?.followGoal){
-    proposed.followGoal=suggestion.followGoal;
+  const goal=command.type==='team-official-roster'&&command.action==='add'&&entryGoal(d);
+  if(suggestion?.followGoal&&suggestion.followGoal!==goal)bad('현재 팀전의 출전 목표를 확인하세요.');
+  if(goal){
+    proposed.followGoal=goal;
     proposed.keep=locked;
-    proposed.note+='\n등록 후 전원 최소 '+proposed.followGoal+'게임 대진을 다시 계산합니다. 대진은 별도 승인이 필요합니다.';
+    proposed.note+='\n등록 후 전원 최소 '+goal+'게임 대진을 제안합니다. 확인 전에는 대진이 바뀌지 않습니다.';
     if(locked.length)proposed.note+='\n고정할 경기 '+locked.join(', ')+'번';
   }
   command.desk={start:op.start,rev};
@@ -579,6 +596,98 @@ function valid(last){
   try{return !!last&&last===snapshot&&JSON.stringify(last)===JSON.stringify(build());}
   catch(_){return false;}
 }
+// Only hand-written requests can open a menu. Links, GPT replies and
+// repeated Enter on a preview never trigger a shortcut.
+function menuRequest(op){
+  const line=key(input.value).replace(/[!。.]$/,'');
+  if(!line||/[?？\n\r#@]/.test(input.value)||document.hidden)return false;
+  const s=line.replace(/(?:을|를)?(?:좀)?(?:메뉴|화면|창)?(?:을|를)?(?:열어|보여|띄워|보기|열기|보자|보여줘|들어가|으로가|로가)(?:줘|주세요|줄래|봐)?$/,'');
+  const spec=window.VoiceIntents?.joinRequest?.(s!==line&&/^(?:선수|참가자|게스트)추가$/.test(s)?s:input.value,op.people.map(p=>p.n));
+  if(spec){
+    if(spec.name){
+      const same=op.people.filter(p=>key(p.n)===key(spec.name));
+      const short=spec.name.length===2&&op.people.filter(p=>p.n.length===3&&p.n.endsWith(spec.name));
+      if(same.length||short?.length){
+        const rows=same.length?same:short;
+        if(rows.length>1)bad('이미 같은 이름이 있습니다. 팀 명단에서 성과 이름을 확인하세요.');
+        const n=rows[0].n;
+        if(_lateOn(n)&&spec.incomplete&&!spec.gender&&!spec.grade&&!spec.team&&!spec.ageGroup){
+          input.value=n+' 도착';review();return true;
+        }
+        bad(n+' 님은 이미 명단에 있습니다.'+(_lateOn(n)?' 복귀하면 이름과 도착을 입력하세요.':''));
+      }
+    }
+    if(!spec.incomplete){
+      input.value=[spec.name,spec.team==='blue'?'청팀':spec.team?'홍팀':'',spec.gender==='M'?'남':'여',spec.ageGroup,spec.grade,'추가'].filter(Boolean).join(' ');
+      review();return true;
+    }
+    if(typeof window.addTeamPlayer!=='function')bad('이름, 성별, 급수를 입력하세요. 예) 강하루 여 30대 B 추가');
+    dialog.close();window.addTeamPlayer(spec);return true;
+  }
+  const roster=/^(?:(?:우리|전체|참가|오늘|청홍|양팀)?(?:팀|선수|참가자|회원|출전선수)?(?:명단|명부|목록|리스트)|선수상태|선수상태변경|제외복귀)$/.test(s);
+  const single=line.match(/^([가-힣]{2,4}?)(?:님|선수)?(?:을|를|이|가)?(?:잠깐|일단)?(제외|도착|지각|불참|참가취소)(?:처리)?(?:해줘|해주세요|해|시켜줘)?$/);
+  if(single){
+    const hits=op.people.filter(p=>[p.n,...(p.n.length===3?[p.n.slice(1)]:[])].some(n=>
+      n===single[1]||/[이가은]$/.test(n)&&n.slice(0,-1)===single[1]&&line.startsWith(n)));
+    if(hits.length>1)bad('같은 이름이 있습니다. 성과 이름을 모두 입력하세요.');
+    if(hits.length===1){
+      voice?.cancel();
+      input.value=hits[0].n+' '+single[2].replace('참가취소','참가 취소');
+      review();return true;
+    }
+  }
+  const bracket=s.match(/^(?:(현재|이번|다음|[1-9]\d{0,2})(?:라운드|[rR]))?(?:전체)?(?:대진표|대진|경기표|경기목록|경기일정)(?:전체)?$/);
+  const swap=s.match(/^(?:(다음라운드|이번라운드|현재|진행중인)?(?:([1-9]\d{0,2})(코트|번경기|번게임|번)(?:에서|에|의)?)?)?(?:선수)?(?:교체|바꾸기|바꿔)(?:해|해줘|해주세요|하기|줘)?$/);
+  const board=/^(?:회원)?대진판$/.test(s);
+  const call=/^(?:다음(?:경기|대진|라운드|게임)?|준비된대진)(?:을|를)?(?:호명|불러|불러줘|불러주세요|불러봐)(?:해줘|해주세요|해)?$/.test(line);
+  if(!roster&&!bracket&&!swap&&!board&&!call)return false;
+  if(navigator.onLine===false||operator()?.id!==owner)bad('연결과 운영 권한을 확인하세요.');
+  if(board||call){
+    if(!connected||!el('Board'))bad('대진판 연결을 확인하세요.');
+    if(call){
+      const state=boardData(op.d,_teamOfficialOverviewData(op.d).currentRound,_lateOn).board;
+      if(state.paused||!state.next.some(m=>m.ready))bad('지금 호명할 준비된 대진이 없습니다.');
+    }
+    dialog.close();
+    if(!boardOwner)openBoard();
+    if(call)[...document.querySelectorAll('#clubPublicBoard[open] header button')].find(b=>b.textContent==='다음 호명')?.click();
+    return true;
+  }
+  let filter,round;
+  if(swap){
+    const rounds=_swappableRounds(op.d);
+    filter={};
+    if(swap[2])filter[swap[3]==='코트'?'court':'num']=Number(swap[2]);
+    if(swap[1]||filter.court)filter.round=swap[1]==='다음라운드'?rounds[1]:rounds[0];
+    if(!window.openTeamSwapPicker||!_teamSwapMatches(op.d).some(m=>Object.keys(filter).every(k=>Number(m[k])===filter[k])))
+      bad('지금 교체 가능한 경기와 코트 번호를 확인하세요.');
+  }else if(bracket?.[1]){
+    round=bracket[1]==='다음'?_swappableRounds(op.d)[1]:/현재|이번/.test(bracket[1])?Number(op.d.currentRound):Number(bracket[1]);
+    if(!round||!document.getElementById('round_all_'+round))bad('해당 라운드가 없습니다.');
+  }
+  dialog.close();closeBoard();
+  if(swap)window.openTeamSwapPicker(filter);
+  else jumpToLiveSection(roster?'roster':'bracket',round);
+  return true;
+}
+function followRegistration(cmd,goal,keep=[]){
+  follow={owner,cmd,goal,keep,until:Date.now()+12000};
+  status(cmd.playerName+' 등록 완료 · 명단 반영 후 대진을 제안합니다.');
+}
+// The manual form uses the same next step as a short text instruction.
+// No draw is submitted until the operator reviews the new lineup.
+window.teamDeskRegistration={level:entryLevel,after(cmd,actorKey){
+  const op=operator();
+  if(!op||busy||dialog.open||document.hidden||!el('Open')||actorKey!==_teamSwapKey(op.d,[]))return false;
+  const goal=entryGoal(op.d);
+  if(!goal)return false;
+  open(op);
+  input.blur();
+  followRegistration(cmd,goal);
+  refresh();
+  return true;
+}};
+
 function review(manual=false,booking=null,requestedPair=null){
   if(busy)return;
   if(voice?.listening()){voice.reveal();return;}
@@ -619,6 +728,7 @@ function review(manual=false,booking=null,requestedPair=null){
         input.value=pendingCourt.num+'번 '+reply[1]+'팀 승';
       }
       pendingCourt=null;
+      if(!voice?.draft?.()&&menuRequest(op))return;
       const roster=op.people.map(p=>p.n);
       const request=!voice?.draft?.()&&(voice?.operation?voice.operation(roster,()=>review(true)):
         window.VoiceIntents?.operation?.(input.value,'team',roster));
@@ -654,6 +764,7 @@ function review(manual=false,booking=null,requestedPair=null){
     apply.textContent=selectedBooking?'확인하고 예약 취소':p.command.type==='team-official-expand'?'확인하고 대진 적용':p.warning?'주의사항 확인 후 교체':'확인하고 적용';
     if(p.command.type==='team-official-reserve')apply.textContent='확인하고 1경기 예약';
     if(p.command.type==='team-official-substitute')apply.textContent=p.warning?'주의사항 확인 후 교체':'확인하고 교체';
+    if(p.command.action==='add')apply.textContent=p.followGoal?'선수 등록 후 대진 보기':'확인하고 선수 등록';
     if(p.cover)apply.textContent='지각 적용 후 교체할 경기 보기';
     preview.hidden=apply.hidden=false;
     if(trace?.response&&!trace.approved)clockEvent('preview');
@@ -793,7 +904,7 @@ function open(op,draft){
   linkedDesk=!!draft;
   if(!draft){
     sourceRev=guard.revision(op.d);
-    input.placeholder='예) 마루 가람 예약 · 2코트 청승';
+    input.placeholder='예) 마루 가람 예약 · 하루 여 B 추가';
     if(voice)voice.setWriting(true,true);
     else {dialog.querySelector('[data-voice-editor]').hidden=false;input.focus();}
     return;
@@ -913,15 +1024,29 @@ function refresh(){
   showChanges(op);
   if(follow&&!busy&&dialog.open){
     const f=follow;
-    if(!document.hidden&&f.owner===owner&&Date.now()<f.until&&op.people.some(p=>key(p.n)===key(f.person))){
+    const n=f.cmd.playerName;
+    if(document.hidden||f.owner!==owner||Date.now()>=f.until){
       follow=null;
+      status(n+' 등록 완료 · 출전 수 맞추기에서 대진을 확인하세요.');
+    }else if(op.people.some(p=>key(p.n)===key(n))){
+      follow=null;
+      const registered=op.d.members?.[f.cmd.team]?.find(p=>p.n===n);
+      if(!registered?.addedByOfficial||registered.g!==f.cmd.gender||registered.gr!==f.cmd.grade||
+         (registered.a||'')!==(f.cmd.ageGroup||'')||Number(registered.l)!==f.cmd.level||
+         _lateOn(n)||entryGoal(op.d)!==f.goal){
+        clear(n+' 등록 후 명단 또는 경기 설정이 바뀌었습니다. 대진을 확인하세요.');
+        return;
+      }
       sourceRev=guard.revision(op.d);
       el('Locks').value=f.keep.join(', ');
       input.value='전원 '+f.goal+'게임 맞추기';
       followReadyAt=Date.now()+750;
       review();
-      if(snapshot)status(f.person+' 등록 완료 · 대진은 아직 적용되지 않았습니다.');
-    }else if(Date.now()>=f.until||document.hidden)follow=null;
+      if(snapshot){
+        preview.textContent=n+' 등록 완료 · 대진 변경안\n'+preview.textContent;
+        status('다른 선수를 더 등록하려면 아래에 입력하세요.');
+      }else status(n+' 등록 완료 · 대진 미적용\n'+el('Status').textContent,true);
+    }
   }
   if(!busy&&choiceStamp&&choiceStamp.scope!==voiceScope())clear('경기가 바뀌었습니다. 다시 선택하세요.');
   if(!busy&&snapshot&&!valid(snapshot))clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
@@ -993,9 +1118,8 @@ apply.onclick=async()=>{
     if(ok){
       voice?.forget();voice?.cancel();sourceRev=guard.revision(operator()?.d||{});input.value='';
       if(last.plan.followGoal&&!document.hidden){
-        follow={owner,person:last.plan.command.playerName,goal:last.plan.followGoal,keep:last.plan.keep,until:Date.now()+12000};
-        status('등록 완료 · 명단 반영 후 대진을 제안합니다. 표시되지 않으면 출전 수 맞추기를 누르세요.');
-      }else status('적용 완료 · '+last.plan.title+(last.plan.command.action==='add'&&operator()?.d.expansionSupport===1?' · 추가 인원을 모두 등록한 뒤 출전 수를 맞추세요.':''));
+        followRegistration(cmd,last.plan.followGoal,last.plan.keep);
+      }else status('적용 완료 · '+last.plan.title);
     }
     else status('적용을 확인하지 못했습니다. 현재 대진과 권한을 먼저 확인하세요.',true);
     if(trialRoom())clockEvent('stage',(trace?.tier?'GPT '+trace.tier+' · ':'')+(ok?'적용 완료':'적용 미확인'));
