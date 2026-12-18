@@ -355,8 +355,8 @@
     };
     const done=tool('메뉴 닫기',()=>open(false));
     done.style.color='#ccc';done.style.borderColor='#444';
-    const extras=['전체 공지 · 중앙으로','운동 마감 · 10분 전','마무리 청소'].map((label,i)=>
-      tool(label,()=>{open(false);command(['notice','finish','cleanup'][i]);}));
+    const extras=[['notice','전체 공지 · 중앙으로'],['finish','운동 마감 · 10분 전']].map(([kind,label])=>
+      tool(label,()=>{open(false);command(kind);}));
     const title=document.createElement('strong');
     title.textContent='안내방송 · 기본 2회';
     title.style.cssText='font:650 15px/1.4 system-ui;color:#f5f5f7;padding:5px 4px 7px;text-align:center';
@@ -700,7 +700,7 @@
       return ctx.decodeAudioData(await response.arrayBuffer());
     }
     async function notice(kind,remote){
-      if(!['warmup','notice','finish','cleanup','closing'].includes(kind))throw Error('notice');
+      if(!['warmup','notice','finish','closing'].includes(kind))throw Error('notice');
       const buffer=await decode(remote.ctx,kind+'.mp3');
       if(!remote.fresh()||Date.now()>=remote.until||active)return remote.signal('error');
       playPA(kind,{buffer,ctx:remote.ctx,shared:true,remote});
