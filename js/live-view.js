@@ -1,4 +1,4 @@
-const APP_VERSION='1.10.840';
+const APP_VERSION='1.10.841';
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 // ── 인앱 브라우저 처리 (카카오·밴드·네이버 등) ──
@@ -9,7 +9,8 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','
 (function(){
   const ua=navigator.userAgent||'';
   const isInApp=/KAKAO|kakaotalk|Line\/|NAVER|NBandApp|Instagram|FBAN|FBAV|Snapchat/i.test(ua);
-  if(!isInApp) return;
+  // Keep the staff fragment in this tab. An Android intent can drop it.
+  if(!isInApp||/^[PN].{32}$/i.test(new URLSearchParams(location.search).get('id')||'')) return;
 
   if(sessionStorage.getItem('_esc_done')) return;
   sessionStorage.setItem('_esc_done','1');
@@ -75,9 +76,10 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','
 
 
 const params=new URLSearchParams(location.search);
-const liveId=(params.get('id')||'').toUpperCase();
+const _vaultTeamId=/^[PN].{32}$/i.test(params.get('id')||'');
+const liveId=_vaultTeamId?params.get('id'):(params.get('id')||'').toUpperCase();
 // A command link must never change the operator identity.
-const _commandFragment=new URLSearchParams(location.hash.slice(1));
+const _commandFragment=new URLSearchParams(_vaultTeamId?'':location.hash.slice(1));
 const _deskLink=_commandFragment.has('team')||_commandFragment.has('desk');
 const _viewerParamName=_deskLink?'':(params.get('viewer')||params.get('name')||'').trim();
 const _viewerParamMember=_deskLink?'':(params.get('member')||params.get('memberId')||'').trim();
@@ -89,7 +91,7 @@ let _latestLiveData=null;
 let _liveTicker=null;
 let _viewerName='';
 let _viewerMemberId='';
-let _viewerNameCleared=false;
+let _viewerNameCleared=/^[A-Z0-9]{6}$/.test(liveId)&&params.get('choose')==='1';
 let _viewerSearchTerm='';
 let _teamOfficialOverviewFilter='';
 
@@ -122,7 +124,13 @@ function showLiveUnavailable(reason){
   KokMemberLink.show(reason,'경기');
 }
 
-if(!KokMemberLink.validId(liveId)){
+if(_vaultTeamId){
+  KokMemberLink.waitForData('경기');
+  const script=document.createElement('script');
+  script.src='js/vault-play.js?v='+APP_VERSION;
+  script.onerror=()=>KokMemberLink.show('connection','경기');
+  document.head.append(script);
+} else if(!KokMemberLink.validId(liveId)){
   KokMemberLink.show('invalid','경기');
 } else {
   let app, db;
@@ -885,6 +893,7 @@ function _viewerById(d,id,name){
 }
 
 function _viewerInfo(d){
+  if(globalThis.VaultPlay)return globalThis.VaultPlay.viewer();
   if(!_viewerName){
     hydrateLiveViewerName(d);
   }
@@ -970,6 +979,7 @@ function _viewerPartnerText(p){
 }
 
 function setLiveViewerName(name,memberId){
+  if(globalThis.VaultPlay)return;
   _viewerName=String(name||'').trim();
   _viewerMemberId=String(memberId||'');
   if(_viewerName&&!_viewerMemberId&&window._lastLiveData){
@@ -1159,6 +1169,7 @@ function buildTeamOfficialOverview(d){
     {key:'late',label:'제외',value:data.late.length,cls:data.late.length?'alert':''},
     {key:'party',label:'뒷풀이',value:data.party.length,cls:'party'}
   ];
+  if(globalThis.VaultPlay)cards.pop(); // 뒤풀이 신청은 공개 경기의 회원 전용 메뉴
   const selected=cards.find(card=>card.key===_teamOfficialOverviewFilter);
   const detailMembers=selected?_teamOfficialOverviewMembers(data,selected.key):[];
   const detail=selected?`<div class="team-official-overview-detail">
@@ -1632,9 +1643,9 @@ async function _sendTeamOfficialCommand(kind, command, okMessage, stillValid, vo
   const viewer=_viewerInfo(d);
   if(!viewer)return alert('내 이름을 먼저 선택해주세요.');
   if(!_canFixResult(d))return alert('단장·부단장·클럽 임원·운영진만 처리할 수 있어요.');
-  if(!liveId||!window.firebase||!firebase.functions)return alert('연결을 확인해주세요.');
+  if(!liveId||(!globalThis.VaultPlay&&!window.firebase?.functions))return alert('연결을 확인해주세요.');
   try{
-    const callable=firebase.functions().httpsCallable('submitTeamOfficialRequest');
+    const callable=globalThis.VaultPlay?.submitTeam||firebase.functions().httpsCallable('submitTeamOfficialRequest');
     const grantToken=await ensureTeamOfficialGrant(d);
     if(!grantToken)return alert(_teamGrantFailMessage());
     if(stillValid&&(_teamGrantName!==viewer.n||!stillValid()))return false;
@@ -1798,9 +1809,9 @@ async function submitTeamResult(matchNum,win,expectedWin){
       ? `${where}를\n「${to}」 로 바꿀까요?`
       : `${where}\n승자를 「${to}」 로 입력할까요?`;
   if(!confirm(ask))return;
-  if(!liveId||!window.firebase||!firebase.functions)return alert('연결을 확인해주세요.');
+  if(!liveId||(!globalThis.VaultPlay&&!window.firebase?.functions))return alert('연결을 확인해주세요.');
   try{
-    const callable=firebase.functions().httpsCallable('submitTeamOfficialRequest');
+    const callable=globalThis.VaultPlay?.submitTeam||firebase.functions().httpsCallable('submitTeamOfficialRequest');
     const grantToken=await ensureTeamOfficialGrant(d);
     if(!grantToken)return alert(_teamGrantFailMessage());
     const res=await callable({liveId,grantToken,command:{
@@ -1878,6 +1889,7 @@ function _viewerStatusButtons(current){
 }
 
 function buildViewerIdentity(d){
+  if(globalThis.VaultPlay)return '';
   const all=_allLiveMembers(d,true);
   if(!all.length) return '';
   const current=_viewerInfo(d);
@@ -2091,6 +2103,10 @@ async function ensureTeamOfficialGrant(d){
   const name=viewer&&(viewer.n||viewer.name)||'';
   if(!name||!_canSubstitute(d))return '';
   const memberId=String(viewer.id||viewer.memberId||'');
+  if(globalThis.VaultPlay){
+    _teamGrantName=name;
+    return globalThis.VaultPlay.scope;
+  }
   const sameViewer=()=>_teamGrantName===name&&_teamGrantMemberId===memberId;
   const fresh=_teamGrantToken&&sameViewer()&&Date.now()<_teamGrantExpiresAt-60_000;
   if(fresh)return _teamGrantToken;
@@ -2170,9 +2186,9 @@ async function submitTeamSubstitute(matchNum,outName,inName){
     if(!confirm(inName+' 선수 교체 후 전력차\n교체하는 팀 기준 합산 '+raw+' · 파트너 보정 '+adjusted+'\n\n이대로 교체할까요?'))return;
   }
   if(_isMatchUnderway(d,match)&&!confirm('이미 시작한 경기입니다.\n그래도 선수를 바꿀까요?'))return;
-  if(!liveId||!window.firebase||!firebase.functions)return alert('연결을 확인해주세요.');
+  if(!liveId||(!globalThis.VaultPlay&&!window.firebase?.functions))return alert('연결을 확인해주세요.');
   try{
-    const callable=firebase.functions().httpsCallable('submitTeamOfficialRequest');
+    const callable=globalThis.VaultPlay?.submitTeam||firebase.functions().httpsCallable('submitTeamOfficialRequest');
     const grantToken=await ensureTeamOfficialGrant(d);
     if(!grantToken)return alert(_teamGrantFailMessage());
     const res=await callable({liveId,grantToken,command:{
@@ -2437,9 +2453,9 @@ async function toggleMemberLate(name, team){
   const viewer=_viewerInfo(d);
   const on=_lateOn(name);
   if(!on&&!confirm(name+'님을 제외로 표시할까요?\n\n늦게 오거나, 레슨 등으로 잠시 자리를 비울 때 씁니다.\n대진표에서 이름을 눌러 대체 선수를 넣을 수 있습니다.'))return;
-  if(!liveId||!window.firebase||!firebase.functions)return alert('연결을 확인해주세요.');
+  if(!liveId||(!globalThis.VaultPlay&&!window.firebase?.functions))return alert('연결을 확인해주세요.');
   try{
-    const callable=firebase.functions().httpsCallable('submitTeamOfficialRequest');
+    const callable=globalThis.VaultPlay?.submitTeam||firebase.functions().httpsCallable('submitTeamOfficialRequest');
     const grantToken=await ensureTeamOfficialGrant(d);
     if(!grantToken)return alert(_teamGrantFailMessage());
     const res=await callable({liveId,grantToken,command:{
@@ -2539,7 +2555,7 @@ function buildTeamRosterCard(d){
              지각하다가 불참으로 전환되어도 어쨌든 대체 선수 투입은 불가피하니까
              달라지는 건 없어"). 명단 40여 줄에 네 칸씩 붙어 있던 버튼입니다 —
              한 해에 몇 번 쓸까 말까 한 기능이 매 줄의 폭을 먹고 있었습니다. */
-          +((canOperate||_isSelf(d,p.n))
+          +(!withParty?'':(canOperate||_isSelf(d,p.n))
             ?'<button type="button" class="team-member-party '+(partyOn?'on':'')+'" onclick="toggleMemberParty('+nameArg+',\''+teamKey+'\')">'+(partyOn?'뒷풀이✓':'뒷풀이')+'</button>'
             :'<span class="team-member-party-view '+(partyOn?'on':'')+'">'+(partyOn?'뒷풀이':'')+'</span>')
         +'</div>'
@@ -2549,13 +2565,14 @@ function buildTeamRosterCard(d){
   const all=showTeam?[...blue,...red]:solo;
   const lateCount=all.filter(p=>_lateOn(p.n)).length;
   const partyCount=all.filter(p=>_partyOn(p.n)).length;
+  const withParty=!globalThis.VaultPlay;
   const sortBtn=(key,label)=>'<button type="button" class="team-roster-sort '+(_teamRosterSort===key?'active':'')+'" onclick="setTeamRosterSort(\''+key+'\')">'+label+'</button>';
   return '<details class="info-details primary" id="teamRoster" '+(_teamRosterOpen?'open':'')+' ontoggle="setTeamRosterOpen(this.open)">'
-    +'<summary>'+(showTeam?'팀 명단':'명단')+' · 제외 · 뒷풀이</summary>'
+    +'<summary>'+(showTeam?'팀 명단':'명단')+' · 제외'+(withParty?' · 뒷풀이':'')+'</summary>'
     +'<div class="info-body">'
       +'<section class="team-roster-card">'
-        +'<div class="team-roster-head"><b>'+(showTeam?'팀 명단':'참가자 명단')+'</b><span>제외 '+lateCount+'명 · 뒷풀이 '+partyCount+'명</span></div>'
-        +'<div class="team-att-summary"><b>제외</b> · <b>뒷풀이</b> 확인</div>'
+        +'<div class="team-roster-head"><b>'+(showTeam?'팀 명단':'참가자 명단')+'</b><span>제외 '+lateCount+'명'+(withParty?' · 뒷풀이 '+partyCount+'명':'')+'</span></div>'
+        +(withParty?'<div class="team-att-summary"><b>제외</b> · <b>뒷풀이</b> 확인</div>':'')
         +'<div class="team-roster-tools">'+sortBtn('name','가나다')+sortBtn('gender','성별')+sortBtn('late','제외')+sortBtn('role','역할')+sortBtn('level','급수')
           // 갑자기 한 명 더 왔을 때 — 명단을 보는 그 자리에서 바로. 임원에게만.
           +(canOperate&&(!_usesFixedTeams(d)||_teamQuickActive(d))?'<button type="button" class="team-roster-sort add" onclick="addTeamPlayer()">＋ 선수 추가</button>':'')

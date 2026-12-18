@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6f6f8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="민턴 대진판">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="app-version" content="1.10.841">
+<title>민턴LIVE · 대진판</title>
+<link rel="apple-touch-icon" href="./apple-touch-icon.png?v=1.10.841">
+<link rel="icon" type="image/png" href="./favicon-32.png?v=1.10.841">
+<link rel="stylesheet" href="./css/field-ui.css?v=1.10.841">
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:520px;margin:auto;padding:max(40px,env(safe-area-inset-top)) 20px}
+main header{display:flex;align-items:center;gap:10px}
+main img{border-radius:10px}
+main h1{font-size:24px;letter-spacing:-.03em}
+main p{font-size:16px;line-height:1.6;margin:20px 0}
+main a{display:inline-block;color:var(--accent-ink);font-size:16px;line-height:48px}
+main button{width:100%;font:650 17px/1.4 system-ui;border:0;border-radius:14px;min-height:50px;
+  color:white;background:var(--ui-green);box-shadow:var(--accent-ring);margin:8px 0;cursor:pointer}
+main button:disabled{opacity:.55;cursor:default}
+body #clubPublicBoard footer{flex-wrap:wrap}
+body #clubPublicBoard footer section{max-width:100%}
+</style>
+</head>
+<body class="km-board-page">
+<main>
+  <header><img src="./icon-192.png?v=1.10.841" alt="" width="40" height="40"><h1>민턴 대진판</h1></header>
+  <p id="message" role="status">대진을 확인하고 있습니다.</p>
+  <button type="button" id="retry" hidden>다시 시도</button>
+  <button type="button" id="login" hidden>Google 계정으로 로그인</button>
+  <button type="button" id="forget" hidden>이 기기에서 링크 지우기</button>
+  <a id="home" href="./vault.html" hidden>내 경기</a>
+  <noscript>자바스크립트를 켜고 대진판 링크를 다시 여세요.</noscript>
+</main>
+<script src="./js/storage.js?v=1.10.841"></script>
+<script src="./js/court-call.js?v=1.10.841"></script>
+<script src="./js/club-board.js?v=1.10.841"></script>
+<script src="./js/vault-board.js?v=1.10.841"></script>
+</body>
+</html>

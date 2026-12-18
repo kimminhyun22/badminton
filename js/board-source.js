@@ -99,13 +99,18 @@
     return result(body?.result);
   }
   // Embedded browsers may reject native prompts, especially after resolving an RSVP.
-  function askViewer(){
+  function askViewer(id){
     const dialog=window.document?.getElementById('boardIdentity');
     if(!dialog?.showModal)return window.prompt('참가자 명단에 있는 본인 이름을 입력하세요. 확인을 누르면 매번 입력하지 않도록 이 기기에만 이름과 경기 링크를 저장합니다. 공용 기기에서는 사용 후 목록에서 지우세요.');
     if(dialog.open)throw Error('이름 입력을 먼저 마쳐 주세요.');
     return new Promise(resolve=>{
       const field=dialog.querySelector('input'),form=dialog.querySelector('form');
       let value=null;
+      const login=window.document.getElementById('boardTeamLogin');
+      if(login){
+        login.hidden=kind(id)!=='team';
+        login.onclick=login.hidden?null:()=>location.assign('./view.html?id='+id+'&choose=1');
+      }
       field.value='';
       form.onsubmit=e=>{
         e.preventDefault();
@@ -123,7 +128,7 @@
     const id=kind(inputId)==='rsvp'?await resolve(inputId):inputId;
     let viewer;
     if(kind(id)!=='club'){
-      const entered=await askViewer();
+      const entered=await askViewer(id);
       if(entered==null)throw Error('등록을 취소했습니다.');
       viewer=entered.trim().normalize();
       if(!validName(viewer))throw Error('참가자 명단에 있는 본인 이름을 입력하세요.');

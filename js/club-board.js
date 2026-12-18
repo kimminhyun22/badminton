@@ -242,6 +242,12 @@
           options.onVoice();
         };
         if(action.nextSibling!==close){head.append(action);head.append(close);}
+      }else if(typeof options.onLogin==='function'){
+        action.textContent='임원 로그인';
+        action.onclick=()=>{
+          if(dialog.open&&standalone===options&&!failure)options.onLogin();
+        };
+        if(action.nextSibling!==close){head.append(action);head.append(close);}
       }else {action.remove();action.onclick=null;}
       if(dialog.open)paint();
       else open.onclick();

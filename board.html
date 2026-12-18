@@ -10,11 +10,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
-<meta name="app-version" content="1.10.840">
+<meta name="app-version" content="1.10.841">
 <title>민턴 대진판</title>
 <link rel="manifest" href="./board.webmanifest">
-<link rel="apple-touch-icon" href="./apple-touch-icon.png?v=1.10.840">
-<link rel="icon" type="image/png" href="./favicon-32.png?v=1.10.840">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png?v=1.10.841">
+<link rel="icon" type="image/png" href="./favicon-32.png?v=1.10.841">
 <style>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -71,11 +71,11 @@ form p,#accountNote{font-size:15px;margin-top:10px}
 #boardIdentity .line{justify-content:flex-end}
 #boardIdentity button[type=submit]{background:#165b49;color:white;border-color:#165b49}
 </style>
-<link rel="stylesheet" href="css/field-ui.css?v=1.10.840">
+<link rel="stylesheet" href="css/field-ui.css?v=1.10.841">
 </head>
 <body class="km-board-page">
 <main>
-  <div class="brand"><img src="./icon-192.png?v=1.10.840" alt="" width="40" height="40"><h1>민턴 대진판</h1></div>
+  <div class="brand"><img src="./icon-192.png?v=1.10.841" alt="" width="40" height="40"><h1>민턴 대진판</h1></div>
   <section id="clubsPanel" aria-labelledby="clubHeading" hidden>
     <div id="clubsTitle"><h2 id="clubHeading">클럽 선택</h2><button id="refresh" type="button">새로고침</button></div>
     <div id="clubs"></div>
@@ -103,19 +103,20 @@ form p,#accountNote{font-size:15px;margin-top:10px}
 </main>
 <dialog id="boardIdentity" aria-labelledby="boardIdentityLabel" aria-describedby="boardIdentityHelp">
   <form autocomplete="off">
-    <label id="boardIdentityLabel" for="boardViewerName">참가자 본인 이름</label>
-    <p id="boardIdentityHelp">명단에 있는 이름을 입력하세요. 이름과 경기 링크는 이 기기에만 저장합니다. 공용 패드라면 사용 후 목록에서 지워 주세요.</p>
+    <label id="boardIdentityLabel" for="boardViewerName">대진판 조회 · 참가자 이름</label>
+    <p id="boardIdentityHelp">이름 확인은 조회용입니다. 공용 패드는 사용 후 목록에서 이름과 경기 링크를 지워 주세요.</p>
     <input type="text" id="boardViewerName" maxlength="80" required autofocus autocomplete="off" autocorrect="off" spellcheck="false">
     <div class="line">
+      <button type="button" id="boardTeamLogin" hidden>임원 로그인</button>
       <button type="button" id="cancelBoardViewer">취소</button>
       <button type="submit">이름 확인</button>
     </div>
   </form>
 </dialog>
-<script src="./js/storage.js?v=1.10.840"></script>
-<script src="./js/board-source.js?v=1.10.840"></script>
-<script src="./js/court-call.js?v=1.10.840"></script>
-<script src="./js/club-board.js?v=1.10.840"></script>
-<script src="./js/board-app.js?v=1.10.840"></script>
+<script src="./js/storage.js?v=1.10.841"></script>
+<script src="./js/board-source.js?v=1.10.841"></script>
+<script src="./js/court-call.js?v=1.10.841"></script>
+<script src="./js/club-board.js?v=1.10.841"></script>
+<script src="./js/board-app.js?v=1.10.841"></script>
 </body>
 </html>

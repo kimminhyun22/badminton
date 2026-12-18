@@ -682,6 +682,12 @@
       finally{if(g===generation)setting=false;}
     }
     async function request(u,action,data={}){
+      // Keep the receiver tied to the same private game and authority even
+      // if the dialog closes or changes route while a request is in flight.
+      if(/^[PN][a-f0-9]{32}$/.test(u.gameId)){
+        if(typeof u.request!=='function')throw Error('receiver');
+        return u.request({action,...data,gameId:u.gameId,device:u.device});
+      }
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),14000);
       try{
         const res=await fetch('https://us-central1-kokmatch-23b31.cloudfunctions.net/courtBroadcast',{
@@ -703,7 +709,7 @@
     async function join(){
       if(connect.disabled||unit||!route?.receive||!current?.ready)return;
       if(!/^\d{6}$/.test(code.value))return hint('연결 번호 6자리를 입력하세요');
-      const g=generation,u={device:nonce(),seq:0};
+      const g=generation,u={device:nonce(),seq:0,request:route.request};
       connect.disabled=true;
       try{
         u.ctx=new (window.AudioContext||window.webkitAudioContext)();

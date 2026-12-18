@@ -74,7 +74,13 @@
       if(!pending(job))return;
       if(!data?.board||data.operator||data.session)throw Error('회원용 대진 링크를 확인해 주세요.');
       const key=selected;
-      display.show(data,{onClose:home,onRetry:retryView,
+      // A display name is never forwarded as a login. Only an ordinary
+      // legacy team link can lead to the separate name chooser.
+      const team=/^local:([A-Z0-9]{6})$/.exec(key);
+      const onLogin=team?()=>{
+        if(selected===key)location.assign('./view.html?id='+team[1]+'&choose=1');
+      }:null;
+      display.show(data,{onClose:home,onRetry:retryView,onLogin,
         broadcast:src.receiver?{key,voices:src.voices?()=>src.voices(key):null,lines:src.lines?rows=>src.lines(key,rows):null,
           receive:()=>src.receiver(key),refresh:()=>{if(selected===key&&!reading)retryView();}}:null});
       failures=0;remember(selected);message();

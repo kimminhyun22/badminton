@@ -317,7 +317,8 @@ function boardOperator(){
   if(!v||!v.n||!Number.isSafeInteger(start)||start<=0||Date.now()>=Number(d.expiresAt||start+48*3600000))return null;
   const people=_fieldMembers(d);
   const expected=v.operatorOnly&&v.isClubOfficial?0:1;
-  if(people.filter(p=>key(p.n)===key(v.n)).length!==expected)return null;
+  // A private game's operator identity is independent of the playing roster.
+  if(!globalThis.VaultPlay&&people.filter(p=>key(p.n)===key(v.n)).length!==expected)return null;
   return {d,v,people,start,id:JSON.stringify([liveId,start,v.id||v.memberId,v.n])};
 }
 function status(msg,error=false){
@@ -891,6 +892,7 @@ const voice=window.VoiceDesk?.mount({
     const blocked=message=>({blocked:true,message});
     if(fromLink||!op||op.id!==owner||!valid()||busy)return blocked('현재 임원과 경기 상태를 확인하세요.');
     if(new URLSearchParams(location.search).has('sample'))return blocked('연습에서는 기기에서만 해석합니다.');
+    if(globalThis.VaultPlay)return globalThis.VaultPlay.interpret(text,prior,!linkedDesk,task);
     if(!/^[A-Z0-9]{6}$/.test(liveId))return blocked('팀전 링크를 확인하세요.');
     if(!window.firebase?.functions)return blocked('GPT 연결을 준비하지 못했어요. 화면을 새로 열어 주세요.');
     const grantToken=await ensureTeamOfficialGrant(op.d);
@@ -948,6 +950,7 @@ async function broadcast(request,lines=false){
   if(!op||boardOwner!==op.id||!connected||document.hidden)throw Error('board');
   const grantToken=await ensureTeamOfficialGrant(op.d);
   if(!grantToken||_teamGrantName!==op.v.n||boardOwner!==op.id||boardOperator()?.id!==op.id)throw Error('operator');
+  if(globalThis.VaultPlay)return globalThis.VaultPlay.broadcast(request,lines);
   const send=lines?firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000}):
     firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
   return (await send({...request,mode:'team',gameId:liveId,start:op.start,grantToken})).data;
@@ -962,7 +965,7 @@ function paintBoard(op){
   if(finished)view.board.next=[];
   window.clubBoardView.show(view,{
     connected,onClose:forgetBoard,
-    broadcast:!new URLSearchParams(location.search).has('sample')&&window.firebase?.functions?
+    broadcast:!new URLSearchParams(location.search).has('sample')&&(globalThis.VaultPlay||window.firebase?.functions)?
       {key:id,send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)}:null,
     onVoice:voice&&!finished?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
@@ -1000,6 +1003,10 @@ function connection(value){
   connected=value;
   if(!value&&dialog.open&&boardOwner){dialog.close();reset();}
   paintBoard(boardOperator());
+}
+if(typeof _vaultTeamId!=='undefined'&&_vaultTeamId){
+  window.vaultTeamConnection=connection;
+  connected=!!globalThis.VaultPlay?.canOperate();
 }
 if(typeof liveDb!=='undefined'&&liveDb&&window.clubBoardView){
   liveDb.ref('.info/connected').on('value',s=>connection(s.val()===true),()=>connection(false));
