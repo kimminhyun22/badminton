@@ -82,16 +82,12 @@ if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validD
 const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
 const announcer=globalThis.CourtCall?.create(el('fieldCall'),el('fieldStatus'));
-async function broadcast(data,lines=false){
-  if(!board.open)throw Error('board');
-  return sendPA(data,lines,owner);
-}
-async function sendPA(data,lines,actorId){
+async function voiceLines(rows,actorId,scope){
+  if(scope!==window.clubCheckin?.scope)throw Error('operator');
   if(!online()||document.hidden||!officialServerReady()||selectedOfficialPlayer()?.id!==actorId)throw Error('operator');
-  if(window.clubCheckin)return window.clubCheckin.broadcast(data,lines);
-  const send=lines?firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000}):
-    firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
-  return (await send({...data,mode:'daily',gameId:checkinId,actorId,grantToken:officialGrantToken})).data;
+  if(window.clubCheckin)return window.clubCheckin.broadcast({rows},true);
+  const send=firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000});
+  return (await send({rows,mode:'daily',gameId:checkinId,actorId,grantToken:officialGrantToken})).data;
 }
 function calls(state,all=false){
   if(!announcer||document.hidden||state.blocked||!online())return [];
@@ -132,17 +128,25 @@ function displayOnly(){
      !(ev.operationStarted===false&&actor.isClubOfficial&&['invited','planned'].includes(actor.status)))return;
   return {actor,active:[],next:[],blocked:ended?'경기 완료':'운동 준비 중',ended};
 }
+function audioBoard(state,live){
+  return {...state,operationStarted:!!live,paused:!!session.event.paused,
+    next:state.next.map(q=>{
+      const waiting=!!live&&ready(q,officialQueueReadyForHandoff);
+      const target=waiting&&q.cueState==='free'&&Number(q.targetCourt);
+      return {...q,ready:waiting,court:target&&!state.active.some(m=>+m.court===target)?target:null};
+    })};
+}
 const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
   if(!session||sessionExpired())return;
   const state=officialTaskState()||displayOnly();
   if(!state)return;
-  const sample=isSampleMode(),id=state.actor.id;
+  const sample=isSampleMode(),id=state.actor.id,scope=window.clubCheckin?.scope;
   const rows=calls(state,true),assigned=rows.filter(c=>c.place||c.m.court);
   const court=c=>Number(c.place||c.m.court);
   const courts=assigned.filter((c,i)=>assigned.findIndex(x=>court(c)===court(x))===i).sort((a,b)=>court(a)-court(b));
   return {key:JSON.stringify([checkinId,session.createdAt,session.rolloverAt,id,window.clubCheckin?.scope]),
     ready:!sample&&online()&&officialServerReady(),sample,ended:state.ended,choice:calls(state)[0],
-    courts,send:data=>sendPA(data,false,id),lines:rows=>sendPA({rows},true,id)};
+    board:audioBoard(state,!state.blocked),local:announcer?.device,courts,lines:rows=>voiceLines(rows,id,scope)};
 });
 let boardScope;
 const paEntry=document.createElement('button');
@@ -167,18 +171,11 @@ function refresh(){
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
   const choices=calls(state,true);
-  // A phone command may be received on an operator's own display. Publish
-  // the same court readiness as the read-only pad, without guessing a court.
-  const receiverBoard={...state,operationStarted:!!live,paused:!!session.event.paused,
-    next:state.next.map(q=>{
-      const waiting=!!live&&ready(q,officialQueueReadyForHandoff);
-      const target=waiting&&q.cueState==='free'&&Number(q.targetCourt);
-      return {...q,ready:waiting,court:target&&!state.active.some(m=>+m.court===target)?target:null};
-    })};
+  const receiverBoard=audioBoard(state,live),actorId=owner,scope=boardScope;
   announcer?.check(choices,{board:receiverBoard,
     broadcast:!isSampleMode()&&officialServerCapable()?{
-      key:[checkinId,session.createdAt,session.rolloverAt,owner,boardScope].join(':'),
-      operatorGame:checkinId,send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)
+      key:JSON.stringify([checkinId,session.createdAt,session.rolloverAt,owner,boardScope]),
+      local:true,lines:rows=>voiceLines(rows,actorId,scope)
     }:null,
     game:window.clubCheckin?.gameDate||session.gameDate||'',
     ready:online()&&!document.hidden,paused:!!session.event.paused,

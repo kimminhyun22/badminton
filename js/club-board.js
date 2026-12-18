@@ -212,6 +212,7 @@
   });
   window.addEventListener('pagehide',clear);
   globalThis.clubBoardView={
+    audio:announcer?.device,
     render(element,data,audio){
       if(!data?.board||data.operator||data.session)return clear();
       if(standalone)clear();

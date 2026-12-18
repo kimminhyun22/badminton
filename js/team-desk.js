@@ -238,7 +238,7 @@ function plan(line,ctx){
 }
 // Project the live overview into the public board format. No roster, login
 // or grant data is handed to the display. Finished matches do not block calls.
-function boardData(d,round,late){
+function boardData(d,round,late,preload=false){
   const matches=(d.matches||[]).filter(m=>m?.round&&m.court&&!m.reservationCancelledAt).map(m=>({
     round:Number(m.round),court:Number(m.court),num:Number(m.num),done:!!(m.win||m.voided),winAt:Number(m.winAt)||0,
     t1:(m.t1||[]).slice(0,2),t2:(m.t2||[]).slice(0,2)
@@ -250,7 +250,9 @@ function boardData(d,round,late){
   const up=matches.find(m=>!m.done&&m.round!==round)?.round;
   const next=matches.filter(m=>m.round===up).map(m=>({...m,
     ready:!m.done&&[...m.t1,...m.t2].every(n=>n&&!playing.has(n)&&!late(n))}));
-  return {clubName:d.title||'청홍전',board:{round,active,next,roundOpenedAt,
+  // Keep later matches out of public projections and callable choices.
+  const queue=preload&&round?matches.filter(m=>!m.done&&m.round>round&&m.round!==up):null;
+  return {clubName:d.title||'청홍전',board:{round,active,next,roundOpenedAt,...(queue?{preload:queue}:{}),
     courts:Math.max(Number(d.courts)||1,...matches.map(m=>m.court)),
     pointSystem:d.pointSystem,gamesPerPlayer:d.gamesPerPlayer,
     completed:matches.filter(m=>m.done).length,operationStarted:true,paused:!!d.paused,ended:!round}};
@@ -945,45 +947,41 @@ function closeBoard(){
   forgetBoard();
   window.clubBoardView.clear();
 }
-function broadcast(request,lines=false){
-  return sendPA(request,lines,()=>boardOwner);
-}
-async function sendPA(request,lines,ownerNow){
+async function voiceLines(rows,ownerNow){
   const op=boardOperator();
   if(!op||ownerNow()!==op.id||!connected||document.hidden)throw Error('board');
   const grantToken=await ensureTeamOfficialGrant(op.d);
   if(!grantToken||_teamGrantName!==op.v.n||ownerNow()!==op.id||boardOperator()?.id!==op.id||!connected||document.hidden)throw Error('operator');
-  if(globalThis.VaultPlay)return globalThis.VaultPlay.broadcast(request,lines);
-  const send=lines?firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000}):
-    firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
-  return (await send({...request,mode:'team',gameId:liveId,start:op.start,grantToken})).data;
+  if(globalThis.VaultPlay)return globalThis.VaultPlay.broadcast({rows},true);
+  const send=firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000});
+  return (await send({rows,mode:'team',gameId:liveId,start:op.start,grantToken})).data;
 }
 const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
   const op=boardOperator();
   if(!op||!el('Board')||!root.querySelector('.team-official-overview-head'))return;
   const ended=_liveFinished(op.d),scope=globalThis.VaultPlay?.scope;
-  const b=boardData(op.d,ended?0:_teamOfficialOverviewData(op.d).currentRound,_lateOn).board;
+  const b=boardData(op.d,ended?0:_teamOfficialOverviewData(op.d).currentRound,_lateOn,true).board;
   const sample=new URLSearchParams(location.search).has('sample');
   const lines=ended||b.paused?[]:CourtCall.team(b,m=>m.ready&&!m.restPass);
   const active=ended||b.paused?[]:CourtCall.team({...b,next:[],active:b.active.filter(m=>!m.done)},()=>false);
   const courts=[...new Map([...lines,...active].map(c=>[c.m.court,c])).values()].sort((a,b)=>a.m.court-b.m.court);
   const ownerNow=()=>el('Board')&&globalThis.VaultPlay?.scope===scope?op.id:'';
   return {key:JSON.stringify([op.id,scope]),ready:!sample&&connected,sample,team:true,ended,
-    board:b,choice:CourtCall.batch(lines),courts,send:data=>sendPA(data,false,ownerNow),
-    lines:rows=>sendPA({rows},true,ownerNow)};
+    board:b,local:window.clubBoardView.audio,choice:CourtCall.batch(lines),courts,
+    lines:rows=>voiceLines(rows,ownerNow)};
 });
 function paintBoard(op){
   if(!boardOwner)return;
   if(boardOwner!==op?.id||!el('Board'))return closeBoard();
   const finished=_liveFinished(op.d);
   const currentRound=finished?0:_teamOfficialOverviewData(op.d).currentRound;
-  const id=boardOwner;
-  const view=boardData(op.d,currentRound,_lateOn);
+  const id=boardOwner,scope=globalThis.VaultPlay?.scope;
+  const view=boardData(op.d,currentRound,_lateOn,true);
   if(finished)view.board.next=[];
   window.clubBoardView.show(view,{
     connected,onClose:forgetBoard,
     broadcast:!new URLSearchParams(location.search).has('sample')&&(globalThis.VaultPlay||window.firebase?.functions)?
-      {key:id,operatorGame:liveId,send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)}:null,
+      {key:JSON.stringify([id,scope]),local:true,lines:rows=>voiceLines(rows,()=>el('Board')&&globalThis.VaultPlay?.scope===scope?id:'')}:null,
     onVoice:voice&&!finished?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
       // Keep the user gesture alive for iOS and stack the review above the board.
