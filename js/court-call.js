@@ -81,7 +81,7 @@
     }
     return {people,courts,phrases};
   }
-  function mix(pack,m){
+  function mix(pack,m,ctx){
     if(!pack||!m)return;
     const rows=Array.isArray(m)?m:[m];
     const gap=seconds=>new Uint8Array(Math.round(14700*seconds)*2);
@@ -103,8 +103,19 @@
     if(!court)return;
     chunks.push(gap(.30));
     for(let i=0;i<chunks.length;i++)if(chunks[i][0]===82)chunks[i]=chunks[i].subarray(44);
-    const header=court.slice(0,44),view=new DataView(header.buffer);
     const size=chunks.reduce((n,s)=>n+s.length,0);
+    // Keep prepared takes at their native rate. A five-court round then
+    // occupies about 5 MB instead of a decoded 48 kHz copy per device.
+    if(ctx){
+      const buffer=ctx.createBuffer(1,size/2,14700),out=buffer.getChannelData(0);
+      let offset=0;
+      for(const chunk of chunks){
+        const view=new DataView(chunk.buffer,chunk.byteOffset,chunk.byteLength);
+        for(let i=0;i<chunk.byteLength;i+=2)out[offset++]=view.getInt16(i,true)/32768;
+      }
+      return buffer;
+    }
+    const header=court.slice(0,44),view=new DataView(header.buffer);
     view.setUint32(4,size+36,true);view.setUint32(40,size,true);
     return new Blob([header,...chunks],{type:'audio/wav'});
   }
@@ -185,7 +196,7 @@
   }
   // Optional local background music stays on the device. Gain is independent of
   // the speaker's master volume, so the underlying track keeps its position.
-  function background(button,status){
+  function background(button,status,changed){
     const AudioCtx=window.AudioContext||window.webkitAudioContext;
     if(!AudioCtx||!button.parentElement||!window.Audio)return null;
     const host=button.closest('dialog');
@@ -267,7 +278,7 @@
               const refs=await references(group);
               if(!current())return;
               const reply=await route.lines(refs);
-              if(current())pack=extend(pack,reply,group);
+              if(current()){pack=extend(pack,reply,group);changed();}
             }catch(e){
               if(!current())return;
               // Isolate an ineligible name instead of losing another court.
@@ -278,8 +289,15 @@
           };
           // Guest registration often triggers a transient queue immediately
           // before the substitution. Coalesce it without delaying a new court.
-          if(wasReady&&!state.board.round&&missing.length)await new Promise(resolve=>setTimeout(resolve,1800));
           const groups=batches(state.board,missing);
+          // On first open, a free daily court is the next call. Prepare it
+          // ahead of replays. A later active substitution retains priority.
+          const nextCall=!state.board.round&&missing.find(m=>m.ready&&m.court&&!activeKeys.has(phraseKey(m)));
+          if(nextCall&&(!pack||wasReady)){
+            const i=groups.findIndex(g=>g.includes(nextCall));
+            if(i>0)groups.unshift(...groups.splice(i,1));
+          }
+          if(wasReady&&!state.board.round&&missing.length&&!nextCall)await new Promise(resolve=>setTimeout(resolve,1800));
           for(const group of groups){
             if(!current())return;
             const remaining=group.filter(m=>!exact(m));
@@ -302,10 +320,10 @@
     const resetPack=()=>{pack=null;load.textContent='호명 파일';packFile.value='';};
     resetPack();
     load.title='이 경기의 호명 음성을 자동으로 준비합니다. 직접 파일을 선택할 수도 있습니다.';
-    load.onclick=()=>{if(manual)forget();else packFile.click();};
+    load.onclick=()=>{if(manual){forget();changed();}else packFile.click();};
     packFile.onchange=async()=>{
       const next=packFile.files?.[0];if(!next)return;
-      const token=++revision;manual=true;loading=null;load.disabled=true;
+      const token=++revision;manual=true;loading=null;load.disabled=true;changed();
       try{
         if(next.size>20000000)throw Error('size');
         const candidate=parsePack(JSON.parse(await next.text()));
@@ -367,7 +385,7 @@
         const refs=await references(group);
         if(!matches())return;
         const reply=await route.lines(refs);
-        if(matches())pack=extend(pack,reply,group);
+        if(matches()){pack=extend(pack,reply,group);changed();}
       }));
     }
     return {bar,setDuck,prepare,pullCue,missing:choice=>!manual&&
@@ -375,7 +393,8 @@
         !speechRows(choice).every(m=>pack?.phrases.has(phraseKey(m)))?loading:null,remote(on){
         if(on)close();
         for(const b of [control,load]){b.hidden=on;b.style.display=on?'none':'';}
-      },clip:m=>mix(pack,m),loaded:()=>!!pack,
+      },clip:(m,ctx)=>mix(pack,m,ctx),loaded:()=>!!pack,
+      exact:m=>!manual&&!!pack?.phrases.has(phraseKey(m)),
       closing(on){
         if(on)track?.pause();
         control.disabled=on;
@@ -506,6 +525,11 @@
   }
   const hex=bytes=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
   const nonce=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
+  // Bind a readiness hint to this one speaker session, exact court/queue
+  // position and four ordered names. It grants no right to play the cue.
+  const clipId=async(session,key)=>hex(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(JSON.stringify([session,key]))));
+  const audioKey=rows=>JSON.stringify(rows.map(phraseKey));
   async function identity(m){
     const raw=JSON.stringify([...m.t1,...m.t2].map(n=>n.trim().normalize()));
     return hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw)));
@@ -745,7 +769,7 @@
         u.seq=result.seq||0;
         controls.stop();pa.cancel();controls.remote(false);
         unit=u;linked=paired=true;linkCode='';show(link,false);show(off,true);
-        tip('이 기기로 방송 중');poll(u);
+        tip('이 기기로 방송 중');poll(u);prepare();
       }catch{
         if(validOpen(u,g))hint('방송을 연결하지 못했습니다. 임원 로그인과 소리 설정을 확인하세요.');
       }finally{
@@ -796,6 +820,48 @@
         return body.result;
       }finally{clearTimeout(timer);}
     }
+    // Prime exactly one elected speaker. No audio is played during setup.
+    // A readiness report must never block a poll, renew the lease, or send a cue.
+    function prepare(){
+      const u=unit;
+      if(!u?.session||!route?.lines||!dialog.open||document.hidden)return;
+      const running=current?.ready&&!current.ended&&u.ctx.state==='running';
+      const rows=running?boardRows(current.board).filter(controls.exact).slice(0,64):[];
+      const keys=rows.map(phraseKey);
+      const wanted=current.board?.round?team(current.board,m=>m.ready&&!m.restPass):[];
+      const all=wanted.length>1?speechRows(batch(wanted)):[];
+      const stamp=JSON.stringify([keys,audioKey(all)]);
+      if(u.stamp===stamp)return;
+      u.stamp=stamp;
+      const revision=u.revision=(u.revision||0)+1;
+      const valid=()=>u===unit&&u.revision===revision&&dialog.open&&!document.hidden;
+      if(!u.chime&&running)u.chime=controls.chime(u.ctx).catch(()=>{u.chime=null;return null;});
+      const cache=new Map(),old=u.buffers;
+      let space=14700*420; // bound decoded samples, even for a very large queue
+      const preload=items=>{
+        const k=audioKey(items);
+        if(!items.length||cache.has(k)||space<=0)return;
+        try{
+          const buf=old?.get(k)||controls.clip(items,u.ctx);
+          if(buf&&buf.length<=space){cache.set(k,buf);space-=buf.length;}
+        }catch{} // Validated WAV is still available for the ordinary decode path.
+      };
+      if(running&&all.length&&all.every(controls.exact))preload(all);
+      for(const m of rows)preload([m]);
+      u.buffers=cache;
+      const report=async()=>{
+        const clips=await Promise.all(keys.map(k=>clipId(u.session,k)));
+        if(clips.length&&u.chime)await u.chime;
+        if(!valid())return;
+        const result=await request(u,'prepared',{session:u.session,revision,clips});
+        if(!result?.ok)throw Error('speaker');
+      };
+      report().catch(()=>{
+        if(!valid())return;
+        // The next board refresh can retry a transient failure, at a bounded rate.
+        setTimeout(()=>{if(valid())u.stamp=null;},4500);
+      });
+    }
     function disconnect(reason='스피커 연결 해제'){
       const old=unit;unit=null;clearTimeout(timeout);
       if(!old)return;
@@ -816,13 +882,13 @@
         const [gameId]=await Promise.all([route.receive(),u.ctx.resume()]);
         if(!validOpen(u,g)||u.ctx.state!=='running')throw Error('closed');
         u.gameId=gameId;
-        await request(u,'join',{code:code.value});
+        const joined=await request(u,'join',{code:code.value});u.session=joined.session;
         if(!validOpen(u,g)){
           request(u,'release').catch(()=>{});throw Error('closed');
         }
         controls.stop();pa.cancel();unit=u;
         link.textContent='스피커 해제';code.value='';show(form,false);
-        tip('스피커 연결됨');poll(u);
+        tip('스피커 연결됨');poll(u);prepare();
       }catch{
         u.ctx?.close().catch(()=>{});
         if(g===generation)hint('번호·경기를 확인하고 다시 연결하세요');
@@ -902,7 +968,8 @@
       const fresh=()=>valid()&&current.ready&&(!signature||
         JSON.stringify(matchCue(current.board,msg.rows)?.map(c=>c.phrase))===signature);
       if(!fresh()||Date.now()>=until)return signal('error');
-      const remote={ctx:u.ctx,signal,fresh,until};
+      const remote={ctx:u.ctx,signal,fresh,until,
+        chime:u.chime,buffer:choice&&u.buffers?.get(audioKey(speechRows(choice)))};
       if(choice)controls.toggle(choice,remote);
       else await controls.notice(msg.kind,remote);
     }
@@ -920,7 +987,7 @@
       if(document.hidden&&unit)disconnect('화면이 닫혀 연결 해제');
       if(!document.hidden)statusCheck();
     });
-    return {command,update(state){
+    return {command,prepare,update(state){
       current=state;
       if(route?.key!==state.broadcast?.key){
         reset();
@@ -944,8 +1011,8 @@
     },receiver:()=>!!unit,passive:()=>!!unit&&!unit.direct};
   }
   function create(button,status){
-    const music=background(button,status);
     let remotePanel,available=new Set(),active=null,preferred='',first='';
+    const music=background(button,status,()=>remotePanel?.prepare());
     const announced=new Set();
     // IDs disambiguate two consecutive games with identical names and court.
     const key=c=>c.series?JSON.stringify(c.series.map(key)):JSON.stringify([c.m?.round,c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
@@ -1018,10 +1085,17 @@
         }
       }catch{fail();}
     }
-    async function decode(ctx,url){
+    // Start fetching the fixed chime as soon as a live board is visible.
+    // iOS still unlocks the playback context on the speaker selection tap.
+    let introBytes;
+    async function readAudio(url){
       const response=await fetch('./audio/'+url,{cache:'no-cache'});
       if(!response.ok)throw Error('audio');
-      return ctx.decodeAudioData(await response.arrayBuffer());
+      return response.arrayBuffer();
+    }
+    async function decode(ctx,url){
+      const cached=url==='court-chime.wav'&&await introBytes;
+      return ctx.decodeAudioData(cached?cached.slice(0):await readAudio(url));
     }
     async function notice(kind,remote){
       if(!['warmup','notice','finish','closing'].includes(kind))throw Error('notice');
@@ -1043,7 +1117,7 @@
       if(active)return stop();
       const synth=window.speechSynthesis;
       const fail=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';remote?.signal('error');};
-      const clip=music?.clip(speechRows(choice));
+      const clip=remote?.buffer||music?.clip(speechRows(choice));
       if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
       const item={phrase,id,remote,children:choice.series?.map(key)};
       try{
@@ -1077,8 +1151,9 @@
             source.buffer=buffer;source.connect(ctx.destination);source.onended=done;source.start();
           };
           const play=async()=>{
-            const [intro,main]=await Promise.all([replay?null:decode(ctx,'court-chime.wav'),
-              clip?clip.arrayBuffer().then(data=>ctx.decodeAudioData(data)):null,resumed]);
+            const [intro,main]=await Promise.all([replay?null:remote?.chime?
+              remote.chime.then(b=>b||decode(ctx,'court-chime.wav')):decode(ctx,'court-chime.wav'),
+              remote?.buffer||(clip?clip.arrayBuffer().then(data=>ctx.decodeAudioData(data)):null),resumed]);
             if(active!==item)return;
             if(ctx.state!=='running'||(remote&&(!remote.fresh()||Date.now()>=remote.until)))return voice.onerror();
             const body=()=>{
@@ -1118,7 +1193,8 @@
     button.setAttribute('aria-pressed','false');
     try{window.speechSynthesis?.getVoices?.();}catch{}
     if(pa&&button.after){
-      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,wait,pullCue:music.pullCue,notice,pa:playPA,remote:music.remote,active:()=>!!active,owns:ctx=>ctx===active?.ctx,stop:()=>stop(),
+      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,wait,pullCue:music.pullCue,notice,pa:playPA,
+        exact:music.exact,clip:music.clip,chime:ctx=>decode(ctx,'court-chime.wav'),remote:music.remote,active:()=>!!active,owns:ctx=>ctx===active?.ctx,stop:()=>stop(),
         available:c=>(c.series||[c]).every(item=>available.has(key(item)))});
       pa.bind(remotePanel.command);
     }
@@ -1137,7 +1213,11 @@
         pa?.update(state);
         available=new Set(choices.map(key));
         if(state)remotePanel?.update(state);
-        if(state)music?.prepare(state);
+        if(state){
+          if(music&&state.ready&&!state.ended&&state.broadcast?.lines&&!document.hidden&&!introBytes&&typeof fetch==='function')
+            introBytes=readAudio('court-chime.wav').catch(()=>{introBytes=null;return null;});
+          music?.prepare(state);remotePanel?.prepare();
+        }
         if(active?.remote){
           if(!active.remote.fresh())stop();
         }else if(active?.children){
@@ -1175,6 +1255,25 @@
     // The broadcast lease is short. Wait for the same F2 cache as the receiver
     // before dispatch, never extend the server deadline or replay a late cue.
     const prepared=new Map();
+    // Compare the clips on the pad with this phone's live choices. Never
+    // transfer a player's audio to the phone for an already prepared call.
+    async function inspect(s,c){
+      if(s?.state!=='connected'||!Array.isArray(s.clips))return;
+      const keys=new Set([c.choice,...c.courts].filter(Boolean).flatMap(x=>speechRows(x).map(phraseKey)));
+      const have=new Set(s.clips),ready=new Set();
+      await Promise.all([...keys].map(async k=>{
+        if(have.has(await clipId(s.session,k)))ready.add(k);
+      }));
+      s.readyKeys=ready;
+    }
+    const instant=(s,choice)=>!!choice&&!!s?.readyKeys&&
+      speechRows(choice).every(m=>s.readyKeys.has(phraseKey(m)));
+    function progress(s,c){
+      if(!c.choice||!s?.readyKeys)return '';
+      const keys=speechRows(c.choice).map(phraseKey);
+      const count=keys.filter(k=>s.readyKeys.has(k)).length;
+      return count===keys.length?'호명 준비 완료':'호명 준비 중'+(keys.length>1?' '+count+'/'+keys.length:'…');
+    }
     async function prime(c,choice,valid){
       const items=speechRows(choice),missing=items.filter(m=>!(prepared.get(phraseKey(m))>Date.now()));
       const groups=[];
@@ -1204,7 +1303,7 @@
     function menu(c){
       const linked=target?.state==='connected'&&c.ready;
       status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
-        !target?'스피커 확인 중…':linked?'아이패드 스피커 · 기본 2회':
+        !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커 · 기본 2회'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const stamp=JSON.stringify([!!linked,!!target?.armed,!!c.ended,cueKey(c.choice),c.courts.map(cueKey)]);
       if(stamp===menuKey)return;
@@ -1257,7 +1356,7 @@
         job=null;stopWanted=false;bar();
         if(s.state!=='connected'||s.phase==='error')show('스피커에서 재생을 확인하지 못했습니다.');
       }else if(sheet.open)menu(c);
-      schedule(job?1450:4000);
+      schedule(job?1450:s.readyKeys&&c.choice&&!instant(s,c.choice)?1100:4000);
     }
     async function check(){
       const c=current();
@@ -1265,7 +1364,7 @@
       if(!c.ready){target=null;if(sheet.open)menu(c);if(!c.sample)schedule(2200);return;}
       const e=epoch;checking=true;
       let s;
-      try{s=await c.send({action:'status'});}catch{s={state:'error'};}
+      try{s=await c.send({action:'status'});await inspect(s,c);}catch{s={state:'error'};}
       if(e!==epoch)return;
       checking=false;
       const fresh=current();
@@ -1282,13 +1381,29 @@
       note.textContent='';
       if(!reserve){
         job={title,session:s.session,seq:s.seq+1,preparing:!!choice};
-        sheet.close();bar(title,choice?'호명 준비 중…':'스피커 요청 중…');
+        sheet.close();bar(title,choice&&!instant(s,choice)?'호명 준비 중…':'스피커 요청 중…');
       }else note.textContent='예약 확인 중…';
       let result;
       const matches=()=>valid()&&(!choice||(kind==='court'?current().courts:[current().choice]).some(x=>cueKey(choice)===cueKey(x)));
       try{
         const rows=choice?await selectors(choice):[];
-        if(choice&&matches()&&c.lines)await prime(c,choice,matches);
+        if(choice&&matches()&&c.lines&&!instant(s,choice)){
+          if(!s.readyKeys)await prime(c,choice,matches); // older speaker
+          else{
+            // An early tap remains cancellable. Dispatch exactly once, only
+            // for the original receiver, sequence and unchanged lineup.
+            const deadline=Date.now()+90000;
+            while(matches()){
+              await new Promise(resolve=>setTimeout(resolve,700));
+              if(!matches())break;
+              const next=await c.send({action:'status'});
+              if(next.state!=='connected'||!sameTarget(next,s)||onAir(next,c.ended))throw Error('changed');
+              await inspect(next,current()||c);
+              if(Date.now()>=deadline)throw Error('timeout');
+              if(instant(next,choice))break;
+            }
+          }
+        }
         if(!valid())return sync();
         const fresh=current();
         if(!matches()){

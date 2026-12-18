@@ -277,6 +277,6 @@
     if(!row)throw invalid();
     return row.id;
   }
-  const practiceVoices=()=>request('./audio/voice-demo.json?v=1.10.846',{method:'GET'});
+  const practiceVoices=()=>request('./audio/voice-demo.json?v=1.10.847',{method:'GET'});
   globalThis.boardSource=Object.freeze({practiceVoices,list,view,watch,add,remove,signIn,signOut,receiver,voices,lines,openCode});
 })();
