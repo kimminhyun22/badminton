@@ -406,6 +406,14 @@
     auth=authApi.getAuth(app);
     const fn=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'dailyClubGame',{timeout:10000});
     call=async data=>(await fn(data)).data;
+    page.broadcast=async data=>{
+      if(!canOperate()||navigator.onLine===false)throw Error('operator');
+      const id=authority,scope=page.scope,actorId=page.actor.id;
+      const send=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'courtBroadcast',{timeout:15000});
+      const result=await send({...data,mode:'daily',gameId,scope,actorId,...(staff?{staffPass:staff}:pass?{dayPass:pass}:{})});
+      if(id!==authority||!canOperate()||scope!==page.scope||actorId!==page.actor.id)throw Error('operator');
+      return result.data;
+    };
     page.interpret=async (text,prior,learning,task)=>{
       if(!canOperate()||sendingKey||navigator.onLine===false)return null;
       const id=authority,scope=page.scope,actorId=page.actor.id;

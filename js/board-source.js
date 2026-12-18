@@ -146,7 +146,7 @@
     const app=apps.getApps().find(a=>a.name==='roster-cloud')||apps.initializeApp(window.KokMatchFirebaseConfig,'roster-cloud');
     const auth=api.getAuth(app);
     const call=f.httpsCallable(f.getFunctions(app,'us-central1'),'dailyClubGame',{timeout:15000});
-    sdk={auth,api,call};
+    sdk={auth,api,call,broadcast:()=>f.httpsCallable(f.getFunctions(app,'us-central1'),'courtBroadcast',{timeout:15000})};
     await auth.authStateReady();
     return sdk;
   }
@@ -233,5 +233,16 @@
     feed.addEventListener('auth_revoked',close);
     return close;
   }
-  globalThis.boardSource=Object.freeze({list,view,watch,add,remove,signIn,signOut});
+  // Only resolve the match when the viewer explicitly pairs a speaker.
+  async function receiver(key){
+    if(validKey(key)){
+      const client=await account();
+      const reply=await ownerCall({auth:client.auth,call:client.broadcast()},{action:'resolve',key});
+      return reply.id;
+    }
+    const row=bookmarks().find(x=>item(x).key===key);
+    if(!row)throw invalid();
+    return row.id;
+  }
+  globalThis.boardSource=Object.freeze({list,view,watch,add,remove,signIn,signOut,receiver});
 })();

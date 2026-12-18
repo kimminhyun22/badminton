@@ -1,4 +1,4 @@
-// Local court announcements. One gesture owns the entire two-pass utterance.
+// Court announcements. A paired display owns playback for the whole room.
 (function(){
   'use strict';
   function complete(m){
@@ -14,7 +14,7 @@
     return '다음 경기, '+place+', '+names+'  '+again+', '+names+close;
   }
   function recent(at){const age=Date.now()-Number(at);return age>=0&&age<120000;}
-  function daily(state,available){
+  function daily(state,available,all=false){
     // An automatic handoff is already in the active list, no longer at queue[0].
     const handoffs=state.active.filter(m=>!m.restPass&&complete(m)&&m.court&&m.autoHandoffSourceMatchId&&recent(m.autoHandoffAt))
       .sort((a,b)=>b.autoHandoffAt-a.autoHandoffAt);
@@ -24,8 +24,11 @@
       if(m.restPass||!complete(m)||!available(m))return;
       const court=m.cueState==='free'&&Number(m.targetCourt);
       if(court&&state.active.some(p=>Number(p.court)===court))return;
-      (court?choices:queued).push({m,phrase:line(m,i+1,court||0)});
+      (court?choices:queued).push({m,rank:i+1,place:court||0,phrase:line(m,i+1,court||0)});
     });
+    if(all)for(const m of state.active){
+      if(!m.restPass&&m.court&&complete(m)&&!handoffs.includes(m))queued.push({m,phrase:line(m)});
+    }
     return choices.concat(queued);
   }
   function team(b,ready,practice){
@@ -176,7 +179,10 @@
     control.onclick=()=>{if(!track)file.click();else if(track.paused)play();else track.pause();};
     clear.onclick=close;host.addEventListener('close',close);
     window.addEventListener('pagehide',()=>{close();resetPack();});
-    return {bar,setDuck,clip:m=>mix(pack,m),loaded:()=>!!pack,
+    return {bar,setDuck,remote(on){
+        if(on)close();
+        for(const b of [control,load]){b.hidden=on;b.style.display=on?'none':'';}
+      },clip:m=>mix(pack,m),loaded:()=>!!pack,
       closing(on){
         if(on)track?.pause();
         control.disabled=on;
@@ -195,16 +201,18 @@
     }
     bar.prepend(start,finish);
     bar.append(note);
-    let armed=null,ended=false,ready=false,paused=false,seen=false,playing='',game='',timer;
+    let armed=null,ended=false,ready=false,paused=false,seen=false,playing='',game='',timer,linkedArm=false;
+    let route;
+    const closeCtx=job=>{if(!job.shared)job.ctx.close().catch(()=>{});};
     function render(message=''){
       start.hidden=ended;start.style.display=ended?'none':'';
       start.disabled=!ready&&!playing;
       start.textContent=playing==='warmup'?'■ 예고 중지':'▶ 시작 예고';
       finish.disabled=!ready&&!armed&&!playing;
-      finish.textContent=playing==='closing'?'■ 종료 방송 중지':armed?
+      finish.textContent=playing==='closing'?'■ 종료 방송 중지':armed||linkedArm?
         (timer?'자동 방송 취소':'종료 방송 예약 취소'):ended?'▶ 정리 안내 + 음악':'종료 방송 예약';
-      finish.setAttribute('aria-pressed',String(!!armed||playing==='closing'));
-      finish.style.backgroundColor=armed?'#633716':'#29292e';
+      finish.setAttribute('aria-pressed',String(!!armed||linkedArm||playing==='closing'));
+      finish.style.backgroundColor=armed||linkedArm?'#633716':'#29292e';
       note.textContent=message||(timer?'잠시 후 정리 방송':armed&&ended&&paused?'일시 정지 중 · 종료 방송 대기':armed?
         '마지막 경기 후 이 기기에서 정리 안내와 음악을 재생합니다.':'');
       note.hidden=!note.textContent;
@@ -216,15 +224,15 @@
       if(prior){
         clearTimeout(prior.timeout);
         prior.abort.abort();
-        prior.ctx.close().catch(()=>{});
+        closeCtx(prior);
       }
       render(message);
     }
-    function arm(){
+    function arm(shared){
       let job;
       try{
-        const ctx=new (window.AudioContext||window.webkitAudioContext)();
-        job=armed={ctx,abort:new AbortController()};
+        const ctx=shared||new (window.AudioContext||window.webkitAudioContext)();
+        job=armed={ctx,shared:!!shared,abort:new AbortController()};
         job.timeout=setTimeout(()=>{
           if(armed===job)cancel('예약 실패 · 연결을 확인하고 다시 눌러 주세요');
         },15000);
@@ -232,7 +240,7 @@
           .then(res=>{if(!res.ok)throw Error('audio');return res.arrayBuffer();})
           .then(data=>ctx.decodeAudioData(data));
         render('종료 방송 준비 중');
-        Promise.all([ctx.resume(),decoded]).then(([,buffer])=>{
+        return Promise.all([ctx.resume(),decoded]).then(([,buffer])=>{
           if(armed!==job)return;
           clearTimeout(job.timeout);
           job.buffer=buffer;render();schedule();
@@ -246,7 +254,7 @@
         if(!armed||!ready||!ended||paused||!host.open||document.hidden)return cancel();
         const job=armed;armed=null;
         if(job.ctx.state!=='running'){
-          job.ctx.close().catch(()=>{});
+          closeCtx(job);
           return render('정리 안내 + 음악을 눌러 주세요');
         }
         play('closing',job);
@@ -254,16 +262,20 @@
       render();
     }
     start.onclick=()=>{
-      if(playing==='warmup')return stop();
-      if(ready&&!ended)play('warmup');
+      if(playing==='warmup')return route?route('stop'):stop();
+      if(ready&&!ended){
+        if(route)return route('warmup');
+        play('warmup');
+      }
     };
-    finish.onclick=()=>{
+    const finishLocal=()=>{
       if(playing==='closing')return stop();
       if(armed)return cancel();
       if(!ready)return;
       if(ended)play('closing');
       else arm();
     };
+    finish.onclick=()=>route?route(playing==='closing'?'stop':'finishButton'):finishLocal();
     function reset(){
       stop();seen=ready=ended=paused=false;game='';cancel();
     }
@@ -271,6 +283,10 @@
     window.addEventListener('pagehide',reset);
     render();
     return {
+      start,finish,finishLocal,cancel,armed:()=>!!armed?.buffer,
+      remoteArm:ctx=>armed?Promise.resolve():arm(ctx),
+      bind:fn=>{route=fn;},
+      setRemote(value){if(linkedArm!==value){linkedArm=value;render();}},
       set(kind,message){playing=kind;render(message);},
       update(state){
         if(!state)return;
@@ -295,9 +311,313 @@
       }
     };
   }
+  const hex=bytes=>Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
+  const nonce=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
+  async function identity(m){
+    const raw=JSON.stringify([...m.t1,...m.t2].map(n=>n.trim().normalize()));
+    return hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw)));
+  }
+  async function selectors(choice){
+    return Promise.all((choice.series||[choice]).map(async({m,rank,place})=>({
+      round:+m.round||0,court:Number(place??m.court)||0,rank:rank||0,hash:await identity(m)
+    })));
+  }
+  // Recover the announcement only from the current board. Never accept a
+  // phrase or media URL from the wire. Drop it if a lineup changed in transit.
+  function matchCue(board,refs){
+    if(!board?.operationStarted||board.ended||board.paused||!refs?.length)return;
+    const found=[];
+    for(const r of refs){
+      const test=m=>Number(m.round||0)===r.round&&Number(m.court)===r.court;
+      const m=r.rank?board.next?.[r.rank-1]:board.active?.find(test)||board.next?.find(test);
+      if(!complete(m)||m.restPass||board.next?.includes(m)&&m.ready!==true||
+         r.rank&&r.court&&(m.court&&+m.court!==r.court||board.active?.some(p=>+p.court===r.court)))return;
+      const row={...m,court:r.court};
+      found.push({m:row,phrase:line(row,r.rank,r.court)});
+    }
+    return found;
+  }
+  function broadcastPanel(bar,button,pa,controls){
+    const dialog=bar.closest('dialog');
+    const tool=(title,fn)=>{
+      const b=document.createElement('button');
+      b.type='button';b.style.cssText=pa.start.style.cssText;b.textContent=title;b.onclick=fn;
+      return b;
+    };
+    const show=(el,visible)=>{el.hidden=!visible;el.style.display=visible?'':'none';};
+    const menu=tool('안내방송 ▾',()=>open(panel.hidden));
+    const panel=document.createElement('section');
+    panel.style.cssText='display:grid;gap:6px;background:#19191c;border:1px solid #58585e;border-radius:18px;padding:10px;position:fixed;bottom:max(20px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:5000;width:min(370px,94vw);max-height:84dvh;overflow:auto;box-shadow:0 12px 80px #000b;box-sizing:border-box';
+    const open=value=>{
+      show(panel,value);if(value)panel.style.display='grid';
+      menu.setAttribute('aria-expanded',String(value));
+      if(value)panel.querySelector('button:not([disabled])')?.focus();
+    };
+    const done=tool('메뉴 닫기',()=>open(false));
+    done.style.color='#ccc';done.style.borderColor='#444';
+    const extras=['전체 공지 · 중앙으로','운동 마감 · 10분 전','마무리 청소'].map((label,i)=>
+      tool(label,()=>{open(false);command(['notice','finish','cleanup'][i]);}));
+    panel.append(pa.start,...extras,pa.finish,done);
+    bar.prepend(menu);bar.append(panel);open(false);
+    dialog.addEventListener('click',e=>{if(!panel.hidden&&e.target!==menu&&!panel.contains(e.target))open(false);});
+    dialog.addEventListener('cancel',e=>{if(!panel.hidden){e.preventDefault();open(false);}});
+    const link=tool('스피커 연결',pair),off=tool('■ 중지',()=>command('stop'));
+    off.setAttribute('aria-label','방송 중지');
+    const status=document.createElement('output');
+    status.style.cssText='font:650 14px/1.3 system-ui;color:#ffb478;overflow-wrap:anywhere';
+    status.setAttribute('aria-live','polite');
+    const hint=message=>{status.textContent=message;show(status,!!message);};
+    const form=document.createElement('section'),code=document.createElement('input');
+    code.type='text';code.inputMode='numeric';code.autocomplete='off';code.maxLength=6;
+    code.placeholder='임원 폰의 6자리';code.setAttribute('aria-label','스피커 연결 번호');
+    code.style.cssText='width:150px;color:white;border:1px solid #777;background:#202024;font:600 16px system-ui;min-height:44px;border-radius:10px;text-align:center';
+    const connect=tool('연결',join);
+    form.append(code,connect);
+    code.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();join();}};
+    bar.append(link,form);button.after(off,status);
+    status.style.cssText+=';max-width:93%;position:fixed;bottom:max(102px,env(safe-area-inset-bottom));right:14px;z-index:4;background:#222226f5;border:1px solid #ff923d70;border-radius:12px;padding:8px 12px;pointer-events:none';
+    off.style.fontSize='14px';
+    const fit=document.createElement('style');
+    fit.textContent='@media(max-width:599px){body #fieldBoard header:has(.pa-stop:not([hidden])),body #clubPublicBoard:has(.cb-voice) header:has(.pa-stop:not([hidden])){grid-template-columns:minmax(0,1fr) auto auto auto;gap:3px}body :is(#clubPublicBoard,#fieldBoard) header:has(.pa-stop:not([hidden])) button:not(.cb-voice,#fieldBoardMic){font-size:14px!important;padding:6px!important}}';
+    off.className='pa-stop';bar.append(fit);
+    for(const el of [off,status,link,form])show(el,false);
+    let current,route,unit,generation=0,checking,pending,linkCode,linked=false;
+    let schedule,timeout,lastTip,setting=false,paired=false;
+    const messages={busy:'방송 중 · 먼저 중지하세요',duplicate:'중복 호명 생략',playing:'스피커 재생 중',
+      error:'재생 실패 · 대진과 음성 확인',ended:'방송 완료',stopped:'방송 중지됨',
+      superseded:'이전 요청 취소됨',unconfirmed:'재생 미확인 · 연결 확인',offline:'스피커 연결 확인',pairing:'아이패드에서 연결하세요'};
+    const tip=text=>{
+      clearTimeout(lastTip);hint(text);
+      lastTip=setTimeout(()=>hint(''),4000);
+    };
+    const local=(kind,choice)=>{
+      if(kind==='call')controls.toggle(choice);
+      else if(kind==='stop')controls.stop();
+      else if(kind==='finishButton')pa.finishLocal();
+      else controls.pa(kind);
+    };
+    function refresh(s){
+      if(!route?.send)return;
+      const was=linked;
+      linked=s.state==='connected';
+      show(off,linked);
+      link.textContent=linked?'스피커 연결됨':s.state==='pairing'&&linkCode?'연결 취소':'스피커 연결';
+      pa.setRemote(linked&&s.armed);
+      if(linked){
+        linkCode='';
+        paired=true;
+        if(!was){pa.cancel();controls.stop();controls.remote(true);tip('스피커 연결됨');}
+      }else if(s.state==='pairing'&&linkCode)hint('아이패드에 입력 · '+linkCode);
+      else if(was)hint('스피커 연결 끊김 · 다시 연결하세요');
+      else if(linkCode){linkCode='';hint('연결 번호 만료');}
+    }
+    async function statusCheck(){
+      if(!route?.send||checking||pending||document.hidden||!dialog.open)return;
+      const g=generation,task=checking=route.send({action:'status'});
+      try{const info=await task;if(g===generation&&!setting&&!pending)refresh(info);}
+      catch{if(g===generation&&linked)hint('스피커 연결 확인 중');}
+      finally{if(checking===task)checking=null;}
+    }
+    async function command(kind,choice){
+      open(false);
+      if(unit){
+        if(kind==='stop'){controls.stop();if(current.ended)pa.cancel();}
+        else tip('임원 폰에서 방송해 주세요');
+        return;
+      }
+      if(!route?.send)return local(kind,choice);
+      if(pending&&kind!=='stop')return;
+      if(kind==='stop'&&controls.active())return controls.stop();
+      const g=generation,id=nonce();pending=id;
+      const valid=()=>pending===id&&generation===g&&dialog.open&&!document.hidden;
+      try{
+        clearTimeout(lastTip);hint('방송 확인 중…');
+        const [s,rows]=await Promise.all([route.send({action:'status'}),choice?selectors(choice):[]]);
+        if(!valid())return;
+        refresh(s);
+        if(s.state==='local'&&!paired){
+          hint('');
+          if(choice&&!controls.available(choice))return tip('대진이 바뀌었습니다');
+          return local(kind,choice);
+        }
+        if(!linked)return tip(messages[s.state]||'스피커를 다시 연결하세요');
+        if(kind==='finishButton')kind=s.armed?'disarm':current.ended?'closing':'arm';
+        const result=await route.send({action:'send',kind,id,session:s.session,after:s.seq,rows});
+        if(!valid())return;
+        if('armed' in result)pa.setRemote(result.armed);
+        tip(result.state==='ended'&&kind==='arm'?'종료 방송 예약됨':result.state==='ended'&&kind==='disarm'?
+          '예약 취소됨':messages[result.state]||'재생 확인 필요');
+      }catch{if(valid())tip('임원 권한과 스피커 연결을 확인하세요');}
+      finally{if(pending===id)pending=null;}
+    }
+    async function pair(){
+      clearTimeout(lastTip);
+      if(unit)return disconnect();
+      if(!route?.send){
+        show(form,form.hidden);if(!form.hidden)code.focus();
+        return;
+      }
+      if(setting)return;
+      setting=true;const g=generation;
+      try{
+        const s=await route.send({action:linkCode?'local':'link'});
+        if(g!==generation)return;
+        linkCode=s.code||'';refresh(s);
+        hint(s.code?'아이패드에 입력 · '+linkCode:linked?'연결 해제는 아이패드에서 하세요':'연결 취소됨');
+        if(linkCode)link.textContent='연결 취소';
+      }catch{if(g===generation)hint('임원 권한과 연결을 확인하세요');}
+      finally{setting=false;}
+    }
+    async function request(u,action,data={}){
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),14000);
+      try{
+        const res=await fetch('https://us-central1-kokmatch-23b31.cloudfunctions.net/courtBroadcast',{
+          method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',referrerPolicy:'no-referrer',
+          signal:controller.signal,body:JSON.stringify({data:{action,...data,gameId:u.gameId,device:u.device}})});
+        const body=await res.json();
+        if(!res.ok||!body.result)throw Error('receiver');
+        return body.result;
+      }finally{clearTimeout(timer);}
+    }
+    function disconnect(reason='스피커 연결 해제'){
+      const old=unit;unit=null;clearTimeout(timeout);
+      if(!old)return;
+      controls.stop();pa.cancel();old.ctx.close().catch(()=>{});
+      request(old,'release').catch(()=>{});
+      link.textContent='이 기기로 방송';hint(reason);
+      button.disabled=!current?.ready;
+    }
+    async function join(){
+      if(connect.disabled||unit||!route?.receive||!current?.ready)return;
+      if(!/^\d{6}$/.test(code.value))return hint('연결 번호 6자리를 입력하세요');
+      const g=generation,u={device:nonce(),seq:0};
+      connect.disabled=true;
+      try{
+        u.ctx=new (window.AudioContext||window.webkitAudioContext)();
+        const [gameId]=await Promise.all([route.receive(),u.ctx.resume()]);
+        if(g!==generation||u.ctx.state!=='running')throw Error('closed');
+        u.gameId=gameId;
+        await request(u,'join',{code:code.value});
+        if(g!==generation||!dialog.open||document.hidden){
+          request(u,'release').catch(()=>{});throw Error('closed');
+        }
+        controls.stop();pa.cancel();unit=u;
+        link.textContent='스피커 해제';code.value='';show(form,false);
+        tip('스피커 연결됨');poll(u);
+      }catch{
+        u.ctx?.close().catch(()=>{});
+        if(g===generation)hint('번호·경기를 확인하고 다시 연결하세요');
+      }finally{connect.disabled=false;}
+    }
+    const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    async function poll(u){
+      let failed=0;
+      while(u===unit){
+        clearTimeout(timeout);
+        timeout=setTimeout(()=>{if(unit===u)disconnect('연결 지연 · 다시 연결하세요');},19000);
+        try{
+          const msg=await request(u,'poll',{seq:u.seq});
+          if(u!==unit)return;
+          failed=0;
+          if(!(msg.seq>u.seq))continue;
+          u.seq=msg.seq;
+          if(msg.idle)continue;
+          receive(u,msg).catch(()=>{if(unit===u&&msg.seq===u.seq)ack(u,msg.seq,'error');});
+        }catch{
+          if(u!==unit)return;
+          if(++failed>=2||document.hidden)return disconnect('연결 끊김 · 다시 연결하세요');
+          controls.stop();hint('방송 연결 재확인 중');await delay(700);
+        }
+      }
+    }
+    function ack(u,seq,phase){
+      if(unit!==u||seq!==u.seq)return;
+      if(phase==='playing')hint('스피커 재생 중');
+      else tip(phase==='error'?'재생 실패 · 대진과 음성 확인':'스피커 연결됨');
+      u.sentArmed=pa.armed();
+      request(u,'ack',{seq,phase,armed:u.sentArmed}).catch(()=>{
+        if(u===unit&&seq===u.seq)hint('재생 상태 전송 실패');
+      });
+    }
+    async function receive(u,msg){
+      const seq=msg.seq,valid=()=>unit===u&&u.seq===seq&&dialog.open&&!document.hidden;
+      const signal=p=>ack(u,seq,p);
+      if(msg.kind==='stop'){
+        // Stopping a player call must not silently throw away the closing reservation.
+        controls.stop();
+        if(current.ended)pa.cancel();
+        return signal('stopped');
+      }
+      const until=Date.now()+Math.min(msg.ttl,4500);
+      if(!valid()||!current.ready||!(msg.ttl>0)||u.ctx.state!=='running')return signal('error');
+      if(msg.kind==='closing'&&(!current.ended||pa.armed()))return signal('error');
+      if(msg.kind==='disarm'){pa.cancel();return signal('ended');}
+      if(msg.kind==='arm'){
+        if(current.ended)return signal('error');
+        await pa.remoteArm(u.ctx);
+        if(valid())signal(pa.armed()?'ended':'error');
+        return;
+      }
+      if(controls.active())return signal('error');
+      let choice,signature;
+      if(msg.kind==='call'){
+        let items;
+        for(let i=0;i<10;i++){
+          if(!valid())return;
+          items=matchCue(current.board,msg.rows);
+          if(items&&(await Promise.all(items.map(c=>identity(c.m)))).every((h,j)=>h===msg.rows[j].hash))break;
+          items=null;
+          if(!i)route.refresh?.();
+          await delay(180);
+        }
+        if(!items)return signal('error');
+        signature=JSON.stringify(items.map(c=>c.phrase));
+        choice=batch(items);
+      }
+      const fresh=()=>valid()&&current.ready&&(!signature||
+        JSON.stringify(matchCue(current.board,msg.rows)?.map(c=>c.phrase))===signature);
+      if(!fresh()||Date.now()>=until)return signal('error');
+      const remote={ctx:u.ctx,signal,fresh,until};
+      if(choice)controls.toggle(choice,remote);
+      else await controls.notice(msg.kind,remote);
+    }
+    function reset(){
+      generation++;disconnect();clearInterval(schedule);clearTimeout(lastTip);schedule=null;
+      if(paired)controls.remote(false);
+      route=checking=pending=null;linkCode='';paired=linked=false;show(form,false);code.value='';
+      pa.setRemote(false);open(false);show(off,false);show(link,false);hint('');
+    }
+    dialog.addEventListener('close',reset);
+    window.addEventListener('pagehide',reset);
+    document.addEventListener('visibilitychange',()=>{
+      if(document.hidden&&unit)disconnect('화면이 닫혀 연결 해제');
+      if(!document.hidden)statusCheck();
+    });
+    return {command,update(state){
+      current=state;
+      if(route?.key!==state.broadcast?.key){
+        reset();
+        route=state.broadcast;
+        if(route){
+          show(link,true);link.textContent=route.send?'스피커 연결':'이 기기로 방송';
+          if(route.send){
+            statusCheck();
+            schedule=setInterval(statusCheck,9000);
+          }
+        }
+      }else route=state.broadcast;
+      if(unit&&!state.ready)controls.stop();
+      if(unit?.sentArmed&&!pa.armed()&&unit.seq){
+        unit.sentArmed=false;
+        request(unit,'ack',{seq:unit.seq,phase:'ended',armed:false}).catch(()=>{});
+      }
+      for(const b of extras)b.disabled=!state.ready;
+      if(unit&&!controls.active())button.disabled=true;
+    },receiver:()=>!!unit};
+  }
   function create(button,status){
     const music=background(button,status);
-    let active=null,preferred='',first='';
+    let remotePanel,available=new Set(),active=null,preferred='',first='';
     const announced=new Set();
     // IDs disambiguate two consecutive games with identical names and court.
     const key=c=>c.series?JSON.stringify(c.series.map(key)):JSON.stringify([c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
@@ -324,6 +644,7 @@
       button.textContent=caption;
       button.setAttribute('aria-pressed','false');
       button.className='court-call';
+      item.remote?.signal(item.error?'error':cancel?'stopped':'ended');
     }
     function begin(item){
       active=item;
@@ -344,7 +665,7 @@
     }
     function playPA(kind,job){
       stop();
-      const item={pa:kind,ctx:job?.ctx},closing=kind==='closing';
+      const item={pa:kind,ctx:job?.shared?null:job?.ctx,remote:job?.remote},closing=kind==='closing';
       begin(item);
       pa.set(kind);
       const done=()=>stop(item,false);
@@ -358,7 +679,8 @@
           const src=item.source=job.ctx.createBufferSource();
           src.buffer=job.buffer;src.connect(job.ctx.destination);src.onended=done;
           src.start();
-          music.closing(true);
+          if(closing)music.closing(true);
+          item.remote?.signal('playing');
         }else{
           const player=item.player=new window.Audio('./audio/'+kind+'.mp3');
           player.onended=done;player.onerror=fail;
@@ -367,21 +689,33 @@
         }
       }catch{fail();}
     }
-    function toggle(choice){
+    async function decode(ctx,url){
+      const response=await fetch('./audio/'+url,{cache:'no-cache'});
+      if(!response.ok)throw Error('audio');
+      return ctx.decodeAudioData(await response.arrayBuffer());
+    }
+    async function notice(kind,remote){
+      if(!['warmup','notice','finish','cleanup','closing'].includes(kind))throw Error('notice');
+      const buffer=await decode(remote.ctx,kind+'.mp3');
+      if(!remote.fresh()||Date.now()>=remote.until||active)return remote.signal('error');
+      playPA(kind,{buffer,ctx:remote.ctx,shared:true,remote});
+    }
+    function toggle(choice,remote){
       const phrase=choice.phrase;
       const id=key(choice),replay=announced.has(id);
       if(active)return stop();
       const synth=window.speechSynthesis;
-      const fail=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';};
+      const fail=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';remote?.signal('error');};
       const clip=music?.clip(choice.series?.map(c=>c.m)||choice.m);
       if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
-      const item={phrase,id,children:choice.series?.map(key)};
+      const item={phrase,id,remote,children:choice.series?.map(key)};
       try{
         const voice=clip?{}:new window.SpeechSynthesisUtterance(replay?again(phrase):phrase);
         voice.lang='ko-KR';voice.rate=.76;
         if(!clip&&synth.getVoices){
           const local=synth.getVoices().filter(v=>/^ko([-_]KR)?$/i.test(v.lang)&&v.localService);
           if(!local.length){
+            remote?.signal('error');
             status.textContent='기기 한국어 음성을 확인하고 다시 눌러 주세요';
             return;
           }
@@ -394,7 +728,36 @@
         item.children?.forEach(k=>announced.add(k));
         if(!clip&&music?.loaded())status.textContent='파일에 없는 이름이나 코트 · 기기 음성 사용';
         voice.onend=()=>stop(item,false);
-        voice.onerror=()=>{if(item===active){if(!replay)announced.delete(id);stop(item,false);fail();}};
+        voice.onerror=()=>{if(item===active){if(!replay)announced.delete(id);item.error=true;stop(item,false);if(!remote)fail();}};
+        if(remote){
+          // Safari permits a source in the context resumed by the pairing tap.
+          // Keep that context open across clips and across different officers.
+          const ctx=remote.ctx;
+          item.timer=setTimeout(()=>stop(item),Math.max(35000,phrase.length*600));
+          const playBuffer=(buffer,done)=>{
+            const source=item.source=ctx.createBufferSource();
+            source.buffer=buffer;source.connect(ctx.destination);source.onended=done;source.start();
+          };
+          const play=async()=>{
+            const [intro,main]=await Promise.all([replay?null:decode(ctx,'court-notice.wav'),
+              clip?clip.arrayBuffer().then(data=>ctx.decodeAudioData(data)):null]);
+            if(active!==item)return;
+            if(!remote.fresh()||ctx.state!=='running'||Date.now()>=remote.until)return voice.onerror();
+            const body=()=>{
+              if(active!==item||!remote.fresh())return stop(item);
+              if(main)playBuffer(main,voice.onend);
+              else{
+                if(intro)voice.text=phrase.replace(/^다음 경기, /,'');
+                if(!intro)voice.onstart=()=>{if(active===item)remote.signal('playing');};
+                item.speaking=true;synth.speak(voice);
+              }
+            };
+            if(intro)playBuffer(intro,body);else body();
+            if(intro||main)remote.signal('playing');
+          };
+          play().catch(voice.onerror);
+          return;
+        }
         if(window.setTimeout)item.timer=window.setTimeout(()=>stop(item),Math.max(35000,phrase.length*500));
         const speak=withNotice=>{
           if(active!==item||item.speaking)return;
@@ -428,7 +791,13 @@
     button.className='court-call';
     button.setAttribute('aria-pressed','false');
     try{window.speechSynthesis?.getVoices?.();}catch{}
-    return {toggle,stop:()=>stop(),playing:()=>!!active,
+    if(pa&&button.after){
+      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,notice,pa:playPA,remote:music.remote,active:()=>!!active,stop:()=>stop(),
+        available:c=>(c.series||[c]).every(item=>available.has(key(item)))});
+      pa.bind(remotePanel.command);
+    }
+    return {toggle:c=>remotePanel?remotePanel.command('call',c):toggle(c),
+      receiving:()=>remotePanel?.receiver(),stop:()=>stop(),playing:()=>!!active,
       caption(s){caption=s;if(!active)button.textContent=s;},
       choose(choices,phrase){
         const lead=choices.length?key(choices[0]):'';
@@ -440,12 +809,15 @@
       check(choices,state){
         canCall=!!choices.length;
         pa?.update(state);
-        const available=new Set(choices.map(key));
-        if(active?.children){
+        available=new Set(choices.map(key));
+        if(state)remotePanel?.update(state);
+        if(active?.remote){
+          if(!active.remote.fresh())stop();
+        }else if(active?.children){
           if(!active.children.every(id=>available.has(id)))stop();
         }else if(active&&!active.pa&&!available.has(active.id))stop();
         if(!available.has(preferred))preferred='';
-        if(announced.size>150)for(const id of announced)if(!available.has(id))announced.delete(id);
+        if(announced.size>150&&!remotePanel?.receiver())for(const id of announced)if(!available.has(id))announced.delete(id);
       }};
   }
   globalThis.CourtCall={create,daily,team,batch};

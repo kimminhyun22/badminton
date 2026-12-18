@@ -82,9 +82,15 @@ if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validD
 const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
 const announcer=globalThis.CourtCall?.create(el('fieldCall'),el('fieldStatus'));
-function calls(state){
+async function broadcast(data){
+  if(!board.open||!online()||document.hidden||!officialServerReady()||selectedOfficialPlayer()?.id!==owner)throw Error('operator');
+  if(window.clubCheckin)return window.clubCheckin.broadcast(data);
+  const send=firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
+  return (await send({...data,mode:'daily',gameId:checkinId,actorId:owner,grantToken:officialGrantToken})).data;
+}
+function calls(state,all=false){
   if(!announcer||document.hidden||state.blocked||!online())return [];
-  return CourtCall.daily(state,m=>ready(m,officialQueueReadyForHandoff));
+  return CourtCall.daily(state,m=>ready(m,officialQueueReadyForHandoff),all);
 }
 const help=el('dailyInfo')?.querySelector?.('p');
 if(help?.prepend)help.prepend('선수 추가 · 강가람 여 30대 B 추가',document.createElement('br'),
@@ -142,11 +148,13 @@ function refresh(){
   if(!board.open)return;
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
-  const choices=calls(state);
-  announcer?.check(choices,{game:window.clubCheckin?.gameDate||session.gameDate||'',
+  const choices=calls(state,true);
+  announcer?.check(choices,{board:state,
+    broadcast:!isSampleMode()&&officialServerCapable()?{key:[checkinId,session.createdAt,session.rolloverAt,owner,boardScope].join(':'),send:broadcast}:null,
+    game:window.clubCheckin?.gameDate||session.gameDate||'',
     ready:online()&&!document.hidden,paused:!!session.event.paused,
     ended:!!state.ended,inPlay:!!live&&!!(state.active.length||state.next.length)});
-  el('fieldCall').disabled=!choices.length&&!announcer?.playing();
+  el('fieldCall').disabled=!calls(state).length&&!announcer?.playing();
   el('fieldBoardMic').disabled=busy||!!blocked;
   const mic=el('fieldBoardMic');
   if(mic.style)mic.style.display=live?'':'none';
@@ -178,7 +186,7 @@ function speak(requested){
   if(announcer?.playing())return announcer.stop();
   const state=officialTaskState();
   if(!board.open||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
-  const choices=calls(state);
+  const choices=calls(state,!!requested);
   const choice=announcer?.choose(choices,requested);
   if(!choice){el('fieldStatus').textContent='지금 준비 가능한 대진이 없습니다';return;}
   announcer.toggle(choice);

@@ -106,11 +106,12 @@
     const available=blocked?[]:choices();
     announcer?.check(blocked?[]:choices(true),{
       game:latest.gameDate||'',ready:!stale,paused:!!b.paused,
+      broadcast:standalone?.broadcast,board:b,
       inPlay:!!b.operationStarted&&!!(b.active?.length||b.next?.length),
       ended:!!b.ended&&!b.active?.some(m=>!finished(m))&&!b.next?.some(m=>!finished(m))
     });
     announcer?.caption(b.round?'전체 호명':'다음 호명');
-    call.disabled=!available.length&&!announcer?.playing();
+    call.disabled=(!available.length||!!announcer?.receiving())&&!announcer?.playing();
     if(!failure&&standalone?.onVoice)action.disabled=stale||!!b.ended;
     return blocked?null:available;
   }

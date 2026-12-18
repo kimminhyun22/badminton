@@ -73,7 +73,9 @@
       const data=await src.view(selected);
       if(!pending(job))return;
       if(!data?.board||data.operator||data.session)throw Error('회원용 대진 링크를 확인해 주세요.');
-      display.show(data,{onClose:home,onRetry:retryView});
+      const key=selected;
+      display.show(data,{onClose:home,onRetry:retryView,
+        broadcast:src.receiver?{key,receive:()=>src.receiver(key),refresh:()=>{if(selected===key&&!reading)retryView();}}:null});
       failures=0;remember(selected);message();
       watchCurrent();
       if(!document.hidden)poll=setTimeout(retryView,dirty?80:every);
