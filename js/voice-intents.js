@@ -247,8 +247,33 @@ function finishMatch(matches,names,court,players){
 }
 // A player can be named before a court or without a number. Do not
 // consume a queue rank, a future round, or only part of a longer request.
+// Only consume a complete, unconditional same-side request. A time, court,
+// opponent or other condition belongs to the full sentence interpreter.
+function dailyPair(text,roster){
+  if(typeof text!=='string'||text.length>180||/[\r\n#@:]/.test(text))return null;
+  const s=plain(text).replace(/[.!。]+$/,'').replace(/^(?:저기요|부탁인데|지금|자,)/,'');
+  if(!/예약|파트너|페어|같은팀|같은편|한팀|한조|같이/.test(s))return null;
+  const aliases=nameAliases(roster);
+  const keys=[...aliases.keys()].filter(k=>s.includes(k)).sort((a,b)=>b.length-a.length);
+  if(!keys.length)return null;
+  const names=[];
+  const line=s.replace(new RegExp(keys.join('|'),'g'),k=>{
+    const ambiguous=keys.some(a=>a!==k&&k.startsWith(a)&&/^(이|가|을|를|은|는|님|선수|로)$/.test(k.slice(a.length)));
+    names.push(ambiguous?null:aliases.get(k));
+    return '@';
+  });
+  if(names.length!==2)return null;
+  const pair='@'+tag+'(?:이랑|랑|와|과|하고|,|，|/|·|&|[+])?@'+tag+'(?:둘이|두명|두사람)?(?:좀)?';
+  const side='(?:같은편|같은팀|파트너|페어|한팀|한조)(?:으로|로)?';
+  const verb='(?:예약(?:잡아)?|묶어|잡아|넣어|배정|신청|접수|편성|만들어|해)';
+  const end='(?:좀)?(?:해줘|해주세요|해주라|해줄래|부탁해|부탁해요|줘|주세요|요|해)?';
+  const action='(?:예약(?:잡아)?|'+side+'(?:(?:한게임|한판)?'+verb+')?|같이(?:뛰게|치게|예약))';
+  if(!new RegExp('^(?:'+pair+action+end+'|(?:파트너)?예약'+pair+')$').test(line))return null;
+  if(names.some(n=>!n)||names[0]===names[1])fail('서로 다른 두 선수의 성과 이름을 확인하세요.');
+  return {action:'partner',names};
+}
 function playerOperation(s,roster,place){
-  if(!/교체|바꾸|바꿔|변경|대신|대타|빼고|자리에|투입|상태|휴식|쉬|쉴|대기|출전|복귀|조퇴|운동|퇴장|귀가|오늘|종료|먼저|맞교환|교환|뛰게|참가중|참가가능|→|->/.test(s)||
+  if(!/교체|바꾸|바꿔|변경|대신|대타|빼고|자리에|투입|상태|휴식|쉬|쉴|대기|출전|복귀|조퇴|운동|퇴장|귀가|오늘|종료|먼저|맞교환|교환|뛰게|참가중|참가가능|→|->|↔|빠지고/.test(s)||
      /예약|대진재|순위|라운드|다음경기|다음게임|나중|하지마|말고|아니|그리고|지금말고/.test(s)||
      /취소/.test(s)&&!/(?:휴식|쉬는거)취소(?:해줘|해주세요)?$/.test(s))return null;
   const aliases=nameAliases(roster);
@@ -281,14 +306,15 @@ function playerOperation(s,roster,place){
   const change='(?:선수)?(?:교체|맞교환|교환|변경|바꿔|바꾸기|바꿔주기|대타|대체|투입|넣어|입장|뛰게|출전|들어가게|들어가|들어와)';
   const sub=courtTerms(line).replace(new RegExp('^('+lead+')'+where+'(?=대신|자리에|빼고|교체|선수교체|바꿔|@)'),'$1');
   if(found.length===2){
-    const directed='(?:교체(?:해줘|해주세요)?[,，]?|대신에?|빼고(?:대신)?|자리에|대타(?:로)?|에서|→|->)';
+    const directed='(?:교체(?:해줘|해주세요)?[,，]?|대신에?|빼고(?:대신)?|빠지고|자리에|대타(?:로)?|에서|→|->)';
     const both='(?:이랑|랑|와|과|하고|,|，|/|↔|·)?';
     const next='@'+tag+'(?:으로|로)?(?:좀)?';
     if(new RegExp('^'+lead+directed+next+'(?:'+change+')?'+ask+'$').test(sub)||
        new RegExp('^'+lead+'@'+tag+'(?:으로|로)(?:'+change+')?'+ask+'$').test(sub))
       return request('swap');
-    if(new RegExp('^(?:선수)?(?:교체|맞교환|교환)?'+lead+both+next+change+ask+'$').test(sub)||
-       new RegExp('^(?:선수)?(?:교체|맞교환|교환)'+lead+both+next+'$').test(sub))
+    if(new RegExp('^(?:선수)?(?:교체|맞교환|교환)?'+lead+both+next+'(?:서로)?(?:자리)?'+change+ask+'$').test(sub)||
+       new RegExp('^(?:선수)?(?:교체|맞교환|교환)'+lead+both+next+'$').test(sub)||
+       new RegExp('^'+lead+'↔'+next+'$').test(sub))
       return request('swap',{mutual:true});
     return null;
   }
@@ -330,6 +356,12 @@ function playerReply(text,request,items,roster){
       return i;
     }
   }else if(request.action==='swap'){
+    const rank=line.match(/^([1-9]\d?)순위(?:로|에서)?$/);
+    if(rank&&items.some(row=>row.type==='queueSwap')){
+      const i=items.findIndex(row=>row.rank===Number(rank[1]));
+      if(i<0)fail('선택할 수 있는 대기 순위를 확인하세요.');
+      return i;
+    }
     const keys=nameAliases(roster);
     const aliases=[...keys.keys()].filter(k=>line.startsWith(k)&&/^(?:님|선수)?(?:으로|로)?(?:교체|넣어)?(?:해줘|줘|해주세요)?$/.test(line.slice(k.length)));
     if(aliases.length>1)fail(identity);
@@ -366,6 +398,16 @@ function operation(text,mode,names=[]){
   const end=s.match(new RegExp('^(?:지금|현재|진행중인)?(?:'+place+')?'+finish+handoff+'$'));
   if(end&&!end[1]&&!/^(?:현재|진행중인)?(?:경기|게임|겜|시합)/.test(s))fail('종료할 코트를 알려 주세요. 예) 2코트 종료');
   if(end)return {action:'finish',court:end[1]?number(end[1],99):0,handoff:!!end[2]};
+  if(mode==='daily'){
+    const pair=dailyPair(text,names);
+    if(pair)return pair;
+    const queued=s.match(/^(?:([1-9]\d?)순위(?:대기)?|대기(?:중인)?(?:대진|게임|경기))(?:에서|에)?(.+)$/);
+    if(queued){
+      const swap=playerOperation(queued[2],names,place);
+      if(swap?.action==='swap'&&swap.names.length===2&&!swap.explicit)
+        return {...swap,queueOnly:true,rank:Number(queued[1]||0)};
+    }
+  }
   const player=playerOperation(s,names,place);
   if(player)return player;
   const named=s.match(new RegExp('^(?:지금|현재)?(?:진행중인?(?:경기|게임|코트|겜)?(?:에서|중)?(?:선수)?)?(?:'+place+')?(.+?)'+finish+handoff+'$'));
@@ -432,7 +474,7 @@ function choiceIndex(text,rows){
   if(hits.length>1)fail('해당 선수가 속한 예약이 여러 건입니다. 목록 번호로 골라 주세요.');
   return hits[0]??-1;
 }
-const api={interpret,number,lateCover,operation,choiceIndex,finishMatch,playerTarget,playerReply};
+const api={interpret,number,lateCover,dailyPair,operation,choiceIndex,finishMatch,playerTarget,playerReply};
 if(typeof module==='object'&&module.exports)module.exports=api;
 else root.VoiceIntents=api;
 })(typeof window==='undefined'?globalThis:window);
