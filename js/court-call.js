@@ -137,15 +137,9 @@
   // An active substitution must not wait for the newly shuffled queue.
   // A separate request returns the usable court before any later take.
   function batches(board,rows){
-    if(board.round&&board.preload){
-      const batches=[];
-      for(const m of rows){
-        const last=batches.at(-1);
-        if(last?.length===1&&last[0].round===m.round)last.push(m);
-        else batches.push([m]);
-      }
-      return batches;
-    }
+    // Each court can go on air as soon as its own take arrives. Never
+    // hold a playable court behind a second synthesis in the same reply.
+    if(board.round&&board.preload)return rows.map(m=>[m]);
     const active=new Set((board.active||[]).filter(complete).map(m=>phraseKey(spoken(m))));
     const current=rows.filter(m=>active.has(phraseKey(m)));
     const upcoming=rows.filter(m=>!active.has(phraseKey(m)));
@@ -231,7 +225,7 @@
     for(const b of [control,clear])b.style.cssText='font-size:14px;min-height:44px;padding:8px 13px;border:1px solid #56565e;background:#26262b;color:#ddd;border-radius:12px';
     hideClear(true);
     const packFile=document.createElement('input'),load=document.createElement('button');
-    let previousActive=new Set(),local=false,flights=new Map(),liveKeys,liveBoard;
+    let priority=null,previousActive=new Set(),local=false,flights=new Map(),liveKeys,liveBoard;
     const visible=()=>host.open||local;
     const mixes=new Map();
     // Keep one native-rate buffer per scheduled round, rather than a
@@ -265,7 +259,7 @@
     let pack=null,scope='',lineup='',manual=false,revision=0,attempts=0,retryAt=0,loading;
     // A late download must never replace a selected file or a different match.
     function forget(){
-      ++revision;previousActive.clear();mixes.clear();flights=new Map();liveKeys=liveBoard=null;local=false;scope=lineup='';manual=false;attempts=retryAt=0;loading=null;
+      ++revision;priority=null;previousActive.clear();mixes.clear();flights=new Map();liveKeys=liveBoard=null;local=false;scope=lineup='';manual=false;attempts=retryAt=0;loading=null;
       resetPack();load.disabled=false;
     }
     function prepare(state){
@@ -401,6 +395,11 @@
           // Guest registration often triggers a transient queue immediately
           // before the substitution. Coalesce it without delaying a new court.
           const groups=batches(state.board,missing);
+          // Prefer the callable courts over those still waiting for players.
+          if(scheduled){
+            const due=new Set(team(board,m=>m.ready&&!m.restPass).map(c=>phraseKey(spoken(c.m))));
+            groups.sort(([a],[b])=>Number(due.has(phraseKey(b)))-Number(due.has(phraseKey(a))));
+          }
           // On first open, a free daily court is the next call. Prepare it
           // ahead of replays. A later active substitution retains priority.
           const nextCall=!state.board.round&&missing.find(m=>m.ready&&m.court&&!activeKeys.has(phraseKey(m)));
@@ -409,8 +408,13 @@
             if(i>0)groups.unshift(...groups.splice(i,1));
           }
           if(wasReady&&!state.board.round&&missing.length&&!nextCall)await new Promise(resolve=>setTimeout(resolve,1800));
-          for(const group of groups){
+          while(groups.length){
             if(!current())return;
+            if(scheduled&&priority){
+              const i=groups.findIndex(([m])=>phraseKey(m)===priority);
+              if(i>0)groups.unshift(...groups.splice(i,1));
+            }
+            const group=groups.shift();
             if(local&&document.hidden){retryAt=Date.now()+5000;return;}
             const remaining=group.filter(m=>!exact(m));
             if(remaining.length)await fill(remaining);
@@ -499,6 +503,7 @@
       }));
     }
     return {bar,setDuck,prepare,pullCue,forget,local:()=>local,
+      prefer:choice=>{priority=choice?phraseKey(speechRows(choice)[0]):null;},
       buffer:rows=>!manual&&mixes.get(audioKey(rows)),
       missing:choice=>!manual&&
         !speechRows(choice).every(m=>pack?.phrases.has(phraseKey(m))),ready:choice=>loading&&
@@ -1140,7 +1145,7 @@
     const pa=music&&sessionPA(music.bar,playPA,()=>stop(),music.local);
     function stop(item=active,cancel=true){
       if(!item||item!==active)return;
-      active=null;
+      active=null;music?.prefer(null);
       if(item.timer)clearTimeout(item.timer);
       if(item.pending)clearTimeout(item.pending);
       if(item.source){item.source.onended=null;if(cancel||item.error)try{item.source.stop();}catch{}}
@@ -1232,14 +1237,16 @@
       }
       return valid();
     };
-    function toggle(choice,remote,unlocked){
+    function toggle(choice,remote,unlocked,sequential=false){
       const phrase=choice.phrase;
       const id=key(choice),replay=announced.has(id);
       if(active)return stop();
       const synth=window.speechSynthesis;
       const fail=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';remote?.signal('error');};
+      const firstTake=sequential?choice.series[0]:choice;
       const native=remote?.buffer||(unlocked&&music?.local()&&
-        (music.buffer(speechRows(choice))||music.clip(speechRows(choice),unlocked)));
+        (music.buffer(speechRows(firstTake))||music.clip(speechRows(firstTake),unlocked)));
+      if(sequential&&!native)return fail();
       const clip=native||music?.clip(speechRows(choice));
       if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
       const item={phrase,id,remote,children:choice.series?.map(key)};
@@ -1256,10 +1263,11 @@
           const score=v=>(/유나|yuna/i.test(v.name)?4:0)+(/premium|고품질|enhanced|향상/i.test(v.name)?2:0)+(v.default?1:0);
           voice.voice=local.sort((a,b)=>score(b)-score(a))[0];
         }
+        if(sequential)item.court=whichCourt(firstTake);
         begin(item);
         preferred=id;
         announced.add(id);
-        item.children?.forEach(k=>announced.add(k));
+        if(!sequential)item.children?.forEach(k=>announced.add(k));
         if(!clip&&music?.loaded())status.textContent='파일에 없는 이름이나 코트 · 기기 음성 사용';
         voice.onend=()=>stop(item,false);
         voice.onerror=()=>{if(item===active){if(!replay)announced.delete(id);item.error=true;stop(item,false);if(!remote)fail();}};
@@ -1269,9 +1277,44 @@
           const ctx=remote?.ctx||(item.ctx=unlocked||new (window.AudioContext||window.webkitAudioContext)());
           const resumed=remote?Promise.resolve():ctx.resume();
           item.timer=setTimeout(()=>stop(item),Math.max(35000,phrase.length*600));
-          const playBuffer=(buffer,done)=>{
+          const playBuffer=(buffer,done,when=0)=>{
             const source=item.source=ctx.createBufferSource();
-            source.buffer=buffer;source.connect(ctx.destination);source.onended=done;source.start();
+            source.buffer=buffer;source.connect(ctx.destination);source.onended=done;source.start(when);
+          };
+          // A cold round uses one unlocked context and one chime. Each
+          // single-court buffer already includes both reads and .30s tail.
+          const fresh=()=>active===item&&!document.hidden&&music.local()&&
+            item.children.every(id=>available.has(id));
+          const playCourt=async(i,buffer,when=0)=>{
+            if(!fresh())return stop(item);
+            const row=choice.series[i],next=choice.series[i+1];
+            item.court=whichCourt(row);item.pendingCourt=false;
+            announced.add(key(row));listener?.();
+            music.prefer(next);
+            clearTimeout(item.timer);
+            item.timer=setTimeout(voice.onerror,Math.ceil(buffer.duration*1000)+10000);
+            playBuffer(buffer,async()=>{
+              if(!fresh())return stop(item);
+              if(!next)return voice.onend();
+              const at=ctx.currentTime+.95;
+              try{
+                clearTimeout(item.timer);
+                if(music.missing(next)){
+                  item.court=whichCourt(next);item.pendingCourt=true;listener?.();
+                  const ok=await wait(next,fresh,15000,true);
+                  if(!fresh())return stop(item);
+                  if(!ok)throw Error('late');
+                }
+                const buf=music.clip(speechRows(next),ctx);
+                if(!buf||ctx.state!=='running')throw Error('court');
+                await playCourt(i+1,buf,at);
+              }catch{
+                if(active!==item)return;
+                stop(item);
+                const text=whichCourt(next)+'코트부터 호명이 멈췄어요. 코트별로 눌러 주세요.';
+                status.textContent=text;listener?.(text);
+              }
+            },when);
           };
           const play=async()=>{
             const [intro,main]=await Promise.all([replay?null:remote?.chime?
@@ -1281,7 +1324,8 @@
             if(ctx.state!=='running'||(remote&&(!remote.fresh()||Date.now()>=remote.until)))return voice.onerror();
             const body=()=>{
               if(active!==item||(remote&&!remote.fresh()))return stop(item);
-              if(main)playBuffer(main,voice.onend);
+              if(sequential)playCourt(0,main).catch(voice.onerror);
+              else if(main)playBuffer(main,voice.onend);
               else{
                 if(!intro)voice.onstart=()=>{if(active===item)remote.signal('playing');};
                 item.speaking=true;synth.speak(voice);
@@ -1314,7 +1358,7 @@
     }
     function stopDevice(){
       if(waiting){
-        const job=waiting;waiting=null;
+        const job=waiting;waiting=null;music?.prefer(null);
         job.ctx.close().catch(()=>{});
         button.textContent=caption;button.className='court-call';listener?.();
       }
@@ -1326,7 +1370,9 @@
       if(active)return stop();
       if(!choice)return playPA(kind);
       if(!music.local())return;
-      const job={choice};
+      const lead=choice.series?.[0]||choice;
+      const job={choice,lead};
+      music.prefer(lead);
       try{
         // Audio must be unlocked synchronously by the gesture, even when
         // the first court is still downloading. Never self-start on login.
@@ -1335,11 +1381,11 @@
         const resumed=job.ctx.resume();
         button.textContent='■ 중지';button.disabled=false;listener?.();
         await resumed;
-        const ok=await wait(choice,()=>waiting===job&&!document.hidden,90000,true);
+        const ok=await wait(lead,()=>waiting===job&&!document.hidden,90000,true);
         if(waiting!==job)return;
         if(!ok||!(choice.series||[choice]).every(c=>available.has(key(c)))||job.ctx.state!=='running')
           throw Error('changed');
-        waiting=null;toggle(choice,null,job.ctx);
+        waiting=null;music.prefer(null);toggle(choice,null,job.ctx,!!choice.series&&music.missing(choice));
         if(active?.ctx!==job.ctx)throw Error('audio');
       }catch{
         if(waiting===job)stopDevice();
@@ -1352,7 +1398,8 @@
     const device=pa&&{
       play:devicePlay,stop:stopDevice,armed:pa.armed,
       listen:fn=>{listener=fn;},
-      status:()=>waiting?'호명 준비 중…':active?'이 기기에서 재생 중':'',
+      status:()=>waiting?(whichCourt(waiting.lead)?whichCourt(waiting.lead)+'코트 준비 중…':'호명 준비 중…'):
+        active?.court?active.court+'코트 '+(active.pendingCourt?'준비 중…':'호명 중'):active?'이 기기에서 재생 중':'',
       ready:choice=>!!choice&&speechRows(choice).every(music.exact),
       clear(){listener=null;localKey=null;stopDevice();pa.reset();music.forget();announced.clear();},
       update(c){
@@ -1528,8 +1575,10 @@
       const linked=!!(c.local||target?.state==='connected')&&c.ready;
       const here=c.local,armed=here?here.armed():target?.armed;
       const ready=here?.ready(c.choice);
+      const lead=c.choice?.series?.[0];
+      const partial=lead&&here?(whichCourt(lead)+'코트'+(here.ready(lead)?'부터 바로 호명':' 준비 중')):'호명 준비 중';
       status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
-        here?('이 기기에서 재생'+(!c.choice?'':ready?' · 호명 준비 완료':' · 호명 준비 중')):
+        here?('이 기기에서 재생'+(!c.choice?'':ready?' · 호명 준비 완료':' · '+partial)):
         !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커 · 기본 2회'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const stamp=JSON.stringify([!!linked,!!armed,!!c.ended,cueKey(c.choice),c.courts.map(cueKey)]);
