@@ -120,7 +120,14 @@
   // A separate request returns the usable court before any later take.
   function batches(board,rows){
     const active=new Set((board.active||[]).filter(complete).map(m=>phraseKey(spoken(m))));
-    const groups=[rows.filter(m=>active.has(phraseKey(m))),rows.filter(m=>!active.has(phraseKey(m)))];
+    const current=rows.filter(m=>active.has(phraseKey(m)));
+    const upcoming=rows.filter(m=>!active.has(phraseKey(m)));
+    // Never tie an immediately callable daily court to another take. One
+    // slow queued name would hold back the entire two-clip HTTP response.
+    const free=new Set((board.next||[]).filter(m=>!m.round&&m.ready&&placeOf(m)&&complete(m))
+      .map(m=>phraseKey(spoken(m))));
+    const first=upcoming.filter(m=>free.has(phraseKey(m)));
+    const groups=[current,...first.map(m=>[m]),upcoming.filter(m=>!free.has(phraseKey(m)))];
     const result=[];
     for(const group of groups)for(let i=0;i<group.length;i+=2)result.push(group.slice(i,i+2));
     return result;
@@ -272,9 +279,11 @@
           // Guest registration often triggers a transient queue immediately
           // before the substitution. Coalesce it without delaying a new court.
           if(wasReady&&!state.board.round&&missing.length)await new Promise(resolve=>setTimeout(resolve,1800));
-          for(const group of batches(state.board,missing)){
+          const groups=batches(state.board,missing);
+          for(const group of groups){
             if(!current())return;
-            await fill(group);
+            const remaining=group.filter(m=>!exact(m));
+            if(remaining.length)await fill(remaining);
             if(current()&&rows.every(covers))display();
             else if(current()&&activeKeys.size&&[...activeKeys].every(k=>pack?.phrases.has(k))){
               load.textContent='3번 성우 · 현재 코트 준비됨';
