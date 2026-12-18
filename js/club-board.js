@@ -104,7 +104,11 @@
     status.textContent=failure||label+(practice?' · 가상 대진':' · '+new Date(updated).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 확인');
     const blocked=stale||b.ended||b.paused||!b.operationStarted;
     const available=blocked?[]:choices();
-    announcer?.check(blocked?[]:choices(true));
+    announcer?.check(blocked?[]:choices(true),{
+      game:latest.gameDate||'',ready:!stale,paused:!!b.paused,
+      inPlay:!!b.operationStarted&&!!(b.active?.length||b.next?.length),
+      ended:!!b.ended&&!b.active?.some(m=>!finished(m))&&!b.next?.some(m=>!finished(m))
+    });
     announcer?.caption(b.round?'전체 호명':'다음 호명');
     call.disabled=!available.length&&!announcer?.playing();
     if(!failure&&standalone?.onVoice)action.disabled=stale||!!b.ended;
@@ -205,7 +209,7 @@
     render(element,data){
       if(!data?.board||data.operator||data.session)return clear();
       if(standalone)clear();
-      latest={board:data.board,clubName:data.clubName};updated=Date.now();
+      latest={board:data.board,clubName:data.clubName,gameDate:data.gameDate};updated=Date.now();
       element.prepend(open);
       paint();
     },

@@ -1,5 +1,5 @@
 // network-first 서비스워커: PWA(홈 화면 설치본)도 항상 최신 코드를 받도록 함
-const CACHE = 'badminton-v1.10.838-field29';
+const CACHE = 'badminton-v1.10.838-field30';
 const FILES = [
   '/badminton/',
   '/badminton/index.html',
@@ -19,6 +19,8 @@ const FILES = [
   '/badminton/board.html',
   '/badminton/board.webmanifest',
   '/badminton/audio/court-notice.wav',
+  '/badminton/audio/warmup.mp3',
+  '/badminton/audio/closing.mp3',
   '/badminton/js/court-call.js',
   '/badminton/js/club-board.js',
   '/badminton/js/club-staff.js',

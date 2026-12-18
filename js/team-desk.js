@@ -305,8 +305,14 @@ function showTiming(t){
   trace=null;
 }
 function operator(){
+  const op=boardOperator();
+  return op&&!_liveFinished(op.d)?op:null;
+}
+// A finished game may still play its local closing broadcast. Commands
+// continue to require operator(), including during a final review.
+function boardOperator(){
   const d=window._lastLiveData;
-  if(!d||!_isTeamLiveData(d)||!_usesFixedTeams(d)||_liveFinished(d)||!_canFixResult(d))return null;
+  if(!d||!_isTeamLiveData(d)||!_usesFixedTeams(d)||!_canFixResult(d))return null;
   const start=Number(d.matchStartedAt||d.createdAt),v=_viewerInfo(d);
   if(!v||!v.n||!Number.isSafeInteger(start)||start<=0||Date.now()>=Number(d.expiresAt||start+48*3600000))return null;
   const people=_fieldMembers(d);
@@ -939,11 +945,14 @@ function closeBoard(){
 function paintBoard(op){
   if(!boardOwner)return;
   if(boardOwner!==op?.id||!el('Board'))return closeBoard();
-  const {currentRound}=_teamOfficialOverviewData(op.d);
+  const finished=_liveFinished(op.d);
+  const currentRound=finished?0:_teamOfficialOverviewData(op.d).currentRound;
   const id=boardOwner;
-  window.clubBoardView.show(boardData(op.d,currentRound,_lateOn),{
+  const view=boardData(op.d,currentRound,_lateOn);
+  if(finished)view.board.next=[];
+  window.clubBoardView.show(view,{
     connected,onClose:forgetBoard,
-    onVoice:voice?()=>{
+    onVoice:voice&&!finished?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
       // Keep the user gesture alive for iOS and stack the review above the board.
       el('Open')?.click();
@@ -965,12 +974,12 @@ function paintBoard(op){
   }
 }
 function openBoard(){
-  const op=operator();
+  const op=boardOperator();
   if(!op||dialog.open||busy||boardOwner||!el('Board'))return;
   boardOwner=op.id;
   paintBoard(op);
   boardTimer=setInterval(()=>{
-    const current=operator();
+    const current=boardOperator();
     if(!current||current.id!==boardOwner)return refresh();
     if(!document.hidden)paintBoard(current);
   },10000);
@@ -978,7 +987,7 @@ function openBoard(){
 function connection(value){
   connected=value;
   if(!value&&dialog.open&&boardOwner){dialog.close();reset();}
-  paintBoard(operator());
+  paintBoard(boardOperator());
 }
 if(typeof liveDb!=='undefined'&&liveDb&&window.clubBoardView){
   liveDb.ref('.info/connected').on('value',s=>connection(s.val()===true),()=>connection(false));
@@ -994,13 +1003,25 @@ function refresh(){
   const op=operator(),d=window._lastLiveData,head=root.querySelector('.team-official-overview-head');
   if(dialog.open&&(!op||op.id!==owner||!head)){dialog.close();reset();}
   if(!op||!head){
-    closeBoard();
+    const display=head&&window.clubBoardView&&boardOperator();
     lastStage='';
     el('Entry')?.remove();
+    if(display){
+      if(!el('Board')){
+        const b=document.createElement('button');
+        b.type='button';b.id='teamDeskBoard';b.textContent='대진판 · 안내방송';
+        b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls','clubPublicBoard');
+        b.onclick=openBoard;head.append(b);
+      }
+      paintBoard(display);
+    }else{
+      el('Board')?.remove();closeBoard();
+    }
     if(d&&_viewerInfo(d))queued=null;
     return;
   }
   if(!el('Open')){
+    el('Board')?.remove();
     const entry=document.createElement('div');
     entry.id='teamDeskEntry';
     entry.className='voice-entry';

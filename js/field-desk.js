@@ -109,20 +109,51 @@ window.addEventListener('hashchange',()=>{
   if(draft){history.replaceState(null,'',location.pathname+location.search);offer();}
 });
 const online=()=>isSampleMode()||(connected&&navigator.onLine!==false);
+// Keep the board usable for broadcasts outside play. Never turn this state
+// into an officer command context, even if the board was open at the last point.
+function displayOnly(){
+  const ev=session?.event;
+  if(!ev||session.capabilities?.officialOpsV1!==true||sessionExpired())return;
+  const ended=!!ev.finishMode&&!ev.active?.length&&!ev.next?.length;
+  if(!ended&&ev.operationStarted!==false)return;
+  const actor=selectedOfficialPlayer();
+  if(!actor||!['wait','playing','rest'].includes(actor.status)&&
+     !(ev.operationStarted===false&&actor.isClubOfficial&&['invited','planned'].includes(actor.status)))return;
+  return {actor,active:[],next:[],blocked:ended?'경기 완료':'운동 준비 중',ended};
+}
+let boardScope;
+const paEntry=document.createElement('button');
+paEntry.type='button';paEntry.hidden=true;
+paEntry.textContent='대진판 · 안내방송';
+paEntry.setAttribute('aria-haspopup','dialog');
+paEntry.setAttribute('aria-controls','fieldBoard');
+if(paEntry.style)paEntry.style.cssText='width:100%;min-height:48px;font:650 16px system-ui;padding:10px;color:white;background:#242428;border:1px solid #ff983f;border-radius:12px';
+paEntry.onclick=()=>el('fieldOpen').onclick();
 function refresh(){
+  if(paEntry.parentElement&&(!session||sessionExpired()))paEntry.remove();
   if(!board.open&&!dialog.open)return;
-  const state=officialTaskState();
-  if(!state||state.actor.id!==owner||sessionExpired()||(dialog.open&&openedScope!==window.clubCheckin?.scope)){
+  const live=officialTaskState(),state=live||(board.open&&displayOnly());
+  if(!state||state.actor.id!==owner||sessionExpired()||(dialog.open&&openedScope!==window.clubCheckin?.scope)||
+     (board.open&&boardScope!==window.clubCheckin?.scope)){
     announcer?.stop();input.value='';board.close();dialog.close();return;
   }
+  if(!live&&dialog.open){input.value='';dialog.close();}
   voice?.check();
   if(!board.open)return;
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
   const choices=calls(state);
-  announcer?.check(choices);
-  el('fieldCall').disabled=!choices.length;
+  announcer?.check(choices,{game:window.clubCheckin?.gameDate||session.gameDate||'',
+    ready:online()&&!document.hidden,paused:!!session.event.paused,
+    ended:!!state.ended,inPlay:!!live&&!!(state.active.length||state.next.length)});
+  el('fieldCall').disabled=!choices.length&&!announcer?.playing();
   el('fieldBoardMic').disabled=busy||!!blocked;
+  const mic=el('fieldBoardMic');
+  if(mic.style)mic.style.display=live?'':'none';
+  const [nowTitle,nextTitle]=board.querySelectorAll('h2');
+  if(nowTitle)nowTitle.textContent=live?'지금 경기 중':state.blocked;
+  if(nextTitle)nextTitle.hidden=!live;
+  el('fieldNext').hidden=!live;
   const line=(label,m)=>{
     const row=document.createElement('div');
     for(const t of [label,m?m.t1.join(' · '):'비어 있음',m?'대':'',m?m.t2.join(' · '):'']){
@@ -138,7 +169,8 @@ function refresh(){
     }
     return row;
   };
-  el('fieldNow').replaceChildren(...eventCourtRows(session.event).map(x=>line(x.court+'코트',x.match)));
+  el('fieldNow').replaceChildren(...(live?eventCourtRows(session.event).map(x=>line(x.court+'코트',x.match)):
+    [state.ended?'모든 경기가 끝났습니다.':'잠시 후 경기를 시작합니다.']));
   const list=state.next.map((q,i)=>line((q.targetCourt&&q.cueState==='free'?q.targetCourt+'코트 ':(i+1)+'번 ')+(q.restPass?'보류':ready(q,officialQueueReadyForHandoff)?'준비':'대기'),q));
   el('fieldNext').replaceChildren(...(list.length?list:['다음 대진을 기다리고 있습니다.']));
 }
@@ -154,7 +186,11 @@ function speak(requested){
 async function wake(){
   if(board.open&&!document.hidden&&!lock)try{lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>lock=null);}catch{}
 }
-el('fieldOpen').onclick=()=>{const s=officialTaskState();if(!s)return;owner=s.actor.id;board.showModal();refresh();wake();};
+el('fieldOpen').onclick=()=>{
+  const s=officialTaskState()||displayOnly();
+  if(!s||sessionExpired())return;
+  owner=s.actor.id;boardScope=window.clubCheckin?.scope;board.showModal();refresh();wake();
+};
 board.onclose=()=>{lock?.release();announcer?.stop();};
 window.addEventListener('pagehide',()=>announcer?.stop());
 document.addEventListener('visibilitychange',()=>{refresh();wake();});
@@ -855,7 +891,14 @@ async function submitField(resolved=false){
   }catch(err){if(dialog.open){el('fieldError').textContent=err.message;el('fieldError').scrollIntoView?.({block:'nearest'});}else toast('현황에서 처리 결과를 확인하세요.');}
   finally{if(sending)showBusy(false);}
 }
-window.fieldDeskConnection=v=>{connected=v;refresh();};
-window.fieldDeskRefresh=()=>{refresh();queueMicrotask(offer);};
+function syncDisplay(){
+  const menu=el('officialQuickMenu');
+  paEntry.hidden=!menu?.hidden||!displayOnly();
+  if(paEntry.hidden)paEntry.remove?.();
+  else if(menu.nextElementSibling!==paEntry)menu.after(paEntry);
+  refresh();
+}
+window.fieldDeskConnection=v=>{connected=v;syncDisplay();};
+window.fieldDeskRefresh=()=>{syncDisplay();queueMicrotask(offer);};
 setInterval(refresh,3000);
 })();
