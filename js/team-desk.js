@@ -643,18 +643,22 @@ function menuRequest(op){
   const bracket=s.match(/^(?:(현재|이번|다음|[1-9]\d{0,2})(?:라운드|[rR]))?(?:전체)?(?:대진표|대진|경기표|경기목록|경기일정)(?:전체)?$/);
   const swap=s.match(/^(?:(다음라운드|이번라운드|현재|진행중인)?(?:([1-9]\d{0,2})(코트|번경기|번게임|번)(?:에서|에|의)?)?)?(?:선수)?(?:교체|바꾸기|바꿔)(?:해|해줘|해주세요|하기|줘)?$/);
   const board=/^(?:회원)?대진판$/.test(s);
-  const call=/^(?:다음(?:경기|대진|라운드|게임)?|준비된대진)(?:을|를)?(?:호명|불러|불러줘|불러주세요|불러봐)(?:해줘|해주세요|해)?$/.test(line);
+  const singleCall=line.match(/^([1-9]\d?)코트(?:만)?(?:다시)?(?:호명|불러)(?:해줘|해주세요|해|줘|주세요)?$/);
+  const call=!!singleCall||/^(?:전체|전코트|다음(?:경기|대진|라운드|게임)?|준비된대진)(?:을|를)?(?:호명|불러|불러줘|불러주세요|불러봐)(?:해줘|해주세요|해)?$/.test(line);
   if(!roster&&!bracket&&!swap&&!board&&!call)return false;
   if(navigator.onLine===false||operator()?.id!==owner)bad('연결과 운영 권한을 확인하세요.');
   if(board||call){
     if(!connected||!el('Board'))bad('대진판 연결을 확인하세요.');
     if(call){
       const state=boardData(op.d,_teamOfficialOverviewData(op.d).currentRound,_lateOn).board;
-      if(state.paused||!(globalThis.CourtCall?CourtCall.team(state,m=>m.ready&&!m.restPass).length:state.next.some(m=>m.ready)))bad('지금 호명할 준비된 대진이 없습니다.');
+      const rows=globalThis.CourtCall?CourtCall.team(state,m=>m.ready&&!m.restPass):state.next.filter(m=>m.ready).map(m=>({m}));
+      const court=Number(singleCall?.[1]);
+      const available=singleCall?rows.some(c=>c.m.court===court)||state.active.some(m=>m.court===court&&m.callReady):rows.length;
+      if(state.paused||!available)bad('지금 호명할 준비된 대진이 없습니다.');
     }
     dialog.close();
     if(!boardOwner)openBoard();
-    if(call)[...document.querySelectorAll('#clubPublicBoard[open] header button')].find(b=>b.textContent==='다음 호명')?.click();
+    if(call)window.clubBoardView.announce?.(Number(singleCall?.[1])||0);
     return true;
   }
   let filter,round;

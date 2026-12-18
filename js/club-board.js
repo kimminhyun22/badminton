@@ -54,6 +54,9 @@
       border-bottom:1px solid #34615a;padding:.33em .2em}
     #clubPublicBoard b{text-align:left;color:#94eeca;font-size:.85em}
     #clubPublicBoard small{font-size:max(12px,.65em);color:#b7d4cd}
+    @media(min-width:1000px){
+      #clubPublicBoard>div>div{padding-block:.23em}
+    }
     #clubPublicBoard .cb-next{background:#123e36}
     #clubPublicBoard .cb-hold b{color:#f5ce8a}
     #clubPublicBoard .cb-ready{background:#175647}
@@ -66,15 +69,21 @@
   `);
   let latest,updated=0,watch,lock,requesting=false,standalone,failure='';
   const announcer=globalThis.CourtCall?.create(call,status);
-  function choices(){
-    return globalThis.CourtCall?.team(latest.board,ready,!!standalone?.onStep)||[];
+  function choices(includeCurrent=false){
+    const b=latest.board;
+    const rows=globalThis.CourtCall?.team(b,ready,!!standalone?.onStep)||[];
+    if(!includeCurrent||!globalThis.CourtCall)return rows;
+    const current=(b.active||[]).filter(m=>m.callReady&&!finished(m)&&!rows.some(c=>c.m===m));
+    if(!current.length)return rows;
+    return rows.concat(CourtCall.team({...b,active:current,next:[]},ready,false));
   }
   function row(parent,label,m,cls){
     const item=make(parent,'div',null,cls);
-    const cue=m&&choices().find(c=>c.m===m&&m.court);
+    const cue=m&&choices(true).find(c=>c.m===m&&m.court);
     if(cue){
       const b=make(item,'button',label+' ▶','court-play');
       b.setAttribute('aria-label',label+' 호명');
+      b.disabled=!!latest.board.paused||!!latest.board.ended||!latest.board.operationStarted;
       b.onclick=()=>play(cue.phrase);
     }else make(item,'b',label);
     make(item,'span',m?m.t1.join(' · '):'비어 있음');
@@ -93,11 +102,13 @@
     const stale=document.hidden||!!failure||standalone?.connected===false||(!practice&&(navigator.onLine===false||Date.now()-updated>30000));
     const label=stale?'연결 확인 중':b.ended?'경기 완료':b.paused?'일시 정지':!b.operationStarted?'운동 준비 중':b.finishMode?'운동 마무리':'진행 중';
     status.textContent=failure||label+(practice?' · 가상 대진':' · '+new Date(updated).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 확인');
-    const available=stale||b.ended||b.paused||!b.operationStarted?[]:choices();
-    call.disabled=!available.length;
+    const blocked=stale||b.ended||b.paused||!b.operationStarted;
+    const available=blocked?[]:choices();
+    announcer?.check(blocked?[]:choices(true));
+    announcer?.caption(b.round?'전체 호명':'다음 호명');
+    call.disabled=!available.length&&!announcer?.playing();
     if(!failure&&standalone?.onVoice)action.disabled=stale||!!b.ended;
-    announcer?.check(available);
-    return available;
+    return blocked?null:available;
   }
   function paint(){
     if(!dialog.open||!latest)return;
@@ -132,10 +143,14 @@
     updateStatus();
   }
   function play(requested){
-    if(announcer?.playing())return stopVoice();
+    if(announcer?.playing()){
+      stopVoice();
+      if(!requested)return updateStatus();
+    }
     const rows=updateStatus();
-    const choice=announcer?.choose(rows||[],requested);
-    if(choice)announcer.toggle(choice);
+    if(!rows||!announcer)return;
+    const choice=requested?announcer.choose(choices(true),requested):CourtCall.batch(rows);
+    if(choice){announcer.toggle(choice);call.disabled=false;}
   }
   call.onclick=()=>play();
   async function release(handle){
@@ -232,6 +247,13 @@
       action.onclick=standalone.onRetry;
       head.append(action);head.append(close);
       updateStatus();action.disabled=false;
+    },
+    announce(court){
+      if(!dialog.open||!latest)return;
+      if(!court)return play();
+      const rows=choices(true);
+      const row=rows.find(c=>c.m?.court===court);
+      if(row)play(row.phrase);
     },
     clear
   };

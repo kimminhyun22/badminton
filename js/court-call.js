@@ -30,20 +30,30 @@
   }
   function team(b,ready,practice){
     const rows=b.next||[],active=b.active||[];
+    const current=active.filter(m=>m.callReady&&!m.restPass&&complete(m));
+    const order=items=>items.sort((a,b)=>a.m.court-b.m.court);
+    // A round handoff remains callable even after a long wait for a missing player.
+    if(!practice&&!active.some(m=>m.done)&&(b.roundOpenedAt||b.round===1||!rows.length)&&
+       active.some(m=>typeof m.callReady==='boolean')){
+      return order(current.map(m=>({m,phrase:line(m)})));
+    }
     const choices=rows.flatMap((m,i)=>ready(m)&&complete(m)?[{m,phrase:line(m,i+1)}]:[]);
-    if(practice&&choices[0]?.m.round){
-      const all=choices.filter(c=>c.m.round===choices[0].m.round);
-      return [{phrase:all.map(c=>c.phrase).join(' ')}];
-    }
-    // On a round change, the new lineups have moved to the top of the board.
-    if(recent(b.roundOpenedAt)&&!active.some(m=>m.done)){
-      return active.filter(m=>m.callReady&&!m.restPass&&complete(m)).map(m=>({m,phrase:line(m)}));
-    }
-    const finished=active.filter(m=>m.done&&recent(m.winAt)).sort((a,b)=>b.winAt-a.winAt);
-    if(finished.length){
-      return finished.flatMap(p=>choices.filter(c=>c.m.court===p.court));
-    }
-    return choices;
+    if(!choices[0]?.m.round)return choices;
+    const opening=choices[0].m.round;
+    const eligible=choices.filter(c=>c.m.round===opening&&c.m.court);
+    const finished=active.filter(m=>m.done&&m.winAt);
+    if(!practice&&finished.length)return order(eligible.filter(c=>finished.some(p=>p.court===c.m.court)));
+    return order(eligible);
+  }
+  function batch(rows){
+    const first=rows[0];
+    if(!first?.m?.round||!first.m.court||rows.length===1)return first;
+    const series=rows.filter(c=>c.m?.round===first.m.round&&c.m.court);
+    const phrases=series.map((c,i)=>{
+      const s=i?c.phrase.replace(/^다음 경기, (?:[0-9]+라운드 )?/,''):c.phrase;
+      return i===series.length-1?s:s.replace(/ 해당 코트로 입장해 주세요\.$/,'');
+    });
+    return {series,phrase:phrases.join('  ')};
   }
   // A private pack contains mono PCM clips. Decode as samples, never as URLs.
   function pcm(s){
@@ -66,14 +76,23 @@
     return {people,courts};
   }
   function mix(pack,m){
-    if(!pack||!complete(m))return;
-    const court=pack.courts.get(String(m.court||(m.cueState==='free'&&m.targetCourt)));
-    const names=[...m.t1,...m.t2].map(n=>pack.people.get(n.trim().normalize('NFC')));
-    if(!court||!names.every(Boolean))return;
+    if(!pack||!m)return;
+    const rows=Array.isArray(m)?m:[m];
     const gap=seconds=>new Uint8Array(Math.round(14700*seconds)*2);
-    const group=[court,gap(.60),names[0],gap(.38),names[1],gap(.75),names[2],gap(.38),names[3]];
-    const chunks=[...group,gap(1.1),...group,gap(.68),pack.courts.get('end'),gap(.22)]
-      .map(s=>s[0]===82?s.subarray(44):s);
+    const chunks=[];
+    let court;
+    for(const row of rows){
+      if(!complete(row))return;
+      court=pack.courts.get(String(row.court||(row.cueState==='free'&&row.targetCourt)));
+      const names=[...row.t1,...row.t2].map(n=>pack.people.get(n.trim().normalize('NFC')));
+      if(!court||!names.every(Boolean))return;
+      const group=[court,gap(.60),names[0],gap(.38),names[1],gap(.75),names[2],gap(.38),names[3]];
+      if(chunks.length)chunks.push(gap(1.25));
+      chunks.push(...group,gap(1.1),...group);
+    }
+    if(!court)return;
+    chunks.push(gap(.68),pack.courts.get('end'),gap(.22));
+    for(let i=0;i<chunks.length;i++)if(chunks[i][0]===82)chunks[i]=chunks[i].subarray(44);
     const header=court.slice(0,44),view=new DataView(header.buffer);
     const size=chunks.reduce((n,s)=>n+s.length,0);
     view.setUint32(4,size+36,true);view.setUint32(40,size,true);
@@ -162,9 +181,9 @@
     let active=null,preferred='',first='';
     const announced=new Set();
     // IDs disambiguate two consecutive games with identical names and court.
-    const key=c=>JSON.stringify([c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
+    const key=c=>c.series?JSON.stringify(c.series.map(key)):JSON.stringify([c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
     const again=phrase=>phrase.replace(/다음 경기, (?:[0-9]+라운드 )?/g,'');
-    const caption=button.textContent||'다음 호명';
+    let caption=button.textContent||'다음 호명';
     function stop(item=active,cancel=true){
       if(!item||item!==active)return;
       active=null;
@@ -186,9 +205,9 @@
       if(active)return stop();
       const synth=window.speechSynthesis;
       const fail=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';};
-      const clip=music?.clip(choice.m);
+      const clip=music?.clip(choice.series?.map(c=>c.m)||choice.m);
       if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
-      const item={phrase,id};
+      const item={phrase,id,children:choice.series?.map(key)};
       try{
         const voice=clip?{}:new window.SpeechSynthesisUtterance(replay?again(phrase):phrase);
         voice.lang='ko-KR';voice.rate=.76;
@@ -204,6 +223,7 @@
         active=item;
         preferred=id;
         announced.add(id);
+        item.children?.forEach(k=>announced.add(k));
         button.textContent='■ 중지';
         button.className='court-call calling';
         button.setAttribute('aria-pressed','true');
@@ -254,6 +274,7 @@
     button.setAttribute('aria-pressed','false');
     try{window.speechSynthesis?.getVoices?.();}catch{}
     return {toggle,stop:()=>stop(),playing:()=>!!active,
+      caption(s){caption=s;if(!active)button.textContent=s;},
       choose(choices,phrase){
         const lead=choices.length?key(choices[0]):'';
         if(first!==lead)preferred='';
@@ -263,11 +284,13 @@
       },
       check(choices){
         const available=new Set(choices.map(key));
-        if(active&&!available.has(active.id))stop();
+        if(active?.children){
+          if(!active.children.every(id=>available.has(id)))stop();
+        }else if(active&&!available.has(active.id))stop();
         if(!available.has(preferred))preferred='';
         if(announced.size>150)for(const id of announced)if(!available.has(id))announced.delete(id);
       }};
   }
-  globalThis.CourtCall={create,daily,team};
-  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack};
+  globalThis.CourtCall={create,daily,team,batch};
+  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack,team,batch};
 })();
