@@ -942,12 +942,13 @@ function closeBoard(){
   forgetBoard();
   window.clubBoardView.clear();
 }
-async function broadcast(request){
+async function broadcast(request,lines=false){
   const op=boardOperator();
   if(!op||boardOwner!==op.id||!connected||document.hidden)throw Error('board');
   const grantToken=await ensureTeamOfficialGrant(op.d);
   if(!grantToken||_teamGrantName!==op.v.n||boardOwner!==op.id||boardOperator()?.id!==op.id)throw Error('operator');
-  const send=firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
+  const send=lines?firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000}):
+    firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
   return (await send({...request,mode:'team',gameId:liveId,start:op.start,grantToken})).data;
 }
 function paintBoard(op){
@@ -960,7 +961,8 @@ function paintBoard(op){
   if(finished)view.board.next=[];
   window.clubBoardView.show(view,{
     connected,onClose:forgetBoard,
-    broadcast:!new URLSearchParams(location.search).has('sample')&&window.firebase?.functions?{key:id,send:broadcast,voices:()=>broadcast({action:'voices'})}:null,
+    broadcast:!new URLSearchParams(location.search).has('sample')&&window.firebase?.functions?
+      {key:id,send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)}:null,
     onVoice:voice&&!finished?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
       // Keep the user gesture alive for iOS and stack the review above the board.

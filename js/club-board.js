@@ -71,7 +71,9 @@
   const announcer=globalThis.CourtCall?.create(call,status);
   function choices(includeCurrent=false){
     const b=latest.board;
-    const rows=globalThis.CourtCall?.team(b,ready,!!standalone?.onStep)||[];
+    // Daily courts are replay targets only, even when the queue is empty.
+    const queue=b.round||b.active?.some(m=>m.round)?b:{...b,active:[]};
+    const rows=globalThis.CourtCall?.team(queue,ready,!!standalone?.onStep)||[];
     if(!includeCurrent||!globalThis.CourtCall)return rows;
     const current=(b.active||[]).filter(m=>m.callReady&&!finished(m)&&!rows.some(c=>c.m===m));
     if(!current.length)return rows;
@@ -106,7 +108,7 @@
     const available=blocked?[]:choices();
     announcer?.check(blocked?[]:choices(true),{
       game:latest.gameDate||'',ready:!stale,paused:!!b.paused,
-      broadcast:standalone?.broadcast,board:b,
+      broadcast:standalone?.broadcast||latest.memberAudio,board:b,
       inPlay:!!b.operationStarted&&!!(b.active?.length||b.next?.length),
       ended:!!b.ended&&!b.active?.some(m=>!finished(m))&&!b.next?.some(m=>!finished(m))
     });
@@ -210,10 +212,11 @@
   });
   window.addEventListener('pagehide',clear);
   globalThis.clubBoardView={
-    render(element,data){
+    render(element,data,audio){
       if(!data?.board||data.operator||data.session)return clear();
       if(standalone)clear();
-      latest={board:data.board,clubName:data.clubName,gameDate:data.gameDate};updated=Date.now();
+      const memberAudio=typeof audio?.lines==='function'?{key:audio.key,lines:audio.lines}:null;
+      latest={board:data.board,clubName:data.clubName,gameDate:data.gameDate,memberAudio};updated=Date.now();
       element.prepend(open);
       paint();
     },

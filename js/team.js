@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.838';
+const APP_VERSION = '1.10.839';
 
 /* ═══ GLOBALS ═══ */
 const LV_LABEL={7:'S',6:'S',5:'A',4:'B',3:'C',2:'D',1:'E',0:'E'};
@@ -4616,6 +4616,7 @@ async function startLiveBroadcast(){
     if(currentSettings.teamMode&&(prevData.expansionSupport===1||prevData.expansion)){
       if(!await _teamPublishCurrent(liveRef,state))throw Error('임원이 대진을 변경했습니다. 다시 연결해 주세요.');
     }else await liveRef.update(state);
+    void _teamWarmCourt(liveRef.key,state);
     if(currentSettings.teamMode&&!prevData.voiceSeal&&globalThis.VoicePublisher){
       const gameId=liveRef.key,start=state.matchStartedAt;
       void globalThis.VoicePublisher.publish({mode:'team',gameId,start,ref:()=>liveRef,
@@ -4636,6 +4637,34 @@ async function startLiveBroadcast(){
   saveState();
   await rsvpPushEventState();
   if(typeof _teamSyncLiveRsvp==='function')await _teamSyncLiveRsvp();
+}
+
+// 게시에 성공한 현재 라운드만 준비한다. 점수·시계·운영진 변경은 재요청하지 않는다.
+async function _teamWarmCourt(gameId,state){
+  let job;
+  try{
+    if(!_liveOn||gameId!==_liveId||state.matchStartedAt!==_liveMatchStartedAt||
+        !/^[A-Z0-9]{6}$/.test(gameId)||new URLSearchParams(globalThis.location?.search).has('sample'))return;
+    const matches=state.matches.filter(m=>!m.reservationCancelledAt).sort((a,b)=>a.round-b.round||a.court-b.court);
+    const open=matches.filter(m=>!m.win&&!m.voided);
+    if(!open.length||state.finishedAt){_teamWarmCourt.current=null;return;}
+    const round=(open.find(m=>m.round===state.currentRound)||open[0]).round;
+    const active=matches.filter(m=>m.round===round).map(m=>({
+      round,court:m.court,t1:m.t1,t2:m.t2,done:!!(m.win||m.voided)
+    }));
+    const names=['blue','red','all'].flatMap(k=>state.members[k]||[])
+      .map(p=>String(typeof p==='string'?p:p.n||p.name||'').trim().normalize());
+    const viewer=names.find((n,i)=>n&&n.length<=80&&!/[\x00-\x1f<>@#?=&/]|[0-9a-f]{32}/i.test(n)&&names.lastIndexOf(n)===i&&names.indexOf(n)===i);
+    if(!viewer)return;
+    const key=JSON.stringify([gameId,state.matchStartedAt,round,active.map(m=>[m.court,m.t1,m.t2])]);
+    const last=_teamWarmCourt.current;
+    if(last?.key===key&&(!last.retryAt||Date.now()<last.retryAt))return;
+    job=_teamWarmCourt.current={key,retried:last?.key===key};
+    if(!globalThis.CourtCall?.warm)await import('./court-call.js?v='+APP_VERSION);
+    if(job!==_teamWarmCourt.current||!_liveOn||gameId!==_liveId||state.matchStartedAt!==_liveMatchStartedAt)return;
+    if(await globalThis.CourtCall.warm({gameId,viewer},{round,active,next:[]}))return;
+  }catch{/* 호명 준비 실패는 게시 결과에 영향을 주지 않는다. */}
+  if(job&&!job.retried)job.retryAt=Date.now()+30000;
 }
 
 function _teamStoredLiveMatchesCurrentBracket(savedId){
@@ -4851,15 +4880,21 @@ async function pushLiveState(){
   if(_liveApplyingServer) return;
   if(!_liveOn || !_liveId || !_fbDb) return;
   if(!currentSettings.teamMode){
-    try{await _fbDb.ref('live/'+_liveId).update(_buildLiveState());}catch(e){return false;}
+    try{
+      const ref=_fbDb.ref('live/'+_liveId),state=_buildLiveState();
+      await ref.update(state);
+      void _teamWarmCourt(ref.key,state);
+    }catch(e){return false;}
     rsvpPushEventState();
     return true;
   }
   try{
-    if(!await _teamPublishCurrent(_fbDb.ref('live/'+_liveId),_buildLiveState())){
+    const ref=_fbDb.ref('live/'+_liveId),state=_buildLiveState();
+    if(!await _teamPublishCurrent(ref,state)){
       showWarn('중계 내용이 바뀌어 덮어쓰지 않았습니다. 최신 대진을 확인해 주세요.');
       return false;
     }
+    void _teamWarmCourt(ref.key,state);
   }catch(e){ showWarn('중계 저장을 확인하지 못했습니다. 연결 상태를 확인해 주세요.');return false; }
   if(_teamExpansionAnchor?.revision)await _teamSyncLiveRsvp();
   else rsvpPushEventState();

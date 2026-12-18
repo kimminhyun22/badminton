@@ -88,18 +88,18 @@
   }
   let staff=invitePresent?null:storedStaff();
   let pass=invitePresent||staff?null:credential();
-  let publicView,joining=false,authority=0;
+  let publicView,memberAudio,joining=false,authority=0;
   function loadModule(name,globalName){
     if(globalThis[globalName])return Promise.resolve(globalThis[globalName]);
     return new Promise((resolve,reject)=>{
       const script=document.createElement('script');
-      script.src='js/'+name+'.js?v=1.10.821';
+      script.src='js/'+name+'.js?v='+APP_VERSION;
       script.onload=()=>globalThis[globalName]?resolve(globalThis[globalName]):reject(Error(name));
       script.onerror=reject;document.head.append(script);
     });
   }
   loadModule('club-board','clubBoardView').then(ui=>{
-    if(publicView&&!board.hidden)ui.render(board,publicView);
+    if(publicView&&!board.hidden)ui.render(board,publicView,memberAudio);
   }).catch(()=>{});
   window.addEventListener('hashchange',()=>{
     if(fragment().has('staff')){stopped=true;reset();location.reload();}
@@ -229,7 +229,7 @@
     });
     board.hidden=false;
     publicView=data;
-    globalThis.clubBoardView?.render(board,data);
+    globalThis.clubBoardView?.render(board,data,memberAudio);
   }
   page.render=()=>{
     if(!canOperate())return;
@@ -272,6 +272,11 @@
       staffButton.textContent=staff?'임원 나가기':'임원 링크';
       if(changed||data.receipt)page.render();
       globalThis.fieldDeskConnection?.(true);
+      if(changed&&s.event.operationStarted&&!s.event.finishMode&&!document.hidden&&
+          !el('fieldBoard')?.open&&!new URLSearchParams(location.search).has('sample')){
+        // Club links can start empty. Warm the real lineup after registration.
+        globalThis.CourtCall?.warm?.({gameId},s.event)?.catch?.(()=>{});
+      }
       if(pass&&changed){
         const key='minton_day_pick_'+gameId;
         let first=false;
@@ -406,10 +411,22 @@
     auth=authApi.getAuth(app);
     const fn=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'dailyClubGame',{timeout:10000});
     call=async data=>(await fn(data)).data;
-    page.broadcast=async data=>{
+    // A public club board can fetch the visible line only. In particular, do
+    // not route this through request() which attaches an officer's pass.
+    const voiceLines=()=>functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'courtVoiceLine',{timeout:105000});
+    memberAudio={key:gameId,lines:async rows=>{
+      const id=authority;
+      const ready=()=>id===authority&&current()&&!page.actor&&!board.hidden&&!document.hidden&&
+        navigator.onLine!==false&&publicView?.operator===false&&publicView.board.operationStarted&&!publicView.board.ended;
+      if(!ready())throw Error('board');
+      const result=await voiceLines()({gameId,rows});
+      if(!ready())throw Error('board');
+      return result.data;
+    }};
+    page.broadcast=async (data,lines=false)=>{
       if(!canOperate()||navigator.onLine===false)throw Error('operator');
       const id=authority,scope=page.scope,actorId=page.actor.id;
-      const send=functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'courtBroadcast',{timeout:15000});
+      const send=lines?voiceLines():functionsApi.httpsCallable(functionsApi.getFunctions(app,'us-central1'),'courtBroadcast',{timeout:15000});
       const result=await send({...data,mode:'daily',gameId,scope,actorId,...(staff?{staffPass:staff}:pass?{dayPass:pass}:{})});
       if(id!==authority||!canOperate()||scope!==page.scope||actorId!==page.actor.id)throw Error('operator');
       return result.data;

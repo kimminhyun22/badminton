@@ -40,7 +40,7 @@
        active.some(m=>typeof m.callReady==='boolean')){
       return order(current.map(m=>({m,phrase:line(m)})));
     }
-    const choices=rows.flatMap((m,i)=>ready(m)&&complete(m)?[{m,phrase:line(m,i+1)}]:[]);
+    const choices=rows.flatMap((m,i)=>ready(m)&&complete(m)?[{m,rank:m.court?0:i+1,phrase:line(m,i+1)}]:[]);
     if(!choices[0]?.m.round)return choices;
     const opening=choices[0].m.round;
     const eligible=choices.filter(c=>c.m.round===opening&&c.m.court);
@@ -70,7 +70,10 @@
        view.getUint32(40,true)!==bytes.length-44||bytes.length%2||bytes.length<3000)throw Error('format');
     return bytes;
   }
-  const phraseKey=m=>JSON.stringify([Number(m.court||m.targetCourt)||0,
+  const placeOf=m=>Number(m.court||(m.cueState==='free'&&m.targetCourt))||0;
+  const spoken=(m,rank,place=placeOf(m))=>({...m,court:place,rank:place?0:rank||0});
+  const speechRows=choice=>(choice.series||[choice]).map(({m,rank,place})=>spoken(m,rank,place));
+  const phraseKey=m=>JSON.stringify([placeOf(m)||'q'+m.rank,
     ...[...m.t1,...m.t2].map(n=>n.trim().normalize())]);
   function parsePack(data){
     if(data?.voice!=='F2'||data.version!==1||!data.players||!data.courts)throw Error('pack');
@@ -94,11 +97,14 @@
       if(!complete(row))return;
       court=pack.courts.get(String(row.court||(row.cueState==='free'&&row.targetCourt)));
       const names=[...row.t1,...row.t2].map(n=>pack.people.get(n.trim().normalize('NFC')));
-      if(!court||!names.every(Boolean))return;
+
       // Use the complete take only while all four names, order and court match.
       const line=pack.phrases?.get(phraseKey(row));
+      if(!line&&(!court||!names.every(Boolean)))return;
+      court=line||court;
       const group=line?[line]:[court,gap(.60),names[0],gap(.38),names[1],gap(.75),names[2],gap(.38),names[3]];
-      tail=line&&rows.length===1?pack.courts.get('end'+row.court):null;
+      tail=!placeOf(row)?pack.courts.get('ready'):line&&rows.length===1?pack.courts.get('end'+placeOf(row)):null;
+      if(!placeOf(row)&&!tail)return;
       if(chunks.length)chunks.push(gap(1.25));
       chunks.push(...group,gap(1.1),...group);
     }
@@ -109,6 +115,66 @@
     const size=chunks.reduce((n,s)=>n+s.length,0);
     view.setUint32(4,size+36,true);view.setUint32(40,size,true);
     return new Blob([header,...chunks],{type:'audio/wav'});
+  }
+  // Board queue ranks are absolute. Never present a predicted court as free.
+  function boardRows(b){
+    const active=(b?.active||[]).map(m=>spoken(m));
+    const next=(b?.next||[]).map((m,i)=>spoken(m,i+1));
+    const rows=(b?.round||active.some(m=>m.round))?[...active,...next]:[...next,...active];
+    const relevant=rows.filter(m=>complete(m)&&!m.restPass&&(m.court||m.rank));
+    return [...new Map(relevant.map(m=>[phraseKey(m),m])).values()];
+  }
+  async function references(rows){
+    return Promise.all(rows.map(async m=>({court:m.court,rank:m.rank,hash:await identity(m)})));
+  }
+  function extend(pack,reply,expected){
+    if(reply?.voice!=='F2'||!reply.courts||!Array.isArray(reply.phrases)||
+       reply.phrases.length!==expected.length)throw Error('voice');
+    const lines=reply.phrases.map((row,i)=>{
+      if(!complete(row)||row.court!==expected[i].court||row.rank!==expected[i].rank||
+         phraseKey(row)!==phraseKey(expected[i]))throw Error('lineup');
+      return [phraseKey(row),pcm(row.clip,590000)];
+    });
+    const end=pcm(reply.courts.end),ready=pcm(reply.courts.ready);
+    pack=pack||{people:new Map(),courts:new Map(),phrases:new Map()};
+    pack.courts.set('end',end);pack.courts.set('ready',ready);
+    for(const [key,clip] of lines)pack.phrases.set(key,clip);
+    return pack;
+  }
+  // Start warming the opening courts after a successful publish. Only the
+  // verified session and opaque selectors go on the wire. The board can
+  // recover independently if its creator goes offline or closes the page.
+  const warming=new Map();
+  async function warm({gameId,viewer},board){
+    if(!/^(?:[A-Z0-9]{6}|D[A-Z2-9]{7}|C[a-f0-9]{32})$/.test(gameId)||!viewer&&!/^C.{32}$/.test(gameId))return false;
+    const rows=boardRows(board).filter(m=>!m.round||m.round===(board.round||board.active?.[0]?.round)).slice(0,8);
+    if(!rows.length)return false;
+    const tag=JSON.stringify(rows.map(phraseKey));
+    const prev=warming.get(gameId);
+    if(prev?.tag===tag&&prev.until>Date.now())return prev.task;
+    const entry={tag,until:Date.now()+300000};
+    if(warming.size>=12)warming.delete(warming.keys().next().value);
+    warming.set(gameId,entry);
+    const post=async(method,data)=>{
+      const response=await fetch('https://us-central1-kokmatch-23b31.cloudfunctions.net/'+method,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data}),
+        signal:AbortSignal.timeout(105000),credentials:'omit',referrerPolicy:'no-referrer'});
+      if(!response.ok)throw Error('warm');
+      return (await response.json()).result;
+    };
+    const auth={gameId,...(viewer?{viewer}:{})};
+    entry.task=(async()=>{
+      const preset=await post('courtBroadcast',{...auth,action:'voices'}).catch(()=>null);
+      const ready=new Set((preset?.pack?.phrases||[]).map(phraseKey));
+      const missing=rows.filter(m=>!ready.has(phraseKey(m)));
+      for(let i=0;i<missing.length;i+=2){
+        if(warming.get(gameId)!==entry)return false;
+        const batch=missing.slice(i,i+2);
+        extend(null,await post('courtVoiceLine',{...auth,rows:await references(batch)}),batch);
+      }
+      return true;
+    })().catch(()=>{entry.until=Date.now()+10000;return false;});
+    return entry.task;
   }
   // Optional local background music stays on the device. Gain is independent of
   // the speaker's master volume, so the underlying track keeps its position.
@@ -139,40 +205,79 @@
     }
     function prepare(state){
       const route=state?.broadcast;
-      const key=route?.voices?JSON.stringify([route.key,state.game]):'';
+      const key=route?.voices||route?.lines?JSON.stringify([route.key,state.game]):'';
       if(key!==scope){forget();scope=key;}
       if(!key||manual||!host.open||document.hidden)return;
       if(!state.ready||state.ended){
         if(lineup||loading)forget();
         return;
       }
-      const games=[...(state.board?.active||[]),...(state.board?.next||[])];
-      const rows=games.filter(m=>complete(m)&&!m.restPass);
-      const names=Array.from(new Set(rows.flatMap(m=>[...m.t1,...m.t2]).map(n=>n.trim().normalize())));
-      const next=JSON.stringify(rows.map(phraseKey).sort());
-      if(!names.length){if(lineup)forget();return;}
+      const rows=boardRows(state.board);
+      const names=new Set(rows.flatMap(m=>[...m.t1,...m.t2]).map(n=>n.trim().normalize()));
+      const wanted=new Set(rows.map(phraseKey));
+      const next=JSON.stringify([...wanted].sort());
+      if(!names.size){if(lineup)forget();return;}
       if(next===lineup&&(loading||!retryAt||Date.now()<retryAt||attempts>=3))return;
-      if(pack&&next!==lineup&&rows.every(m=>pack.phrases.has(phraseKey(m)))){
-        ++revision;lineup=next;retryAt=0;loading=null;return;
-      }
       if(next!==lineup){attempts=0;lineup=next;}
       const token=++revision;
       attempts++;retryAt=0;
       const current=()=>revision===token&&host.open&&!manual;
-      if(!pack)load.textContent='호명 준비 중…';
-      loading=Promise.resolve().then(()=>current()?route.voices():null).then(result=>{
+      const exact=m=>pack?.phrases.has(phraseKey(m));
+      const covers=m=>exact(m)||!!(pack?.courts.has(String(m.court))&&
+        [...m.t1,...m.t2].every(n=>pack.people.has(n.trim().normalize())));
+      const trim=p=>{
+        if(!p)return;
+        for(const name of p.people.keys())if(!names.has(name))p.people.delete(name);
+        for(const k of p.phrases.keys())if(!wanted.has(k))p.phrases.delete(k);
+      };
+      trim(pack);
+      const display=()=>{
+        load.textContent=rows.every(covers)?'3번 성우 · 자동':
+          rows.some(covers)?'3번 성우 · 일부 기기 음성':'기기 음성';
+      };
+      if(rows.every(exact)){loading=null;display();return;}
+      load.textContent='3번 성우 준비 중…';
+      loading=Promise.resolve().then(async()=>{
         if(!current())return;
-        const candidate=result?.pack?parsePack(result.pack):null;
-        if(!candidate){resetPack();load.textContent='기기 음성';return;}
-        const visible=new Set(names);
-        for(const name of candidate.people.keys())if(!visible.has(name))candidate.people.delete(name);
-        if(!candidate.people.size){resetPack();load.textContent='기기 음성';return;}
-        pack=candidate;
-        load.textContent=pack.people.size===names.length?'3번 성우 · 자동':'3번 성우 · 일부 기기 음성';
+        if(route.voices&&(!route.lines||!pack||pack.people.size)){
+          const candidate=await Promise.resolve(route.voices()).then(r=>r?.pack?parsePack(r.pack):null)
+            .catch(e=>{if(!route.lines)throw e;return null;});
+          if(!current())return;
+          if(candidate){
+            trim(candidate);
+            if(pack){
+              for(const [k,v] of pack.phrases)if(!candidate.phrases.has(k))candidate.phrases.set(k,v);
+              if(pack.courts.has('ready'))candidate.courts.set('ready',pack.courts.get('ready'));
+            }
+            pack=candidate;
+          }else if(!route.lines)resetPack();
+        }
+        if(route.lines){
+          const missing=rows.filter(m=>!exact(m));
+          const fill=async group=>{
+            try{
+              const refs=await references(group);
+              if(!current())return;
+              const reply=await route.lines(refs);
+              if(current())pack=extend(pack,reply,group);
+            }catch(e){
+              if(!current())return;
+              // Isolate an ineligible name instead of losing another court.
+              if(group.length===2&&String(e?.code||'').includes('permission-denied')){
+                for(const m of group)await fill([m]);
+              }else retryAt=Date.now()+5000;
+            }
+          };
+          for(let i=0;i<missing.length&&current();i+=2){
+            await fill(missing.slice(i,i+2));
+            if(current()&&rows.every(covers))display();
+          }
+        }
+        if(current())display();
       }).catch(()=>{
         if(!current())return;
         retryAt=Date.now()+5000;
-        if(!pack)load.textContent='기기 음성';
+        display();
       }).finally(()=>{if(current())loading=null;});
     }
     packFile.type='file';packFile.accept='.json,application/json';packFile.hidden=true;
@@ -233,7 +338,8 @@
     clear.onclick=close;host.addEventListener('close',close);
     host.addEventListener('close',()=>{if(!host.open)forget();});
     window.addEventListener('pagehide',()=>{close();forget();});
-    return {bar,setDuck,prepare,ready:()=>loading,remote(on){
+    return {bar,setDuck,prepare,ready:choice=>loading&&
+        !speechRows(choice).every(m=>pack?.phrases.has(phraseKey(m)))?loading:null,remote(on){
         if(on)close();
         for(const b of [control,load]){b.hidden=on;b.style.display=on?'none':'';}
       },clip:m=>mix(pack,m),loaded:()=>!!pack,
@@ -387,7 +493,7 @@
       if(!complete(m)||m.restPass||board.next?.includes(m)&&m.ready!==true||
          r.rank&&r.court&&(m.court&&+m.court!==r.court||board.active?.some(p=>+p.court===r.court)))return;
       const row={...m,court:r.court};
-      found.push({m:row,phrase:line(row,r.rank,r.court)});
+      found.push({m:row,rank:r.rank,place:r.court,phrase:line(row,r.rank,r.court)});
     }
     return found;
   }
@@ -414,7 +520,11 @@
     const title=document.createElement('strong');
     title.textContent='안내방송 · 기본 2회';
     title.style.cssText='font:650 15px/1.4 system-ui;color:#f5f5f7;padding:5px 4px 7px;text-align:center';
-    panel.append(title,pa.start,...extras,pa.finish,done);
+    const license=document.createElement('a');
+    license.href='./audio/voice-license.txt';license.target='_blank';license.rel='noopener noreferrer';
+    license.textContent='3번 성우 · AI 합성음 이용 조건';
+    license.style.cssText='color:#c2c2ca;font-size:13px;text-align:center;padding:6px';
+    panel.append(title,pa.start,...extras,pa.finish,done,license);
     bar.prepend(menu);bar.append(panel);open(false);
     dialog.addEventListener('click',e=>{if(!panel.hidden&&e.target!==menu&&!panel.contains(e.target))open(false);});
     dialog.addEventListener('cancel',e=>{if(!panel.hidden){e.preventDefault();open(false);}});
@@ -447,8 +557,8 @@
       clearTimeout(lastTip);hint(text);
       lastTip=setTimeout(()=>hint(''),4000);
     };
-    const local=(kind,choice)=>{
-      if(kind==='call')controls.toggle(choice);
+    const local=(kind,choice,unlocked)=>{
+      if(kind==='call')controls.toggle(choice,null,unlocked);
       else if(kind==='stop')controls.stop();
       else if(kind==='finishButton')pa.finishLocal();
       else controls.pa(kind);
@@ -482,21 +592,42 @@
         else tip('임원 폰에서 방송해 주세요');
         return;
       }
-      if(!route?.send)return local(kind,choice);
+      if(!route?.send&&(!choice||!route?.lines))return local(kind,choice);
+      if(pending&&kind==='call'&&!controls.active()){
+        pending=null;return tip('호명 준비 취소');
+      }
       if(setting||(pending&&kind!=='stop'))return;
       if(kind==='stop'&&controls.active())return controls.stop();
       const g=generation,id=nonce();pending=id;
       const valid=()=>pending===id&&generation===g&&dialog.open&&!document.hidden;
+      let unlocked;
       try{
+        if(choice&&!linked&&!controls.active()&&route.lines){
+          // On iOS, unlock during the user's tap, before the first network await.
+          try{
+            unlocked=new (window.AudioContext||window.webkitAudioContext)();
+            unlocked.resume().catch(()=>{});
+          }catch{}
+        }
+        if(choice&&route.lines&&!controls.active()){
+          hint('3번 성우 준비 중 · 다시 누르면 취소');
+          const ready=await controls.wait(choice,valid,90000);
+          if(!valid())return;
+          if(!controls.available(choice))return tip('대진이 바뀌었습니다');
+          if(!ready)return tip('성우 준비가 지연됩니다 · 다시 눌러 주세요');
+        }
+        if(!route?.send){
+          hint('');return local(kind,choice,unlocked);
+        }
         clearTimeout(lastTip);hint('방송 확인 중…');
         const [s,rows]=await Promise.all([route.send({action:'status'}),choice?selectors(choice):[]]);
         if(!valid())return;
         refresh(s);
         if(s.state==='local'&&!paired){
-          if(choice){await controls.wait();if(!valid())return;}
+          if(choice&&!route.lines){await controls.wait(choice,valid,1300);if(!valid())return;}
           hint('');
           if(choice&&!controls.available(choice))return tip('대진이 바뀌었습니다');
-          return local(kind,choice);
+          return local(kind,choice,unlocked);
         }
         if(!linked)return tip(messages[s.state]||'스피커를 다시 연결하세요');
         if(kind==='finishButton')kind=s.armed?'disarm':current.ended?'closing':'arm';
@@ -506,7 +637,10 @@
         tip(result.state==='ended'&&kind==='arm'?'종료 방송 예약됨':result.state==='ended'&&kind==='disarm'?
           '예약 취소됨':messages[result.state]||'재생 확인 필요');
       }catch{if(valid())tip('임원 권한과 스피커 연결을 확인하세요');}
-      finally{if(pending===id)pending=null;}
+      finally{
+        if(unlocked&&!controls.owns(unlocked))try{unlocked.close().catch(()=>{});}catch{}
+        if(pending===id)pending=null;
+      }
     }
     async function pair(){
       clearTimeout(lastTip);
@@ -634,7 +768,7 @@
         signature=JSON.stringify(items.map(c=>c.phrase));
         choice=batch(items);
       }
-      if(choice)await controls.wait();
+      if(choice&&!await controls.wait(choice,valid,Math.max(0,until-Date.now()-180))&&route?.lines)return signal('error');
       const fresh=()=>valid()&&current.ready&&(!signature||
         JSON.stringify(matchCue(current.board,msg.rows)?.map(c=>c.phrase))===signature);
       if(!fresh()||Date.now()>=until)return signal('error');
@@ -763,17 +897,21 @@
       if(!remote.fresh()||Date.now()>=remote.until||active)return remote.signal('error');
       playPA(kind,{buffer,ctx:remote.ctx,shared:true,remote});
     }
-    const wait=async()=>{
-      const task=music?.ready();
-      if(task)await Promise.race([task,new Promise(resolve=>setTimeout(resolve,1300))]);
+    const wait=async(choice,valid,ms)=>{
+      const deadline=Date.now()+ms;
+      while(music?.ready(choice)&&valid()){
+        if(Date.now()>=deadline||!(choice.series||[choice]).every(c=>available.has(key(c)))&&!remotePanel?.receiver())return false;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      return valid();
     };
-    function toggle(choice,remote){
+    function toggle(choice,remote,unlocked){
       const phrase=choice.phrase;
       const id=key(choice),replay=announced.has(id);
       if(active)return stop();
       const synth=window.speechSynthesis;
       const fail=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';remote?.signal('error');};
-      const clip=music?.clip(choice.series?.map(c=>c.m)||choice.m);
+      const clip=music?.clip(speechRows(choice));
       if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
       const item={phrase,id,remote,children:choice.series?.map(key)};
       try{
@@ -799,7 +937,7 @@
         if(remote||clip){
           // Resume on the tap and use one context for the chime and speech.
           // A paired speaker keeps its own context across different officers.
-          const ctx=remote?.ctx||(item.ctx=new (window.AudioContext||window.webkitAudioContext)());
+          const ctx=remote?.ctx||(item.ctx=unlocked||new (window.AudioContext||window.webkitAudioContext)());
           const resumed=remote?Promise.resolve():ctx.resume();
           item.timer=setTimeout(()=>stop(item),Math.max(35000,phrase.length*600));
           const playBuffer=(buffer,done)=>{
@@ -851,7 +989,7 @@
     button.setAttribute('aria-pressed','false');
     try{window.speechSynthesis?.getVoices?.();}catch{}
     if(pa&&button.after){
-      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,wait,notice,pa:playPA,remote:music.remote,active:()=>!!active,stop:()=>stop(),
+      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,wait,notice,pa:playPA,remote:music.remote,active:()=>!!active,owns:ctx=>ctx===active?.ctx,stop:()=>stop(),
         available:c=>(c.series||[c]).every(item=>available.has(key(item)))});
       pa.bind(remotePanel.command);
     }
@@ -880,6 +1018,6 @@
         if(announced.size>150&&!remotePanel?.receiver())for(const id of announced)if(!available.has(id))announced.delete(id);
       }};
   }
-  globalThis.CourtCall={create,daily,team,batch};
-  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack,team,batch};
+  globalThis.CourtCall={create,daily,team,batch,warm};
+  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack,team,batch,extend,boardRows,warm};
 })();

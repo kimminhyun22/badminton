@@ -82,10 +82,11 @@ if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validD
 const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
 const announcer=globalThis.CourtCall?.create(el('fieldCall'),el('fieldStatus'));
-async function broadcast(data){
+async function broadcast(data,lines=false){
   if(!board.open||!online()||document.hidden||!officialServerReady()||selectedOfficialPlayer()?.id!==owner)throw Error('operator');
-  if(window.clubCheckin)return window.clubCheckin.broadcast(data);
-  const send=firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
+  if(window.clubCheckin)return window.clubCheckin.broadcast(data,lines);
+  const send=lines?firebase.functions().httpsCallable('courtVoiceLine',{timeout:105000}):
+    firebase.functions().httpsCallable('courtBroadcast',{timeout:15000});
   return (await send({...data,mode:'daily',gameId:checkinId,actorId:owner,grantToken:officialGrantToken})).data;
 }
 function calls(state,all=false){
@@ -150,7 +151,10 @@ function refresh(){
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
   const choices=calls(state,true);
   announcer?.check(choices,{board:state,
-    broadcast:!isSampleMode()&&officialServerCapable()?{key:[checkinId,session.createdAt,session.rolloverAt,owner,boardScope].join(':'),send:broadcast,voices:()=>broadcast({action:'voices'})}:null,
+    broadcast:!isSampleMode()&&officialServerCapable()?{
+      key:[checkinId,session.createdAt,session.rolloverAt,owner,boardScope].join(':'),
+      send:broadcast,voices:()=>broadcast({action:'voices'}),lines:rows=>broadcast({rows},true)
+    }:null,
     game:window.clubCheckin?.gameDate||session.gameDate||'',
     ready:online()&&!document.hidden,paused:!!session.event.paused,
     ended:!!state.ended,inPlay:!!live&&!!(state.active.length||state.next.length)});

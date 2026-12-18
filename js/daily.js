@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.838';
+const APP_VERSION = '1.10.839';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -8455,6 +8455,7 @@ function _dailyWriteCheckinPayload(path){
       _dailyRemoteCheckinExpiresAt=Math.max(0,Number(payload.expiresAt||0));
       _dailyCrossTabIdentityPending=false;
       _dailyMarkCheckinPublishConnected(localPublishRevision);
+      void _dailyWarmCourt(identity,payload);
       if(!payload.voiceSeal&&payload.arrivalClub&&globalThis.VoicePublisher){
         void globalThis.VoicePublisher.publish({mode:'daily',gameId:identity.id,start:payload.createdAt,
           players:payload.players,clubs:rosters.clubs,memberId:_rsvpMemberId,arrivalClub:payload.arrivalClub,
@@ -8498,6 +8499,45 @@ function _dailyWriteCheckinPayload(path){
     return wrapped;
   });
 }
+
+// 대진판과 같은 공개 순서를 유지한다. 휴식 대진도 순번을 차지하며 예상 코트는 읽지 않는다.
+async function _dailyWarmCourt(identity,payload){
+  let job;
+  try{
+    const gameId=identity.id,e=payload.event;
+    if(!e||gameId!==payload.serverSessionId||!/^D[A-Z2-9]{7}$/.test(gameId)||
+        new URLSearchParams(globalThis.location?.search).has('sample'))return;
+    const players=payload.players.filter(p=>p.id);
+    const names=players.filter(p=>!['invited','planned'].includes(p.status)||p.preArrivalVisible===true)
+      .map(p=>String(p.name||'').trim().normalize());
+    const viewer=names.find((n,i)=>n&&n.length<=80&&!/[\x00-\x1f<>@#?=&/]|[0-9a-f]{32}/i.test(n)&&names.lastIndexOf(n)===i&&names.indexOf(n)===i);
+    if(!viewer)return;
+    const available=new Set(players.filter(p=>p.status==='wait'&&!p.currentMatchId).map(p=>p.id));
+    const courtNo=n=>Number.isSafeInteger(n)&&n>0&&n<=99?n:null;
+    const active=(e.active||[]).map(m=>({court:courtNo(m.court),t1:m.t1,t2:m.t2,callReady:true}));
+    const courts=courtNo(e.courts)||courtNo(e.nextTarget)||1;
+    let count=0;
+    const next=(e.next||[]).filter(m=>m.manualComposed||m.restPass||count++<courts||
+      m.redrawKeptAtTarget>0&&courts>=m.redrawKeptAtTarget).map(m=>{
+      const ids=m.playerIds||[...(m.t1Ids||[]),...(m.t2Ids||[])];
+      const ready=!m.restPass&&ids.length===4&&new Set(ids).size===4&&ids.every(id=>available.has(id));
+      const target=m.cueState==='free'?courtNo(m.targetCourt):
+        m.cueState==null?courtNo(m.targetCourt)||courtNo(m.court):null;
+      const court=ready&&target&&!active.some(row=>row.court===target)?target:null;
+      return {court,t1:m.t1,t2:m.t2,ready,restPass:!!m.restPass};
+    });
+    if(!active.length&&!next.some(m=>!m.restPass)){_dailyWarmCourt.current=null;return;}
+    const key=JSON.stringify([gameId,payload.createdAt,payload.rolloverAt,active,next]);
+    const last=_dailyWarmCourt.current;
+    if(last?.key===key&&(!last.retryAt||Date.now()<last.retryAt))return;
+    job=_dailyWarmCourt.current={key,retried:last?.key===key};
+    if(!globalThis.CourtCall?.warm)await import('./court-call.js?v='+APP_VERSION);
+    if(job!==_dailyWarmCourt.current||!_dailyIdentityCurrent(identity))return;
+    if(await globalThis.CourtCall.warm({gameId,viewer},{active,next}))return;
+  }catch{/* 호명 준비 실패는 게시 결과에 영향을 주지 않는다. */}
+  if(job&&!job.retried)job.retryAt=Date.now()+30000;
+}
+
 async function _dailyPushCheckinSessionOnce(){
   if(!_dailyCheckinId||!_fbDb||_dailyCheckinIdentityPending)return false;
   if(_dailyCheckinExpired()){
@@ -11821,7 +11861,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.838&from=daily';
+  location.href='team.html?v=1.10.839&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}

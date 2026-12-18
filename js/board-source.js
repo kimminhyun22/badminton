@@ -59,8 +59,8 @@
   }
   const item=row=>({key:'local:'+row.id,name:row.name,
     detail:(kind(row.id)==='team'?'팀전':'자유운동')+' · '+row.gameDate+' · 이 기기'});
-  async function request(url,options){
-    const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
+  async function request(url,options,timeout=15000){
+    const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),timeout);
     try{
       const response=await fetch(url,{...options,credentials:'omit',cache:'no-store',redirect:'error',
         referrerPolicy:'no-referrer',signal:ctrl.signal});
@@ -146,7 +146,9 @@
     const app=apps.getApps().find(a=>a.name==='roster-cloud')||apps.initializeApp(window.KokMatchFirebaseConfig,'roster-cloud');
     const auth=api.getAuth(app);
     const call=f.httpsCallable(f.getFunctions(app,'us-central1'),'dailyClubGame',{timeout:15000});
-    sdk={auth,api,call,broadcast:()=>f.httpsCallable(f.getFunctions(app,'us-central1'),'courtBroadcast',{timeout:15000})};
+    sdk={auth,api,call,
+      broadcast:()=>f.httpsCallable(f.getFunctions(app,'us-central1'),'courtBroadcast',{timeout:15000}),
+      lines:()=>f.httpsCallable(f.getFunctions(app,'us-central1'),'courtVoiceLine',{timeout:105000})};
     await auth.authStateReady();
     return sdk;
   }
@@ -234,16 +236,22 @@
     return close;
   }
   // Audio is optional, never included in the 10-second board poll or bookmarks.
-  async function voices(key){
+  const voices=key=>audio(key,{action:'voices'});
+  async function lines(key,rows){
+    if(!Array.isArray(rows)||!rows.length||rows.length>2)throw invalid();
+    return audio(key,{rows:rows.map(({court,rank,hash})=>({court,rank,hash}))});
+  }
+  async function audio(key,input){
     if(validKey(key)){
       const client=await account();
-      return ownerCall({auth:client.auth,call:client.broadcast()},{action:'voices',key});
+      return ownerCall({auth:client.auth,call:input.rows?client.lines():client.broadcast()},{...input,key});
     }
     const row=bookmarks().find(x=>item(x).key===key);
     if(!row)throw invalid();
-    const data={action:'voices',gameId:row.id,...(row.viewer?{viewer:row.viewer}:{})};
-    const body=await request('https://us-central1-kokmatch-23b31.cloudfunctions.net/courtBroadcast',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});
+    const data={...input,gameId:row.id,...(row.viewer?{viewer:row.viewer}:{})};
+    const method=input.rows?'courtVoiceLine':'courtBroadcast';
+    const body=await request('https://us-central1-kokmatch-23b31.cloudfunctions.net/'+method,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})},input.rows?105000:15000);
     if(!body?.result||!bookmarks().some(x=>x.id===row.id&&x.viewer===row.viewer&&x.gameDate===row.gameDate))throw unavailable();
     return body.result;
   }
@@ -265,5 +273,5 @@
     return row.id;
   }
   const practiceVoices=()=>request('./audio/voice-demo.json',{method:'GET'});
-  globalThis.boardSource=Object.freeze({practiceVoices,list,view,watch,add,remove,signIn,signOut,receiver,voices,openCode});
+  globalThis.boardSource=Object.freeze({practiceVoices,list,view,watch,add,remove,signIn,signOut,receiver,voices,lines,openCode});
 })();

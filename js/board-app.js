@@ -75,7 +75,8 @@
       if(!data?.board||data.operator||data.session)throw Error('회원용 대진 링크를 확인해 주세요.');
       const key=selected;
       display.show(data,{onClose:home,onRetry:retryView,
-        broadcast:src.receiver?{key,voices:src.voices?()=>src.voices(key):null,receive:()=>src.receiver(key),refresh:()=>{if(selected===key&&!reading)retryView();}}:null});
+        broadcast:src.receiver?{key,voices:src.voices?()=>src.voices(key):null,lines:src.lines?rows=>src.lines(key,rows):null,
+          receive:()=>src.receiver(key),refresh:()=>{if(selected===key&&!reading)retryView();}}:null});
       failures=0;remember(selected);message();
       watchCurrent();
       if(!document.hidden)poll=setTimeout(retryView,dirty?80:every);
