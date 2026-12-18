@@ -362,7 +362,7 @@
   }
   body .team-official-overview-head {align-items:center;flex-wrap:wrap;gap:7px}
   body .team-official-overview-head>div:first-child {margin-right:auto}
-  body .team-mvp-link,body .team-official-overview-head #teamDeskEntry #teamDeskBoard {
+  body .team-mvp-link {
     display:flex;
     align-items:center;
     justify-content:center;

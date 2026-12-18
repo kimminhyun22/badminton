@@ -668,7 +668,7 @@ function menuRequest(op){
   if(!roster&&!bracket&&!swap&&!board&&!call)return false;
   if(navigator.onLine===false||operator()?.id!==owner)bad('연결과 운영 권한을 확인하세요.');
   if(board||call){
-    if(!connected||!el('Board'))bad('대진판 연결을 확인하세요.');
+    if(!connected||!hasBoard())bad('대진판 연결을 확인하세요.');
     if(call){
       const state=boardData(op.d,_teamOfficialOverviewData(op.d).currentRound,_lateOn).board;
       const rows=globalThis.CourtCall?CourtCall.team(state,m=>m.ready&&!m.restPass):state.next.filter(m=>m.ready).map(m=>({m}));
@@ -969,6 +969,7 @@ function forgetBoard(){
   boardOwner='';
   clearInterval(boardTimer);
 }
+function hasBoard(){return !!(window.clubBoardView&&root.querySelector('.team-official-overview-head'));}
 function closeBoard(){
   if(!boardOwner)return;
   forgetBoard();
@@ -985,21 +986,21 @@ async function voiceLines(rows,ownerNow){
 }
 const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
   const op=boardOperator();
-  if(!op||!el('Board')||!root.querySelector('.team-official-overview-head'))return;
+  if(!op||!hasBoard())return;
   const ended=_liveFinished(op.d),scope=globalThis.VaultPlay?.scope;
   const b=boardData(op.d,ended?0:_teamOfficialOverviewData(op.d).currentRound,_lateOn,true).board;
   const sample=new URLSearchParams(location.search).has('sample');
   const lines=ended||b.paused?[]:CourtCall.team(b,m=>m.ready&&!m.restPass);
   const active=ended||b.paused?[]:CourtCall.team({...b,next:[],active:b.active.filter(m=>!m.done)},()=>false);
   const courts=[...new Map([...lines,...active].map(c=>[c.m.court,c])).values()].sort((a,b)=>a.m.court-b.m.court);
-  const ownerNow=()=>el('Board')&&globalThis.VaultPlay?.scope===scope?op.id:'';
+  const ownerNow=()=>hasBoard()&&globalThis.VaultPlay?.scope===scope?op.id:'';
   return {key:JSON.stringify([op.id,scope]),ready:!sample&&connected,sample,team:true,ended,
     board:b,local:window.clubBoardView.audio,choice:CourtCall.batch(lines),courts,
     lines:rows=>voiceLines(rows,ownerNow)};
 });
 function paintBoard(op){
   if(!boardOwner)return;
-  if(boardOwner!==op?.id||!el('Board'))return closeBoard();
+  if(boardOwner!==op?.id||!hasBoard())return closeBoard();
   const finished=_liveFinished(op.d);
   const currentRound=finished?0:_teamOfficialOverviewData(op.d).currentRound;
   const id=boardOwner,scope=globalThis.VaultPlay?.scope;
@@ -1008,7 +1009,7 @@ function paintBoard(op){
   window.clubBoardView.show(view,{
     connected,onClose:forgetBoard,
     broadcast:!new URLSearchParams(location.search).has('sample')&&(globalThis.VaultPlay||window.firebase?.functions)?
-      {key:JSON.stringify([id,scope]),local:true,lines:rows=>voiceLines(rows,()=>el('Board')&&globalThis.VaultPlay?.scope===scope?id:'')}:null,
+      {key:JSON.stringify([id,scope]),local:true,lines:rows=>voiceLines(rows,()=>hasBoard()&&globalThis.VaultPlay?.scope===scope?id:'')}:null,
     onVoice:voice&&!finished?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
       // Keep the user gesture alive for iOS and stack the review above the board.
@@ -1016,7 +1017,7 @@ function paintBoard(op){
     }:undefined
   });
   const t=trace,c=t?.command;
-  if(c&&!t.scheduled&&!document.hidden&&dialog.open&&el('Board')&&document.getElementById('clubPublicBoard')?.open){
+  if(c&&!t.scheduled&&!document.hidden&&dialog.open&&hasBoard()&&document.getElementById('clubPublicBoard')?.open){
     const m=op.d.matches.find(x=>x.num===c.matchNum);
     if(m&&[...m.t1,...m.t2].includes(c.inName)&&![...m.t1,...m.t2].includes(c.outName)){
       const shown=boardData(op.d,currentRound,_lateOn).board;
@@ -1032,7 +1033,7 @@ function paintBoard(op){
 }
 function openBoard(){
   const op=boardOperator();
-  if(!op||dialog.open||busy||boardOwner||!el('Board'))return;
+  if(!op||dialog.open||busy||boardOwner||!hasBoard())return;
   boardOwner=op.id;
   paintBoard(op);
   boardTimer=setInterval(()=>{
@@ -1068,23 +1069,13 @@ function refresh(){
     const display=head&&window.clubBoardView&&boardOperator();
     lastStage='';
     el('Entry')?.remove();
-    if(display){
-      if(!el('Board')){
-        const b=document.createElement('button');
-        b.type='button';b.id='teamDeskBoard';b.textContent='대진판';
-        b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls','clubPublicBoard');
-        b.onclick=openBoard;head.append(b);
-      }
-      paintBoard(display);
-    }else{
-      el('Board')?.remove();closeBoard();
-    }
+    if(display)paintBoard(display);
+    else closeBoard();
     mainSync?.();
     if(d&&_viewerInfo(d))queued=null;
     return;
   }
   if(!el('Open')){
-    el('Board')?.remove();
     const entry=document.createElement('div');
     entry.id='teamDeskEntry';
     entry.className='voice-entry';
@@ -1097,14 +1088,6 @@ function refresh(){
     b.innerHTML='<svg class="desk-symbol" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8ZM19 2v6m-3-3h6"/></svg><strong>AI 지시<small hidden></small></strong>';
     b.onclick=()=>open(operator());
     entry.append(b);
-    if(window.clubBoardView){
-      const board=document.createElement('button');
-      board.type='button';board.id='teamDeskBoard';board.textContent='대진판';
-      board.setAttribute('aria-haspopup','dialog');
-      board.setAttribute('aria-controls','clubPublicBoard');
-      board.onclick=openBoard;
-      entry.append(board);
-    }
     if(trialRoom()){
       const note=document.createElement('small');
       note.id='teamDeskTrial';note.hidden=true;

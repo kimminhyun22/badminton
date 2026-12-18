@@ -173,7 +173,7 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
 
 /* On-court operator shortcuts and their sheets. */
 #officialQuickMenu:not([hidden]){
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 6px;
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 6px;
   padding:6px!important;border-radius:18px!important;background:#e9f2ed!important;
 }
 #officialQuickMenu button{
@@ -192,6 +192,9 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
 #officialQuickMenu .official-quick-copy{display:grid;gap:2px;min-width:0}
 #officialQuickMenu b{font-size:15px;line-height:1.3;font-weight:750;word-break:keep-all;overflow-wrap:anywhere}
 #officialQuickMenu small{color:#4e625a;font-size:12px;line-height:1.35;font-weight:500}
+@media (max-width:600px){
+  #officialQuickMenu button[data-official-tool]{flex-direction:column;justify-content:center;text-align:center;gap:4px;padding:6px 2px}
+}
 #officialQuickMenu button:active:not(:disabled){background:#d4e6db}
 #officialQuickMenu button:disabled{color:#5e6863;background:transparent}
 #officialQuickMenu button:disabled .official-quick-icon{background:#dde4df;color:#78857e}
@@ -199,7 +202,7 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
   #officialQuickMenu button:hover:not(:disabled){background:#dbeae1}
 }
 @media(min-width:650px){
-  #officialQuickMenu:not([hidden]){grid-template-columns:repeat(4,minmax(0,1fr));padding:8px!important}
+  #officialQuickMenu:not([hidden]){padding:8px!important}
   #officialQuickMenu button{min-height:68px;padding:8px 10px}
 }
 @media(max-width:355px){
@@ -502,13 +505,7 @@ body.km-member-page .live-side.red{background:var(--ui-red-soft)!important;}
     --tool-detail: 1.0625rem;
     --tool-touch: 56px;
   }
-  #officialQuickMenu:not([hidden]) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  @media (min-width: 960px) {
-    #officialQuickMenu:not([hidden]) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  }
+  #officialQuickMenu:not([hidden]) { gap: 8px; }
   #officialQuickMenu button { min-height: 80px; padding: 10px 12px; gap: 12px; }
   #officialQuickMenu .official-quick-icon { width: 44px; height: 48px; }
   #officialQuickMenu .official-quick-icon svg { width: 26px; height: 26px; }

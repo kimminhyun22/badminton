@@ -1,5 +1,5 @@
 // network-first 서비스워커: PWA(홈 화면 설치본)도 항상 최신 코드를 받도록 함
-const CACHE = 'badminton-v1.10.853-field47';
+const CACHE = 'badminton-v1.10.853-field54';
 const FILES = [
   '/badminton/',
   '/badminton/index.html',
@@ -133,7 +133,7 @@ self.addEventListener('fetch', e => {
      url.pathname === '/badminton/js/roster-cloud.js' || url.pathname === '/badminton/js/club-games.js' ||
      url.pathname === '/badminton/js/club-checkin.js' ||
      url.pathname === '/badminton/css/team-desk.css' || url.pathname === '/badminton/css/voice-composer.css' ||
-     url.pathname === '/badminton/css/field-ui.css' ||
+     url.pathname === '/badminton/css/field-ui.css' || url.pathname === '/badminton/css/minton-ui.css' ||
      url.pathname === '/badminton/functions/team-expand.js' ||
      url.pathname === '/badminton/functions/team-reserve.js' ||
      url.pathname === '/badminton/functions/team-desk-guard.js' ||

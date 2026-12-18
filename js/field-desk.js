@@ -149,15 +149,7 @@ const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
     board:audioBoard(state,!state.blocked),local:announcer?.device,courts,lines:rows=>voiceLines(rows,id,scope)};
 });
 let boardScope;
-const paEntry=document.createElement('button');
-paEntry.type='button';paEntry.hidden=true;
-paEntry.textContent='대진판';
-paEntry.setAttribute('aria-haspopup','dialog');
-paEntry.setAttribute('aria-controls','fieldBoard');
-if(paEntry.style)paEntry.style.cssText='width:100%;min-height:48px;font:650 16px system-ui;padding:10px;color:white;background:#242428;border:1px solid #ff983f;border-radius:12px';
-paEntry.onclick=()=>el('fieldOpen').onclick();
 function refresh(){
-  if(paEntry.parentElement&&(!session||sessionExpired()))paEntry.remove();
   mainSync?.();
   if(!board.open&&!dialog.open)return;
   const live=officialTaskState(),state=live||(board.open&&displayOnly());
@@ -220,11 +212,11 @@ function speak(requested){
 async function wake(){
   if(board.open&&!document.hidden&&!lock)try{lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>lock=null);}catch{}
 }
-el('fieldOpen').onclick=()=>{
+function openBoard(){
   const s=officialTaskState()||displayOnly();
   if(!s||sessionExpired())return;
   owner=s.actor.id;boardScope=window.clubCheckin?.scope;board.showModal();refresh();wake();
-};
+}
 board.onclose=()=>{lock?.release();announcer?.stop();};
 window.addEventListener('pagehide',()=>announcer?.stop());
 document.addEventListener('visibilitychange',()=>{refresh();wake();});
@@ -420,7 +412,7 @@ function openMenu({tool,court,rank}){
   if(state.reasons?.[tool])throw Error(state.reasons[tool]);
   if(tool==='board'||tool==='call'){
     dialog.close();
-    if(!board.open)el('fieldOpen').onclick();
+    if(!board.open)openBoard();
     if(tool==='call'&&board.open)speak();
     return;
   }
@@ -925,14 +917,7 @@ async function submitField(resolved=false){
   }catch(err){if(dialog.open){el('fieldError').textContent=err.message;el('fieldError').scrollIntoView?.({block:'nearest'});}else toast('현황에서 처리 결과를 확인하세요.');}
   finally{if(sending)showBusy(false);}
 }
-function syncDisplay(){
-  const menu=el('officialQuickMenu');
-  paEntry.hidden=!menu?.hidden||!displayOnly();
-  if(paEntry.hidden)paEntry.remove?.();
-  else if(menu.nextElementSibling!==paEntry)menu.after(paEntry);
-  refresh();
-}
-window.fieldDeskConnection=v=>{connected=v;syncDisplay();};
-window.fieldDeskRefresh=()=>{syncDisplay();queueMicrotask(offer);};
+window.fieldDeskConnection=v=>{connected=v;refresh();};
+window.fieldDeskRefresh=()=>{refresh();queueMicrotask(offer);};
 setInterval(refresh,3000);
 })();

@@ -267,12 +267,10 @@
 }
 
 @media screen {
-  body #teamDeskEntry:has(#teamDeskBoard){grid-template-columns:minmax(0,1fr) auto}
-  body #teamDeskEntry #teamDeskBoard,body #clubPublicBoard .cb-voice,body #fieldBoard #fieldBoardMic {
+  body #clubPublicBoard .cb-voice,body #fieldBoard #fieldBoardMic {
     font:700 16px/1.3 system-ui;min-height:48px;border-radius:14px;padding:10px 13px;
     background:#242429;color:white;border:1px solid #ff882a;cursor:pointer;white-space:nowrap
   }
-  body #teamDeskEntry #teamDeskBoard{background:white;color:#242429;border-color:#d3d3da}
   body :is(#fieldDialog,#teamDesk,#practiceVoice) [data-voice-status]{white-space:pre-line;line-height:1.45}
   [data-voice-choices]:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px}
   [data-voice-choices][hidden]{display:none!important}
@@ -288,5 +286,4 @@
   #fieldForm #fieldPlan{font-size:17px;font-weight:650;background:#f4f4f6;padding:12px;border-radius:12px}
   #teamDeskEntry #teamDeskOpen strong {min-width:0;text-align:center}
   #teamDeskEntry #teamDeskOpen strong small {color:#ffdfb8}
-  #teamDeskEntry #teamDeskBoard {min-width:78px}
 }
