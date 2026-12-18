@@ -8,9 +8,10 @@
   function line(m,rank,court=m.court){
     if(!complete(m))return '';
     const place=court?(m.round?m.round+'라운드 ':'')+court+'코트':rank+'번 대진';
-    const names=m.t1.join(', ')+'. '+m.t2.join(', ')+'.';
+    const names=m.t1.join('. ')+'.  '+m.t2.join('. ')+'.';
     const again=court?court+'코트':place;
-    return '다음 경기, '+place+', '+names+' '+again+', '+names;
+    const close=court?' 해당 코트로 입장해 주세요.':' 출전 준비해 주세요.';
+    return '다음 경기, '+place+', '+names+'  '+again+', '+names+close;
   }
   function recent(at){const age=Date.now()-Number(at);return age>=0&&age<120000;}
   function daily(state,available){
@@ -44,7 +45,120 @@
     }
     return choices;
   }
+  // A private pack contains mono PCM clips. Decode as samples, never as URLs.
+  function pcm(s){
+    if(typeof s!=='string'||s.length>150000)throw Error('clip');
+    const text=atob(s);
+    const bytes=Uint8Array.from(text,c=>c.charCodeAt(0));
+    const view=new DataView(bytes.buffer);
+    if(text.slice(0,4)!=='RIFF'||text.slice(8,16)!=='WAVEfmt '||text.slice(36,40)!=='data'||
+       view.getUint32(16,true)!==16||view.getUint16(20,true)!==1||view.getUint16(22,true)!==1||
+       view.getUint32(24,true)!==14700||view.getUint16(34,true)!==16||
+       view.getUint32(40,true)!==bytes.length-44||bytes.length%2||bytes.length<3000)throw Error('format');
+    return bytes;
+  }
+  function parsePack(data){
+    if(data?.voice!=='F2'||data.version!==1||!data.players||!data.courts)throw Error('pack');
+    const people=new Map(Object.entries(data.players).map(([n,s])=>[n.normalize('NFC'),pcm(s)]));
+    if(!people.size||people.size>500)throw Error('size');
+    const courts=new Map(Object.entries(data.courts).map(([n,s])=>[n,pcm(s)]));
+    if(!courts.has('end'))throw Error('end');
+    return {people,courts};
+  }
+  function mix(pack,m){
+    if(!pack||!complete(m))return;
+    const court=pack.courts.get(String(m.court||(m.cueState==='free'&&m.targetCourt)));
+    const names=[...m.t1,...m.t2].map(n=>pack.people.get(n.trim().normalize('NFC')));
+    if(!court||!names.every(Boolean))return;
+    const gap=seconds=>new Uint8Array(Math.round(14700*seconds)*2);
+    const group=[court,gap(.60),names[0],gap(.38),names[1],gap(.75),names[2],gap(.38),names[3]];
+    const chunks=[...group,gap(1.1),...group,gap(.68),pack.courts.get('end'),gap(.22)]
+      .map(s=>s[0]===82?s.subarray(44):s);
+    const header=court.slice(0,44),view=new DataView(header.buffer);
+    const size=chunks.reduce((n,s)=>n+s.length,0);
+    view.setUint32(4,size+36,true);view.setUint32(40,size,true);
+    return new Blob([header,...chunks],{type:'audio/wav'});
+  }
+  // Optional local background music stays on the device. Gain is independent of
+  // the speaker's master volume, so the underlying track keeps its position.
+  function background(button,status){
+    const AudioCtx=window.AudioContext||window.webkitAudioContext;
+    if(!AudioCtx||!button.parentElement||!window.Audio)return null;
+    const host=button.closest('dialog');
+    if(!host)return null;
+    let graph,track,gain,url,ducked=false;
+    const bar=document.createElement('footer');
+    const file=document.createElement('input');
+    file.type='file';file.accept='audio/*';file.hidden=true;
+    const control=document.createElement('button'),clear=document.createElement('button');
+    control.type=clear.type='button';
+    control.textContent='♫ 배경음악';
+    control.title='기기에 있는 음악 파일을 선택합니다';
+    clear.textContent='음악 닫기';clear.hidden=true;
+    bar.style.cssText='display:flex;gap:8px;align-items:center;margin:14px 0 4px';
+    for(const b of [control,clear])b.style.cssText='font-size:14px;min-height:44px;padding:8px 13px;border:1px solid #56565e;background:#26262b;color:#ddd;border-radius:12px';
+    const packFile=document.createElement('input'),load=document.createElement('button');
+    let pack=null;
+    packFile.type='file';packFile.accept='.json,application/json';packFile.hidden=true;
+    load.type='button';load.style.cssText=control.style.cssText;
+    const resetPack=()=>{pack=null;load.textContent='호명 파일';packFile.value='';};
+    resetPack();
+    load.onclick=()=>{if(pack)resetPack();else packFile.click();};
+    packFile.onchange=async()=>{
+      const next=packFile.files?.[0];if(!next)return;
+      load.disabled=true;
+      try{
+        if(next.size>20000000)throw Error('size');
+        const candidate=parsePack(JSON.parse(await next.text()));
+        if(!host.open||packFile.files?.[0]!==next)return;
+        pack=candidate;
+        load.textContent='3번 성우 · '+pack.people.size+'명 ×';
+      }catch{resetPack();load.textContent='호명 파일 다시 선택';}
+      finally{load.disabled=false;}
+    };
+    bar.style.flexWrap='wrap';
+    bar.append(control,clear,file,load,packFile);host.append(bar);
+    function setDuck(value){
+      ducked=value;
+      if(!gain)return;
+      const t=graph.currentTime;
+      gain.gain.cancelScheduledValues(t);
+      gain.gain.setTargetAtTime(value ? 0.20 : 1,t,value ? .055 : .16);
+    }
+    function close(){
+      if(track){track.onended=track.onerror=track.onpause=track.onplaying=null;track.pause();track.removeAttribute('src');track.load();}
+      if(url)URL.revokeObjectURL(url);
+      graph?.close().catch(()=>{});
+      graph=track=gain=url=null;file.value='';clear.hidden=true;
+      control.textContent='♫ 배경음악';
+    }
+    function error(){close();status.textContent='음악 파일 재생을 확인해 주세요';}
+    function play(){
+      const owner=track;
+      Promise.all([graph.resume(),track.play()]).catch(()=>{if(track===owner)error();});
+    }
+    file.onchange=()=>{
+      const f=file.files?.[0];if(!f)return;
+      close();
+      try{
+        graph=new AudioCtx();
+        track=new window.Audio();track.loop=true;
+        gain=graph.createGain();gain.gain.value=ducked ? 0.20 : 1;
+        graph.createMediaElementSource(track).connect(gain);gain.connect(graph.destination);
+        track.onpause=()=>{control.textContent='♫ 음악 재생';};
+        track.onplaying=()=>{control.textContent='Ⅱ 음악 일시정지';};
+        track.onerror=error;
+        url=URL.createObjectURL(f);track.src=url;
+        clear.hidden=false;play();
+      }catch{error();}
+    };
+    control.onclick=()=>{if(!track)file.click();else if(track.paused)play();else track.pause();};
+    clear.onclick=close;host.addEventListener('close',close);
+    window.addEventListener('pagehide',()=>{close();resetPack();});
+    return {setDuck,clip:m=>mix(pack,m),loaded:()=>!!pack};
+  }
   function create(button,status){
+    const music=background(button,status);
     let active=null,preferred='',first='';
     const announced=new Set();
     // IDs disambiguate two consecutive games with identical names and court.
@@ -55,8 +169,12 @@
       if(!item||item!==active)return;
       active=null;
       if(item.timer)clearTimeout(item.timer);
+      if(item.pending)clearTimeout(item.pending);
+      if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
+      if(item.player){item.player.onended=item.player.onerror=null;item.player.pause();URL.revokeObjectURL(item.url);}
+      music?.setDuck(false);
       if(!cancel)preferred='';
-      if(cancel)try{window.speechSynthesis?.cancel();}catch{}
+      if(cancel&&item.speaking&&!item.player)try{window.speechSynthesis?.cancel();}catch{}
       try{if(item.session?.type===item.mode)item.session.type=item.before;}catch{}
       button.textContent=caption;
       button.setAttribute('aria-pressed','false');
@@ -68,12 +186,13 @@
       if(active)return stop();
       const synth=window.speechSynthesis;
       const fail=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';};
-      if(!phrase||!synth||!window.SpeechSynthesisUtterance)return fail();
+      const clip=music?.clip(choice.m);
+      if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
       const item={phrase,id};
       try{
-        const voice=new window.SpeechSynthesisUtterance(replay?again(phrase):phrase);
-        voice.lang='ko-KR';voice.rate=.94;
-        if(synth.getVoices){
+        const voice=clip?{}:new window.SpeechSynthesisUtterance(replay?again(phrase):phrase);
+        voice.lang='ko-KR';voice.rate=.76;
+        if(!clip&&synth.getVoices){
           const local=synth.getVoices().filter(v=>/^ko([-_]KR)?$/i.test(v.lang)&&v.localService);
           if(!local.length){
             status.textContent='기기 한국어 음성을 확인하고 다시 눌러 주세요';
@@ -88,19 +207,47 @@
         button.textContent='■ 중지';
         button.className='court-call calling';
         button.setAttribute('aria-pressed','true');
-        // Ask the OS for temporary focus. We never change device or app volume.
+        music?.setDuck(true);
+        // Request mixing for other apps. External ducking is decided by the OS.
         try{
           const session=navigator.audioSession;
           if(session&&['auto','ambient','playback'].includes(session.type)){
             item.before=session.type;
-            session.type='transient-solo';
-            if(session.type==='transient-solo'){item.mode=session.type;item.session=session;}
+            session.type='transient';
+            if(session.type==='transient'){item.mode=session.type;item.session=session;}
           }
         }catch{}
+        if(!clip&&music?.loaded())status.textContent='파일에 없는 이름이나 코트 · 기기 음성 사용';
         voice.onend=()=>stop(item,false);
         voice.onerror=()=>{if(item===active){if(!replay)announced.delete(id);stop(item,false);fail();}};
         if(window.setTimeout)item.timer=window.setTimeout(()=>stop(item),Math.max(35000,phrase.length*500));
-        synth.speak(voice);
+        const speak=withNotice=>{
+          if(active!==item||item.speaking)return;
+          item.speaking=true;
+          if(item.pending)clearTimeout(item.pending);
+          if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
+          // The recorded intro already says “다음 경기를 안내해 드리겠습니다”.
+          if(clip){
+            try{
+              item.url=URL.createObjectURL(clip);
+              const player=item.player=new window.Audio(item.url);
+              player.onended=voice.onend;player.onerror=voice.onerror;
+              player.play()?.catch(voice.onerror);
+            }catch{voice.onerror();}
+            return;
+          }
+          if(withNotice)voice.text=phrase.replace(/^다음 경기, /,'');
+          try{synth.speak(voice);}catch{voice.onerror();}
+        };
+        if(!replay&&window.Audio){
+          try{
+            const audio=item.notice=new window.Audio('./audio/court-notice.wav');
+            audio.onended=()=>speak(true);
+            audio.onerror=()=>speak(false);
+            item.pending=window.setTimeout(()=>speak(audio.currentTime>2),6500);
+            audio.play()?.catch(()=>speak(false));
+          }catch{speak(false);}
+        }else speak(false);
       }catch{if(!replay)announced.delete(id);stop(item);fail();}
     }
     button.className='court-call';
@@ -122,4 +269,5 @@
       }};
   }
   globalThis.CourtCall={create,daily,team};
+  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack};
 })();
