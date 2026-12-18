@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.852';
+const APP_VERSION = '1.10.853';
 const DAILY_EXPECTED_DETAIL = '예상 · 바뀔 수 있어요';
 
 /* ═══ GLOBALS ═══ */
@@ -4026,7 +4026,6 @@ function _dailyPlayerToolsHtml(){
   // 라이브 중 선수 추가는 인원 현황의 「도착 전」 옆에 둡니다. 이 줄에는
   // 경기 운영 도구만 남겨 역할을 분명하게 합니다.
   const helperCount=_dailyPlayers.filter(player=>player?.isTemporaryOfficial&&!player.isClubOfficial).length;
-  const courts=_dailyCourtCount();
   const finishOn=!!_dailyFinishMode;
   const blocked=!!_dailyPaused;
   const dis=blocked?'disabled':'';
@@ -4034,18 +4033,13 @@ function _dailyPlayerToolsHtml(){
   const act=(onclick,emo,label,cls,pressed)=>`<button type="button" class="daily-player-tool ${cls||''} ${pressed?'active':''}" ${dis} onclick="${onclick}" ${pressed!=null?`aria-pressed="${pressed?'true':'false'}"`:''}><span class="dt-emo" aria-hidden="true">${emo}</span>${label}</button>`;
   const tools=[
     _dailyOperationStarted?act('dailyToggleFinishMode()','🏁',finishOn?'마무리 해제':'마무리','',finishOn):'',
-    act('dailyOpenCourtSetting()','🏸',`코트 ${courts}`),
     (_dailyOperationStarted||_dailyCheckinId)?mode('helper','🤝',`운영진 ${helperCount}`):''   // 게시 전엔 링크 강제 생성 부작용만
   ].filter(Boolean).join('');
   const note=_dailyPlayerTool==='helper'
     ? `오늘만 운영을 도울 회원을 <b>지정</b>하세요(최대 ${DAILY_TEMPORARY_OFFICIAL_LIMIT}명). 운동이 끝나면 자동으로 해제됩니다.`
     : '';
   const banner=note?`<div class="daily-pair-banner">${note}<button type="button" onclick="setDailyPlayerTool('${_dailyPlayerTool}')">닫기</button></div>`:'';
-  return `<div class="daily-player-modes" aria-label="운영 도구">${tools}</div>${banner}`;
-}
-// 코트 수 설정으로 이동 — 상황판 도구에서 바로 갑니다.
-function dailyOpenCourtSetting(){
-  if(typeof dailyOpenBoardTarget==='function')dailyOpenBoardTarget('setup');
+  return tools?`<div class="daily-player-modes" aria-label="운영 도구">${tools}</div>${banner}`:'';
 }
 async function dailyRemovePlayer(id){
   if(_dailyBlockServerSync({action:'선수 제외'}))return;
@@ -11861,7 +11855,7 @@ function parseParticipants(raw){
 /* ═══ TEAM ASSIGNMENT ═══ */
 function doTeamAssign(){
   alert('청/홍 팀 나누기는 팀전 메뉴에서 진행하세요.\n민턴LIVE는 개인 자동운영만 사용합니다.');
-  location.href='team.html?v=1.10.852&from=daily';
+  location.href='team.html?v=1.10.853&from=daily';
   return;
   if(!_directPlayers.length){showErr('참가자를 먼저 추가해주세요.');return;}
   if(_directPlayers.length<4){showErr('팀 배정은 최소 4명이 필요합니다.');return;}

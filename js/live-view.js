@@ -1,4 +1,4 @@
-const APP_VERSION='1.10.852';
+const APP_VERSION='1.10.853';
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 
 // ── 인앱 브라우저 처리 (카카오·밴드·네이버 등) ──
@@ -462,12 +462,7 @@ function collectLivePlayerStats(matches, d){
 
 function buildMvpSpotlight(matches, d){
   const arr=collectLivePlayerStats(matches,d);
-  if(!arr.length){
-    return '<section class="mvp-card mvp-empty" id="mvpBoard">'
-      +'<div class="mvp-label">🏆 실시간 MVP</div>'
-      +'<div class="mvp-sub">승패가 입력되면 승률 기준으로 자동 표시됩니다.</div>'
-      +'</section>';
-  }
+  if(!arr.length)return '';
   const rate=s=>(s.w+s.l)>0?s.w/(s.w+s.l):0;
   const rateStr=s=>(s.w+s.l)>0?Math.round(rate(s)*100)+'%':'—';
   const sameRank=(a,b)=>a&&b&&a.w===b.w&&Math.round(rate(a)*100)===Math.round(rate(b)*100);
@@ -1151,7 +1146,7 @@ function setTeamOfficialOverviewFilter(key){
   if(window._lastLiveData)render(window._lastLiveData);
 }
 
-function buildTeamOfficialOverview(d){
+function buildTeamOfficialOverview(d,hasMvp=false){
   const viewer=_viewerInfo(d);
   // 팀전을 실제로 이끄는 사람은 단장·부단장이다. 이들을 빼면 대체 투입·승패
   // 정정 버튼이 **화면에 아예 뜨지 않아** 서버 권한만 있고 손이 없는 꼴이 된다.
@@ -1178,7 +1173,7 @@ function buildTeamOfficialOverview(d){
   </div>`:'';
   return `<section class="team-official-overview" aria-label="팀전 운영 현황">
     <div class="team-official-overview-head"><div><b>운영 현황</b><span>${esc(_viewerRoleText(viewer))}</span></div>
-      <button type="button" class="team-mvp-link" onclick="jumpToLiveSection('mvp')"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a5 5 0 0 0 5 5m11-6h4v1a5 5 0 0 1-5 5m-5 3v6m-4 1h8"/></svg>MVP</button>
+      ${hasMvp?`<button type="button" class="team-mvp-link" onclick="jumpToLiveSection('mvp')"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a5 5 0 0 0 5 5m11-6h4v1a5 5 0 0 1-5 5m-5 3v6m-4 1h8"/></svg>MVP</button>`:''}
     </div>
     <div class="team-official-overview-grid">${cards.map(card=>`<button type="button" class="team-official-overview-stat ${card.cls||''} ${_teamOfficialOverviewFilter===card.key?'active':''}" onclick="setTeamOfficialOverviewFilter('${card.key}')" aria-pressed="${_teamOfficialOverviewFilter===card.key?'true':'false'}" aria-label="${card.label} ${card.value}명 명단 보기"><b>${card.value}</b><span>${card.label}</span></button>`).join('')}</div>
     ${_officialPaceHtml(d)}
@@ -2568,14 +2563,12 @@ function buildTeamRosterCard(d){
   const withParty=!globalThis.VaultPlay;
   const sortBtn=(key,label)=>'<button type="button" class="team-roster-sort '+(_teamRosterSort===key?'active':'')+'" onclick="setTeamRosterSort(\''+key+'\')">'+label+'</button>';
   return '<details class="info-details primary" id="teamRoster" '+(_teamRosterOpen?'open':'')+' ontoggle="setTeamRosterOpen(this.open)">'
-    +'<summary>'+(showTeam?'팀 명단':'명단')+' · 제외'+(withParty?' · 뒷풀이':'')+'</summary>'
+    +'<summary>'+(showTeam?'팀 명단':'명단')+' · 제외 '+lateCount+'명'+(withParty?' · 뒷풀이 '+partyCount+'명':'')+'</summary>'
     +'<div class="info-body">'
       +'<section class="team-roster-card">'
-        +'<div class="team-roster-head"><b>'+(showTeam?'팀 명단':'참가자 명단')+'</b><span>제외 '+lateCount+'명'+(withParty?' · 뒷풀이 '+partyCount+'명':'')+'</span></div>'
-        +(withParty?'<div class="team-att-summary"><b>제외</b> · <b>뒷풀이</b> 확인</div>':'')
         +'<div class="team-roster-tools">'+sortBtn('name','가나다')+sortBtn('gender','성별')+sortBtn('late','제외')+sortBtn('role','역할')+sortBtn('level','급수')
-          // 갑자기 한 명 더 왔을 때 — 명단을 보는 그 자리에서 바로. 임원에게만.
-          +(canOperate&&(!_usesFixedTeams(d)||_teamQuickActive(d))?'<button type="button" class="team-roster-sort add" onclick="addTeamPlayer()">＋ 선수 추가</button>':'')
+          // 청홍전은 상단 운영 메뉴에서 추가한다. 자유대진은 명단에서만 추가할 수 있다.
+          +(canOperate&&!_usesFixedTeams(d)?'<button type="button" class="team-roster-sort add" onclick="addTeamPlayer()">＋ 선수 추가</button>':'')
         +'</div>'
         +'<div class="team-roster-columns '+(showTeam?'':'single')+'">'
           +(showTeam
@@ -2888,7 +2881,8 @@ function render(d){
   // 운영진의 두 가지 일이 승패 입력과 출결 확인이라, 그 둘을 위로 올립니다.
   const forOperator=_canOperateAttendance(d);
   const identity=buildViewerIdentity(d);
-  const overview=buildTeamOfficialOverview(d);
+  const mvp=buildMvpSpotlight(matches,d);
+  const overview=buildTeamOfficialOverview(d,!!mvp);
   const scoreboard=_usesFixedTeams(d)
     ? buildLiveScore(d,totalR,doneR)
     : '<div class="round-progress-strip" id="scoreBoard"><b>경기 '+doneR+'/'+totalR+'라운드</b><span>'
@@ -2900,7 +2894,7 @@ function render(d){
   // 임원에게는 뒷풀이가 세 번 나왔습니다 — 타일, 이 스포트라이트, 명단 요약.
   // 운영 현황이 떠 있는 사람에게는 타일(누르면 명단)로 충분하니 여기서는 뺍니다.
   // 운영 현황이 없는 참가자에게는 그대로 보여 줍니다.
-  const extras=buildMvpSpotlight(matches,d)+(overview?'':buildPartySpotlight(d));
+  const extras=mvp+(overview?'':buildPartySpotlight(d));
 
   // 성적 이야기(MVP·전적 순위)는 붙여 둡니다. 예전에는 전체 대진표가 둘 사이를
   // 갈라놓아 같은 내용을 두 번 보는 것처럼 느껴졌습니다.

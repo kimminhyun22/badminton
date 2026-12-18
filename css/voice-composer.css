@@ -294,15 +294,6 @@
   body #fieldBoard #fieldNext {background:#212125}
   body #fieldBoard #fieldNow {border:1px solid var(--accent)}
   body #fieldBoard>div>div:last-child {border-bottom:0}
-  body #officialQuickMenu #fieldOpen {
-    grid-column:1/-1;
-    justify-content:center;
-    font-size:16px;
-    font-weight:650;
-    min-height:46px;
-    border:1px solid var(--ui-line);
-    background:white;
-  }
   body #officialQuickMenu .voice-entry,body .team-official-overview-head #teamDeskEntry {display:contents}
   body:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand) :is(button,[role=button],summary) {scroll-margin-block:8px}
   body:has(#teamDeskOpen) :is(#teamRoster,#fullBracket,#mvpBoard) {scroll-margin-top:80px}

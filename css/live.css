@@ -230,20 +230,14 @@ body{
 .score-hero .section-kicker{position:relative;margin:0 0 10px;color:#bfdbfe;}
 .score-hero .section-kicker b{font-size:.74rem;}
 .score-lead.blue b{color:#93c5fd;}
-.mvp-card.live-mvp,.mvp-card.mvp-empty{margin-bottom:0;border-radius:22px;padding:15px 14px;
+.mvp-card.live-mvp{margin-bottom:0;border-radius:22px;padding:15px 14px;
   background:linear-gradient(135deg,#fbbf24 0%,#f59e0b 58%,#b45309 100%);
   box-shadow:0 18px 38px rgba(180,83,9,.26);}
-.mvp-card.mvp-empty{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.11);box-shadow:none;}
-.mvp-card.mvp-empty .mvp-label{color:#cbd5e1;text-shadow:none;}
-.mvp-card.mvp-empty .mvp-sub{color:#94a3b8;text-shadow:none;}
 .mvp-card.live-mvp .mvp-label{font-size:.72rem;letter-spacing:.8px;text-transform:uppercase;}
 .mvp-card.live-mvp .mvp-sub{font-size:.78rem;}
 .rank-box{background:rgba(255,255,255,.95);border:none;border-radius:18px;margin-bottom:0;}
 .rank-title{color:#0f172a;}
 .team-roster-card{border-radius:20px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);overflow:hidden;}
-.team-roster-head{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 10px;color:#e2e8f0;}
-.team-roster-head b{font-size:.9rem;font-weight:900;}
-.team-roster-head span{font-size:.7rem;color:#94a3b8;font-weight:800;}
 .team-roster-columns{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 10px 10px;}
 .team-roster-side{border-radius:16px;padding:11px 9px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.08);min-width:0;}
 .team-roster-side.blue{background:linear-gradient(180deg,rgba(59,130,246,.18),rgba(255,255,255,.07));}
@@ -320,18 +314,18 @@ body{
   background:var(--sur2);border:1px solid var(--bdr);color:var(--dim);box-shadow:none;
   margin:10px 0 0;border-radius:9px;
 }
-.mvp-card.live-mvp,.mvp-card.mvp-empty{
+.mvp-card.live-mvp{
   border-radius:18px;padding:16px;background:linear-gradient(135deg,#fff8ed,#fff);
   border:1px solid #f4d6a8;box-shadow:var(--shadow-md);color:var(--txt);
 }
 .mvp-card::after{display:none;}
-.mvp-card.live-mvp .mvp-label,.mvp-card.mvp-empty .mvp-label{
+.mvp-card.live-mvp .mvp-label{
   color:#9a650c;text-shadow:none;font-size:.72rem;letter-spacing:1.2px;
 }
 .mvp-chip{
   background:#fff;border:1px solid #f4d6a8;color:#8a5808;box-shadow:var(--shadow);
 }
-.mvp-sub,.mvp-card.live-mvp .mvp-sub,.mvp-card.mvp-empty .mvp-sub{
+.mvp-sub,.mvp-card.live-mvp .mvp-sub{
   color:var(--dim);text-shadow:none;margin-top:9px;
 }
 .current-panel,.next-panel,.info-details,.team-roster-card{
@@ -388,8 +382,6 @@ body{
 }
 .info-body{padding:0 12px 12px;}
 .team-roster-card{box-shadow:none;}
-.team-roster-head{color:var(--txt);border-bottom:1px solid var(--bdr);padding:13px 14px;}
-.team-roster-head span{color:var(--dim);}
 .team-roster-columns{padding:10px;}
 .team-roster-side{background:var(--sur2);border:1px solid var(--bdr);}
 .team-roster-side.blue{background:var(--bl-soft);border-color:var(--bl-softbdr);}
@@ -442,11 +434,11 @@ body{
 .next-item{padding:8px 9px;}
 .next-court{font-size:.68rem;}
 .next-names{font-size:.78rem;}
-.mvp-card.live-mvp,.mvp-card.mvp-empty{padding:13px 14px;}
-.mvp-card.live-mvp .mvp-label,.mvp-card.mvp-empty .mvp-label{margin-bottom:7px;}
+.mvp-card.live-mvp{padding:13px 14px;}
+.mvp-card.live-mvp .mvp-label{margin-bottom:7px;}
 .mvp-chip{font-size:.96rem;padding:5px 13px;}
 .mvp-chip.solo{font-size:1.18rem;padding:6px 18px;}
-.mvp-sub,.mvp-card.live-mvp .mvp-sub,.mvp-card.mvp-empty .mvp-sub{
+.mvp-sub,.mvp-card.live-mvp .mvp-sub{
   font-size:.72rem;line-height:1.5;
 }
 .team-roster-columns{grid-template-columns:1fr;gap:8px;padding:10px;}
@@ -517,9 +509,6 @@ body{max-width:680px;font-size:18px;line-height:1.55;}
 .next-panel .live-court{background:#fff8ed;border-color:#f4d6a8;color:#9a650c;}
 .next-panel .live-type{background:#fff8ed;border-color:#f4d6a8;color:#8a5808;}
 .team-roster-card{border-radius:22px;border-width:2px;}
-.team-roster-head{padding:15px 16px;gap:10px;align-items:flex-start;}
-.team-roster-head b{font-size:1.08rem;}
-.team-roster-head span{font-size:.82rem;line-height:1.45;text-align:right;}
 .team-roster-tools{display:flex;gap:6px;padding:10px 12px 0;flex-wrap:wrap;}
 .team-roster-sort{
   border:1.5px solid var(--bdr2);
@@ -632,7 +621,6 @@ body{max-width:680px;font-size:18px;line-height:1.55;}
   white-space:nowrap;
 }
 .team-member-party.on{background:#f59e0b;color:#fff;border-color:#f59e0b;}
-.team-att-summary{font-size:.82rem;font-weight:900;color:#166534;background:#dcfce7;border:1px solid #86efac;border-radius:12px;padding:8px 10px;margin:10px 12px 0;}
 .team-roster-close{
   width:100%;
   margin:0 12px 12px;
@@ -660,8 +648,6 @@ body{max-width:680px;font-size:18px;line-height:1.55;}
   .live-type{font-size:.78rem;padding:6px 9px;}
   .current-panel{padding:13px;}
   .next-panel{padding:13px;}
-  .team-roster-head{flex-direction:column;}
-  .team-roster-head span{text-align:left;}
   .team-roster-columns{grid-template-columns:1fr 1fr;gap:7px;padding:9px;}
   .team-roster-columns.single{grid-template-columns:1fr;}
   .team-roster-side{padding:9px 8px;}
@@ -747,7 +733,7 @@ body{
   box-shadow:none!important;
 }
 .live-dot{background:#e78a8a!important;}
-.mvp-card.live-mvp,.mvp-card.mvp-empty{
+.mvp-card.live-mvp{
   background:#fffaf2!important;
   border-color:#efd9b1!important;
   box-shadow:0 7px 18px rgba(45,55,75,.035)!important;
@@ -776,10 +762,6 @@ body{
   .score-num{font-size:3rem!important;}
   .live-player{font-size:1.12rem!important;}
   .live-court{font-size:1.08rem!important;}
-}.team-att-summary{
-  background:var(--green-soft)!important;
-  border-color:var(--green-bdr)!important;
-  color:var(--green-deep)!important;
 }
 .score-hero .section-kicker span:before{
   background:var(--green)!important;
@@ -1196,7 +1178,7 @@ body{
   border-color:var(--bdr)!important;
   font-weight:900!important;
 }
-.score-name,.viewer-identity-role,.viewer-identity-k,.team-roster-head span,.sub,.meta,.empty{
+.score-name,.viewer-identity-role,.viewer-identity-k,.sub,.meta,.empty{
   color:var(--dim)!important;
 }
 .live-court,.next-court{

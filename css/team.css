@@ -1510,6 +1510,10 @@ details.card:not([open]) .card-head{border-bottom:none;}
 .team-finished .round-now-badge,.team-finished .round-next-badge{display:none;}
 #teamMonitorTiming{flex:1 1 100%;font-size:13px;font-weight:700;color:var(--dim);}
 .team-monitor-tools{flex-wrap:wrap;}
+.team-finished #teamMonitorTools .sync-btn[aria-pressed]{display:none;}
+@media(max-width:768px){
+  #teamMonitorTools > .team-home-btn:not(#teamNewWorkoutBtn){display:none;}
+}
 .round-next-badge{font-size:12px;font-weight:700;color:#397558;}
 .team-monitoring:not(.team-management-open) .scoreboard{grid-template-columns:repeat(2,minmax(0,1fr));}
 .team-monitoring:not(.team-management-open) .sb-stats{display:none;}

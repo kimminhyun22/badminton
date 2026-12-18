@@ -3288,11 +3288,12 @@ html,body{overscroll-behavior-y:none;}
 .daily-pair-banner{background:#f7f9fc;border:1px solid var(--ad-hairline);color:var(--ad-mut);}
 
 .daily-live-control-strip[hidden]{display:none!important;}
-/* 상황판 운영 도구 — 임원 화면과 같은 3열 두 줄 */
-#dailyDashboardTools{margin-top:10px;}
+/* 코트 수와 점수는 위 설정에서만 바꾼다. */
+#dailyDashboardTools:not(:empty){margin-top:10px;}
 #dailyDashboardTools .daily-player-modes{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;
 }
+#dailyDashboardTools .daily-player-tool:only-child{grid-column:1/-1;}
 #dailyDashboardTools .daily-player-tool{width:100%;}
 
 /* 같은 팀임을 「+」로 못박습니다(운영자 2026-08-13 "파트너가 위아래인지 좌우인지

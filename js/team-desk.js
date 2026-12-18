@@ -339,6 +339,7 @@ function status(msg,error=false){
 function clear(msg=''){
   snapshot=null;choiceStamp=null;selectedBooking=null;
   preview.hidden=apply.hidden=true;
+  el('Expand').hidden=false;
   preview.textContent='';
   status(msg,!!msg);
 }
@@ -811,6 +812,8 @@ function review(manual=false,booking=null,requestedPair=null,compact=false){
     if(p.command.type==='team-official-substitute')apply.textContent=p.warning?'주의사항 확인 후 교체':'확인하고 교체';
     if(p.command.action==='add')apply.textContent=p.followGoal?'선수 등록 후 대진 보기':'확인하고 선수 등록';
     if(p.cover)apply.textContent='지각 적용 후 교체할 경기 보기';
+    // Rebuilding a displayed plan would silently reset the selected finish time.
+    el('Expand').hidden=p.command.type==='team-official-expand';
     preview.hidden=apply.hidden=false;
     if(trace?.response&&!trace.approved)clockEvent('preview');
     input.blur();
@@ -1068,7 +1071,7 @@ function refresh(){
     if(display){
       if(!el('Board')){
         const b=document.createElement('button');
-        b.type='button';b.id='teamDeskBoard';b.textContent='대진판 · 안내방송';
+        b.type='button';b.id='teamDeskBoard';b.textContent='대진판';
         b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-controls','clubPublicBoard');
         b.onclick=openBoard;head.append(b);
       }
@@ -1167,6 +1170,7 @@ input.oninput=()=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)follow=null;});
 el('Locks').oninput=()=>{follow=null;voice?.check();clear();};
 el('Expand').onclick=()=>{
+  if(el('Expand').hidden)return;
   follow=null;voice?.cancel();
   const op=operator();
   if(busy||!op||op.id!==owner)return;

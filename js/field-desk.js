@@ -151,7 +151,7 @@ const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
 let boardScope;
 const paEntry=document.createElement('button');
 paEntry.type='button';paEntry.hidden=true;
-paEntry.textContent='대진판 · 안내방송';
+paEntry.textContent='대진판';
 paEntry.setAttribute('aria-haspopup','dialog');
 paEntry.setAttribute('aria-controls','fieldBoard');
 if(paEntry.style)paEntry.style.cssText='width:100%;min-height:48px;font:650 16px system-ui;padding:10px;color:white;background:#242428;border:1px solid #ff983f;border-radius:12px';
