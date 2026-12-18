@@ -178,7 +178,7 @@
     if(!/^(?:[A-Z0-9]{6}|D[A-Z2-9]{7}|C[a-f0-9]{32})$/.test(gameId)||!viewer&&!/^C.{32}$/.test(gameId))return false;
     const rows=boardRows(board).filter(m=>!m.round||m.round===(board.round||board.active?.[0]?.round)).slice(0,8);
     if(!rows.length)return false;
-    const tag=JSON.stringify(rows.map(phraseKey));
+    const tag=board.fixture||JSON.stringify(rows.map(phraseKey));
     const prev=warming.get(gameId);
     if(prev?.tag===tag&&prev.until>Date.now())return prev.task;
     const entry={tag,until:Date.now()+300000};
@@ -187,12 +187,20 @@
     const post=async(method,data)=>{
       const response=await fetch('https://us-central1-kokmatch-23b31.cloudfunctions.net/'+method,{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data}),
-        signal:AbortSignal.timeout(105000),credentials:'omit',referrerPolicy:'no-referrer'});
+        keepalive:data.action==='prepare',signal:AbortSignal.timeout(105000),credentials:'omit',referrerPolicy:'no-referrer'});
       if(!response.ok)throw Error('warm');
       return (await response.json()).result;
     };
     const auth={gameId,...(viewer?{viewer}:{})};
     entry.task=(async()=>{
+      // Acknowledge only the private job. The server reads the committed
+      // lineup itself, even if this tab closes immediately after dispatch.
+      if(viewer&&Number.isSafeInteger(board.published)){
+        try{
+          const reply=await post('courtBroadcast',{...auth,action:'prepare',start:board.published});
+          if(reply?.queued===true)return true;
+        }catch{} // Keep direct preparation available during outages.
+      }
       // Legacy libraries contain spoken suffixes. Warm only the current
       // versioned renderer, including games published before this update.
       const missing=rows;

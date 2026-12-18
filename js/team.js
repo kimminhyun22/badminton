@@ -1,7 +1,7 @@
 /* ═══ APP VERSION ═══ */
 /* 코드 수정 시 이 값을 올리세요 (예: 1.0.1 → 1.1.0).
    푸터 버전 표시가 자동 갱신되고, 본문이 바뀌어 iOS PWA 캐시도 갱신됩니다. */
-const APP_VERSION = '1.10.850';
+const APP_VERSION = '1.10.851';
 
 /* ═══ GLOBALS ═══ */
 const LV_LABEL={7:'S',6:'S',5:'A',4:'B',3:'C',2:'D',1:'E',0:'E'};
@@ -4747,7 +4747,7 @@ async function startLiveBroadcast(){
   if(typeof _teamSyncLiveRsvp==='function')await _teamSyncLiveRsvp();
 }
 
-// 게시에 성공한 현재 라운드만 준비한다. 점수·시계·운영진 변경은 재요청하지 않는다.
+// 게시된 현재·이후 라운드의 코트와 선수 순서만 비교한다. 점수·시계·운영진 변경은 재요청하지 않는다.
 async function _teamWarmCourt(gameId,state){
   let job;
   try{
@@ -4764,13 +4764,14 @@ async function _teamWarmCourt(gameId,state){
       .map(p=>String(typeof p==='string'?p:p.n||p.name||'').trim().normalize());
     const viewer=names.find((n,i)=>n&&n.length<=80&&!/[\x00-\x1f<>@#?=&/]|[0-9a-f]{32}/i.test(n)&&names.lastIndexOf(n)===i&&names.indexOf(n)===i);
     if(!viewer)return;
-    const key=JSON.stringify([gameId,state.matchStartedAt,round,active.map(m=>[m.court,m.t1,m.t2])]);
+    const key=JSON.stringify([gameId,state.matchStartedAt,round,
+      matches.filter(m=>m.round>=round).map(m=>[m.round,m.court,m.t1,m.t2])]);
     const last=_teamWarmCourt.current;
     if(last?.key===key&&(!last.retryAt||Date.now()<last.retryAt))return;
     job=_teamWarmCourt.current={key,retried:last?.key===key};
     if(!globalThis.CourtCall?.warm)await import('./court-call.js?v='+APP_VERSION);
     if(job!==_teamWarmCourt.current||!_liveOn||gameId!==_liveId||state.matchStartedAt!==_liveMatchStartedAt)return;
-    if(await globalThis.CourtCall.warm({gameId,viewer},{round,active,next:[]}))return;
+    if(await globalThis.CourtCall.warm({gameId,viewer},{round,active,next:[],published:state.matchStartedAt,fixture:key}))return;
   }catch{/* 호명 준비 실패는 게시 결과에 영향을 주지 않는다. */}
   if(job&&!job.retried)job.retryAt=Date.now()+30000;
 }

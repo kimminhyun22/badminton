@@ -601,6 +601,7 @@ function build(){
     if(locked.length)proposed.note+='\n고정할 경기 '+locked.join(', ')+'번';
   }
   command.desk={start:op.start,rev};
+  if(goal)command.desk.autoTeam=!parse(line).team;
   if(command.type==='team-official-substitute')command.desk.outAbsent=proposed.excluded;
   const conflict=guard.check(d,command);
   if(conflict)bad(conflict);
