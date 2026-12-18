@@ -142,7 +142,7 @@ const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
   const courts=assigned.filter((c,i)=>assigned.findIndex(x=>court(c)===court(x))===i).sort((a,b)=>court(a)-court(b));
   return {key:JSON.stringify([checkinId,session.createdAt,session.rolloverAt,id,window.clubCheckin?.scope]),
     ready:!sample&&online()&&officialServerReady(),sample,ended:state.ended,choice:calls(state)[0],
-    courts,send:data=>sendPA(data,false,id)};
+    courts,send:data=>sendPA(data,false,id),lines:rows=>sendPA({rows},true,id)};
 });
 let boardScope;
 const paEntry=document.createElement('button');

@@ -346,7 +346,23 @@
     clear.onclick=close;host.addEventListener('close',close);
     host.addEventListener('close',()=>{if(!host.open)forget();});
     window.addEventListener('pagehide',()=>{close();forget();});
-    return {bar,setDuck,prepare,ready:choice=>loading&&
+    // A queued take may be behind unrelated courts. A remote cue is already
+    // warmed by the sender, so fetch just its missing takes from the same cache.
+    async function pullCue(choice,route,valid){
+      const token=revision,rows=speechRows(choice).filter(m=>!pack?.phrases.has(phraseKey(m)));
+      const matches=()=>valid()&&token===revision&&!manual&&host.open;
+      if(!rows.length||!route?.lines||!matches())return;
+      const groups=[];
+      for(let i=0;i<rows.length;i+=2)groups.push(rows.slice(i,i+2));
+      await Promise.all(groups.map(async group=>{
+        const refs=await references(group);
+        if(!matches())return;
+        const reply=await route.lines(refs);
+        if(matches())pack=extend(pack,reply,group);
+      }));
+    }
+    return {bar,setDuck,prepare,pullCue,missing:choice=>!manual&&
+        !speechRows(choice).every(m=>pack?.phrases.has(phraseKey(m))),ready:choice=>loading&&
         !speechRows(choice).every(m=>pack?.phrases.has(phraseKey(m)))?loading:null,remote(on){
         if(on)close();
         for(const b of [control,load]){b.hidden=on;b.style.display=on?'none':'';}
@@ -868,7 +884,12 @@
         signature=JSON.stringify(items.map(c=>c.phrase));
         choice=batch(items);
       }
-      if(choice&&!await controls.wait(choice,valid,Math.max(0,until-Date.now()-180))&&route?.lines)return signal('error');
+      if(choice&&route?.lines){
+        const validCue=()=>valid()&&Date.now()<until&&current.ready&&
+          JSON.stringify(matchCue(current.board,msg.rows)?.map(c=>c.phrase))===signature;
+        controls.pullCue(choice,route,validCue).catch(()=>{});
+        if(!await controls.wait(choice,validCue,Math.max(0,until-Date.now()-180),true))return signal('error');
+      }
       const fresh=()=>valid()&&current.ready&&(!signature||
         JSON.stringify(matchCue(current.board,msg.rows)?.map(c=>c.phrase))===signature);
       if(!fresh()||Date.now()>=until)return signal('error');
@@ -926,7 +947,7 @@
       active=null;
       if(item.timer)clearTimeout(item.timer);
       if(item.pending)clearTimeout(item.pending);
-      if(item.source){item.source.onended=null;try{item.source.stop();}catch{}}
+      if(item.source){item.source.onended=null;if(cancel||item.error)try{item.source.stop();}catch{}}
       if(item.ctx)item.ctx.close().catch(()=>{});
       if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
       if(item.player){item.player.onended=item.player.onerror=null;item.player.pause();if(item.url)URL.revokeObjectURL(item.url);}
@@ -999,9 +1020,9 @@
       if(!remote.fresh()||Date.now()>=remote.until||active)return remote.signal('error');
       playPA(kind,{buffer,ctx:remote.ctx,shared:true,remote});
     }
-    const wait=async(choice,valid,ms)=>{
+    const wait=async(choice,valid,ms,remote=false)=>{
       const deadline=Date.now()+ms;
-      while(music?.ready(choice)&&valid()){
+      while((remote?music?.missing(choice):music?.ready(choice))&&valid()){
         if(Date.now()>=deadline||!(choice.series||[choice]).every(c=>available.has(key(c)))&&!remotePanel?.receiver())return false;
         await new Promise(resolve=>setTimeout(resolve,100));
       }
@@ -1088,7 +1109,7 @@
     button.setAttribute('aria-pressed','false');
     try{window.speechSynthesis?.getVoices?.();}catch{}
     if(pa&&button.after){
-      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,wait,notice,pa:playPA,remote:music.remote,active:()=>!!active,owns:ctx=>ctx===active?.ctx,stop:()=>stop(),
+      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,wait,pullCue:music.pullCue,notice,pa:playPA,remote:music.remote,active:()=>!!active,owns:ctx=>ctx===active?.ctx,stop:()=>stop(),
         available:c=>(c.series||[c]).every(item=>available.has(key(item)))});
       pa.bind(remotePanel.command);
     }
@@ -1142,6 +1163,23 @@
     const open=dock.firstElementChild,now=dock.lastElementChild,stop=now.querySelector('button');
     const status=sheet.querySelector('small'),note=sheet.querySelector('p'),grid=sheet.querySelector('.pa-choices');
     let key,menuKey,target,job,timer,epoch=0,checking=false,sending=false,stopWanted=false;
+    // The broadcast lease is short. Wait for the same F2 cache as the receiver
+    // before dispatch, never extend the server deadline or replay a late cue.
+    const prepared=new Map();
+    async function prime(c,choice,valid){
+      const items=speechRows(choice),missing=items.filter(m=>!(prepared.get(phraseKey(m))>Date.now()));
+      const groups=[];
+      for(let i=0;i<missing.length;i+=2)groups.push(missing.slice(i,i+2));
+      await Promise.all(groups.map(async group=>{
+        const refs=await references(group);
+        if(!valid())return;
+        const answer=await c.lines(refs);
+        if(!valid())return;
+        extend(null,answer,group);
+        if(prepared.size>64)prepared.clear();
+        for(const m of group)prepared.set(phraseKey(m),Date.now()+120000);
+      }));
+    }
     const active=()=>sheet.open||!!job;
     const current=()=>{const c=read();return c&&c.key===key?c:null;};
     function invalidate(){
@@ -1234,25 +1272,28 @@
       const e=epoch,valid=()=>e===epoch&&current()?.ready&&!document.hidden;
       note.textContent='';
       if(!reserve){
-        job={title,session:s.session,seq:s.seq+1};
-        sheet.close();bar(title,'스피커 요청 중…');
+        job={title,session:s.session,seq:s.seq+1,preparing:!!choice};
+        sheet.close();bar(title,choice?'호명 준비 중…':'스피커 요청 중…');
       }else note.textContent='예약 확인 중…';
       let result;
+      const matches=()=>valid()&&(!choice||(kind==='court'?current().courts:[current().choice]).some(x=>cueKey(choice)===cueKey(x)));
       try{
         const rows=choice?await selectors(choice):[];
+        if(choice&&matches()&&c.lines)await prime(c,choice,matches);
         if(!valid())return sync();
         const fresh=current();
-        if(choice&&!((kind==='court'?fresh.courts:[fresh.choice]).some(x=>cueKey(choice)===cueKey(x)))){
+        if(!matches()){
           sending=false;stopWanted=false;show('대진이 바뀌었습니다. 다시 선택하세요.');return check();
         }
+        if(choice){job.preparing=false;bar(title,'스피커 요청 중…');}
         result=await fresh.send({action:'send',kind:choice?'call':kind,id:nonce(),session:s.session,after:s.seq,rows});
-      }catch{result={state:'unconfirmed'};}
+      }catch{result={state:e===epoch&&job?.preparing?'unavailable':'unconfirmed'};}
       if(!valid())return sync();
       sending=false;
       if(result.state==='playing'&&job){
         update({...job,state:'connected',phase:'playing',armed:result.armed},current());return;
       }
-      const messages={busy:'다른 임원이 방송을 변경했습니다.',error:'재생 실패 · 대진과 스피커를 확인하세요.',
+      const messages={unavailable:'호명을 준비하지 못했습니다. 대진과 연결을 확인하세요.',busy:'다른 임원이 방송을 변경했습니다.',error:'재생 실패 · 대진과 스피커를 확인하세요.',
         duplicate:'중복 방송을 건너뛰었습니다.',unconfirmed:'재생 여부를 확인 중입니다.',offline:'스피커 연결을 확인하세요.'};
       job=null;stopWanted=false;bar();target=null;
       if(sheet.open||messages[result.state]){
@@ -1263,6 +1304,7 @@
     }
     async function halt(){
       if(!job||job.stopping)return;
+      if(job.preparing)return reset();
       if(sending){stopWanted=true;bar(job.title,'중지 요청 중…');return;}
       const c=current();
       if(!c?.ready||document.hidden){bar(job.title,'연결 후 중지해 주세요');return;}
@@ -1282,9 +1324,10 @@
     }
     function sync(){
       const c=read();
-      if(key!==c?.key){reset();key=c?.key;}
+      if(key!==c?.key){reset();prepared.clear();key=c?.key;}
       dock.hidden=!c;
       if(!c)return;
+      if(!c.ready&&job?.preparing)reset();
       if(!c.ready&&(target||sending||checking)){invalidate();target=null;if(job){job.stopping=false;bar(job.title,'연결 확인 중…');}}
       if(sheet.open)menu(c);
       if(active()&&!target&&!checking&&!sending)schedule(0);
@@ -1295,7 +1338,7 @@
     sheet.onclose=()=>{if(!job&&!sheet.open&&!sending)invalidate();};
     window.addEventListener('pagehide',reset);
     document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){invalidate();target=null;if(job)job.stopping=false;}
+      if(document.hidden){if(job?.preparing)return reset();invalidate();target=null;if(job)job.stopping=false;}
       else{sync();check();}
     });
     return sync;
