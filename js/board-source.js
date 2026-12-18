@@ -233,6 +233,26 @@
     feed.addEventListener('auth_revoked',close);
     return close;
   }
+  // Audio is optional, never included in the 10-second board poll or bookmarks.
+  async function voices(key){
+    if(validKey(key)){
+      const client=await account();
+      return ownerCall({auth:client.auth,call:client.broadcast()},{action:'voices',key});
+    }
+    const row=bookmarks().find(x=>item(x).key===key);
+    if(!row)throw invalid();
+    const data={action:'voices',gameId:row.id,...(row.viewer?{viewer:row.viewer}:{})};
+    const body=await request('https://us-central1-kokmatch-23b31.cloudfunctions.net/courtBroadcast',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({data})});
+    if(!body?.result||!bookmarks().some(x=>x.id===row.id&&x.viewer===row.viewer&&x.gameDate===row.gameDate))throw unavailable();
+    return body.result;
+  }
+  async function openCode(code){
+    if(!/^[A-Za-z0-9]+$/.test(code)||!kind(normalize(code)))throw invalid();
+    const id=normalize(code);
+    const entry=bookmarks().find(x=>x.id===id);
+    return entry?item(entry):add(id);
+  }
   // Only resolve the match when the viewer explicitly pairs a speaker.
   async function receiver(key){
     if(validKey(key)){
@@ -244,5 +264,6 @@
     if(!row)throw invalid();
     return row.id;
   }
-  globalThis.boardSource=Object.freeze({list,view,watch,add,remove,signIn,signOut,receiver});
+  const practiceVoices=()=>request('./audio/voice-demo.json',{method:'GET'});
+  globalThis.boardSource=Object.freeze({practiceVoices,list,view,watch,add,remove,signIn,signOut,receiver,voices,openCode});
 })();

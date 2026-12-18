@@ -98,7 +98,7 @@
   function updateStatus(){
     const b=latest?.board;
     if(!dialog.open||!b)return;
-    const practice=!!standalone?.onStep;
+    const practice=!!standalone?.onStep||!!standalone?.soundCheck;
     const stale=document.hidden||!!failure||standalone?.connected===false||(!practice&&(navigator.onLine===false||Date.now()-updated>30000));
     const label=stale?'연결 확인 중':b.ended?'경기 완료':b.paused?'일시 정지':!b.operationStarted?'운동 준비 중':b.finishMode?'운동 마무리':'진행 중';
     status.textContent=failure||label+(practice?' · 가상 대진':' · '+new Date(updated).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 확인');
@@ -143,7 +143,10 @@
         const label=(m.round&&!commonRound?m.round+'R ':'')+(m.court?m.court+'코트':(i+1)+'번');
         row(next,label+(m.num?' · '+m.num+'번':'')+' '+state,m,m.restPass?'cb-hold':state==='준비'?'cb-ready':'');
       });
-      if(!queue.length)next.textContent=b.finishMode?'새로 배정할 경기가 없습니다.':'다음 대진을 기다리고 있습니다.';
+      if(!queue.length&&standalone?.soundCheck){
+        nextHeading.textContent='호명 연습';
+        next.textContent='전체 호명을 누르면 각 코트를 두 번씩 부릅니다. 다시 들을 때는 코트 번호를 누르세요.';
+      }else if(!queue.length)next.textContent=b.finishMode?'새로 배정할 경기가 없습니다.':'다음 대진을 기다리고 있습니다.';
     }
     updateStatus();
   }

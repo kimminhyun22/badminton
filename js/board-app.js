@@ -75,7 +75,7 @@
       if(!data?.board||data.operator||data.session)throw Error('회원용 대진 링크를 확인해 주세요.');
       const key=selected;
       display.show(data,{onClose:home,onRetry:retryView,
-        broadcast:src.receiver?{key,receive:()=>src.receiver(key),refresh:()=>{if(selected===key&&!reading)retryView();}}:null});
+        broadcast:src.receiver?{key,voices:src.voices?()=>src.voices(key):null,receive:()=>src.receiver(key),refresh:()=>{if(selected===key&&!reading)retryView();}}:null});
       failures=0;remember(selected);message();
       watchCurrent();
       if(!document.hidden)poll=setTimeout(retryView,dirty?80:every);
@@ -141,13 +141,14 @@
     if(activeOperation)return;
     stop();busy(action);
     const job=serial;
-    message(action==='add'?'경기 링크를 확인하고 있습니다.':'클럽 목록을 확인하고 있습니다.');
+    const opening=action==='add'||action==='openCode';
+    message(opening?'경기 링크를 확인하고 있습니다.':'클럽 목록을 확인하고 있습니다.');
     try{
       if(!src)throw Error('경기 연결을 불러오지 못했습니다. 인터넷 연결 후 페이지를 새로고침하세요.');
       // Sign-in must start within the original tap on Safari.
       const result=await src[action](arg);
       if(!pending(job))return;
-      if(action==='add'){
+      if(opening){
         el('gameLink').value='';
         choose(result.key);
       }else{
@@ -180,6 +181,24 @@
     }
     step();
   }
+  // A self-contained sound check. No session, stored club or officer token.
+  async function soundCheck(){
+    stop();
+    const job=++serial;
+    busy('load');message('3번 성우 호명을 준비하고 있습니다.');
+    try{
+      const data=await src.practiceVoices();
+      if(!pending(job))return;
+      const active=data.pack.phrases.map(({court,t1,t2})=>({court,t1,t2,round:1,callReady:true}));
+      if(active.length!==2)throw Error();
+      message('');
+      display.show({clubName:'호명 연습 · 가명',operator:false,board:{
+        courts:2,pointSystem:21,gamesPerPlayer:3,round:1,operationStarted:true,active,next:[]
+      }},{onClose:()=>list(),soundCheck:true,broadcast:{key:'voice-practice',voices:()=>data}});
+    }catch{
+      if(pending(job))message('연습용 음성을 불러오지 못했습니다. 연결을 확인해 주세요.',true,soundCheck);
+    }finally{if(pending(job))busy('');}
+  }
   el('addLink').onsubmit=e=>{
     e.preventDefault();
     const text=el('gameLink').value.trim();
@@ -204,7 +223,16 @@
   window.addEventListener('pagehide',stop);
   window.addEventListener('pageshow',e=>{if(e.persisted)list(true);});
   try{navigator.serviceWorker?.register('./sw.js').catch(()=>{});}catch{}
-  if(new URLSearchParams(location.search).get('practice')==='1'){
+  const params=new URLSearchParams(location.search);
+  if(params.has('id')&&src?.openCode){
+    const id=params.get('id');
+    const safe=!location.hash&&params.getAll('id').length===1&&[...params.keys()].every(k=>k==='id'||k==='v');
+    history.replaceState(null,'',location.pathname);
+    if(safe)change('openCode',id);
+    else message('회원용 경기 코드만 있는 링크로 열어 주세요.',true);
+  }else if(params.get('practice')==='voice'){
+    soundCheck();
+  }else if(params.get('practice')==='1'){
     history.replaceState(null,'',location.pathname);
     rehearsal();
   }else list(true);

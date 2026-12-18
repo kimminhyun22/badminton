@@ -59,8 +59,8 @@
     return {series,phrase:phrases.join('  ')};
   }
   // A private pack contains mono PCM clips. Decode as samples, never as URLs.
-  function pcm(s){
-    if(typeof s!=='string'||s.length>150000)throw Error('clip');
+  function pcm(s,limit=150000){
+    if(typeof s!=='string'||s.length>limit)throw Error('clip');
     const text=atob(s);
     const bytes=Uint8Array.from(text,c=>c.charCodeAt(0));
     const view=new DataView(bytes.buffer);
@@ -70,31 +70,40 @@
        view.getUint32(40,true)!==bytes.length-44||bytes.length%2||bytes.length<3000)throw Error('format');
     return bytes;
   }
+  const phraseKey=m=>JSON.stringify([Number(m.court||m.targetCourt)||0,
+    ...[...m.t1,...m.t2].map(n=>n.trim().normalize())]);
   function parsePack(data){
     if(data?.voice!=='F2'||data.version!==1||!data.players||!data.courts)throw Error('pack');
     const people=new Map(Object.entries(data.players).map(([n,s])=>[n.normalize('NFC'),pcm(s)]));
     if(!people.size||people.size>500)throw Error('size');
     const courts=new Map(Object.entries(data.courts).map(([n,s])=>[n,pcm(s)]));
     if(!courts.has('end'))throw Error('end');
-    return {people,courts};
+    const phrases=new Map();
+    if(Array.isArray(data.phrases))for(const row of data.phrases.slice(0,16)){
+      if(complete(row)&&row.court)phrases.set(phraseKey(row),pcm(row.clip,480000));
+    }
+    return {people,courts,phrases};
   }
   function mix(pack,m){
     if(!pack||!m)return;
     const rows=Array.isArray(m)?m:[m];
     const gap=seconds=>new Uint8Array(Math.round(14700*seconds)*2);
     const chunks=[];
-    let court;
+    let court,tail;
     for(const row of rows){
       if(!complete(row))return;
       court=pack.courts.get(String(row.court||(row.cueState==='free'&&row.targetCourt)));
       const names=[...row.t1,...row.t2].map(n=>pack.people.get(n.trim().normalize('NFC')));
       if(!court||!names.every(Boolean))return;
-      const group=[court,gap(.60),names[0],gap(.38),names[1],gap(.75),names[2],gap(.38),names[3]];
+      // Use the complete take only while all four names, order and court match.
+      const line=pack.phrases?.get(phraseKey(row));
+      const group=line?[line]:[court,gap(.60),names[0],gap(.38),names[1],gap(.75),names[2],gap(.38),names[3]];
+      tail=line&&rows.length===1?pack.courts.get('end'+row.court):null;
       if(chunks.length)chunks.push(gap(1.25));
       chunks.push(...group,gap(1.1),...group);
     }
     if(!court)return;
-    chunks.push(gap(.68),pack.courts.get('end'),gap(.22));
+    chunks.push(gap(.56),tail||pack.courts.get('end'),gap(.30));
     for(let i=0;i<chunks.length;i++)if(chunks[i][0]===82)chunks[i]=chunks[i].subarray(44);
     const header=court.slice(0,44),view=new DataView(header.buffer);
     const size=chunks.reduce((n,s)=>n+s.length,0);
@@ -122,23 +131,67 @@
     for(const b of [control,clear])b.style.cssText='font-size:14px;min-height:44px;padding:8px 13px;border:1px solid #56565e;background:#26262b;color:#ddd;border-radius:12px';
     hideClear(true);
     const packFile=document.createElement('input'),load=document.createElement('button');
-    let pack=null;
+    let pack=null,scope='',lineup='',manual=false,revision=0,attempts=0,retryAt=0,loading;
+    // A late download must never replace a selected file or a different match.
+    function forget(){
+      ++revision;scope=lineup='';manual=false;attempts=retryAt=0;loading=null;
+      resetPack();load.disabled=false;
+    }
+    function prepare(state){
+      const route=state?.broadcast;
+      const key=route?.voices?JSON.stringify([route.key,state.game]):'';
+      if(key!==scope){forget();scope=key;}
+      if(!key||manual||!host.open||document.hidden)return;
+      if(!state.ready||state.ended){
+        if(lineup||loading)forget();
+        return;
+      }
+      const games=[...(state.board?.active||[]),...(state.board?.next||[])];
+      const rows=games.filter(m=>complete(m)&&!m.restPass);
+      const names=Array.from(new Set(rows.flatMap(m=>[...m.t1,...m.t2]).map(n=>n.trim().normalize())));
+      const next=JSON.stringify(rows.map(phraseKey).sort());
+      if(!names.length){if(lineup)forget();return;}
+      if(next===lineup&&(loading||!retryAt||Date.now()<retryAt||attempts>=3))return;
+      if(pack&&next!==lineup&&rows.every(m=>pack.phrases.has(phraseKey(m)))){
+        ++revision;lineup=next;retryAt=0;loading=null;return;
+      }
+      if(next!==lineup){attempts=0;lineup=next;}
+      const token=++revision;
+      attempts++;retryAt=0;
+      const current=()=>revision===token&&host.open&&!manual;
+      if(!pack)load.textContent='호명 준비 중…';
+      loading=Promise.resolve().then(()=>current()?route.voices():null).then(result=>{
+        if(!current())return;
+        const candidate=result?.pack?parsePack(result.pack):null;
+        if(!candidate){resetPack();load.textContent='기기 음성';return;}
+        const visible=new Set(names);
+        for(const name of candidate.people.keys())if(!visible.has(name))candidate.people.delete(name);
+        if(!candidate.people.size){resetPack();load.textContent='기기 음성';return;}
+        pack=candidate;
+        load.textContent=pack.people.size===names.length?'3번 성우 · 자동':'3번 성우 · 일부 기기 음성';
+      }).catch(()=>{
+        if(!current())return;
+        retryAt=Date.now()+5000;
+        if(!pack)load.textContent='기기 음성';
+      }).finally(()=>{if(current())loading=null;});
+    }
     packFile.type='file';packFile.accept='.json,application/json';packFile.hidden=true;
     load.type='button';load.style.cssText=control.style.cssText;
     const resetPack=()=>{pack=null;load.textContent='호명 파일';packFile.value='';};
     resetPack();
-    load.onclick=()=>{if(pack)resetPack();else packFile.click();};
+    load.title='이 경기의 호명 음성을 자동으로 준비합니다. 직접 파일을 선택할 수도 있습니다.';
+    load.onclick=()=>{if(manual)forget();else packFile.click();};
     packFile.onchange=async()=>{
       const next=packFile.files?.[0];if(!next)return;
-      load.disabled=true;
+      const token=++revision;manual=true;loading=null;load.disabled=true;
       try{
         if(next.size>20000000)throw Error('size');
         const candidate=parsePack(JSON.parse(await next.text()));
-        if(!host.open||packFile.files?.[0]!==next)return;
+        if(revision!==token||!host.open||packFile.files?.[0]!==next)return;
         pack=candidate;
         load.textContent='3번 성우 · '+pack.people.size+'명 ×';
-      }catch{resetPack();load.textContent='호명 파일 다시 선택';}
-      finally{load.disabled=false;}
+      }catch{if(token===revision){forget();load.textContent='호명 파일 다시 선택';}}
+      finally{if(token===revision)load.disabled=false;}
     };
     bar.style.flexWrap='wrap';
     bar.append(control,clear,file,load,packFile);host.append(bar);
@@ -178,8 +231,9 @@
     };
     control.onclick=()=>{if(!track)file.click();else if(track.paused)play();else track.pause();};
     clear.onclick=close;host.addEventListener('close',close);
-    window.addEventListener('pagehide',()=>{close();resetPack();});
-    return {bar,setDuck,remote(on){
+    host.addEventListener('close',()=>{if(!host.open)forget();});
+    window.addEventListener('pagehide',()=>{close();forget();});
+    return {bar,setDuck,prepare,ready:()=>loading,remote(on){
         if(on)close();
         for(const b of [control,load]){b.hidden=on;b.style.display=on?'none':'';}
       },clip:m=>mix(pack,m),loaded:()=>!!pack,
@@ -439,6 +493,7 @@
         if(!valid())return;
         refresh(s);
         if(s.state==='local'&&!paired){
+          if(choice){await controls.wait();if(!valid())return;}
           hint('');
           if(choice&&!controls.available(choice))return tip('대진이 바뀌었습니다');
           return local(kind,choice);
@@ -579,6 +634,7 @@
         signature=JSON.stringify(items.map(c=>c.phrase));
         choice=batch(items);
       }
+      if(choice)await controls.wait();
       const fresh=()=>valid()&&current.ready&&(!signature||
         JSON.stringify(matchCue(current.board,msg.rows)?.map(c=>c.phrase))===signature);
       if(!fresh()||Date.now()>=until)return signal('error');
@@ -604,7 +660,7 @@
         reset();
         route=state.broadcast;
         if(route){
-          show(link,true);link.textContent=route.send?'스피커 연결':'이 기기로 방송';
+          show(link,!!(route.send||route.receive));link.textContent=route.send?'스피커 연결':'이 기기로 방송';
           if(route.send){
             statusCheck();
             schedule=setInterval(statusCheck,9000);
@@ -707,6 +763,10 @@
       if(!remote.fresh()||Date.now()>=remote.until||active)return remote.signal('error');
       playPA(kind,{buffer,ctx:remote.ctx,shared:true,remote});
     }
+    const wait=async()=>{
+      const task=music?.ready();
+      if(task)await Promise.race([task,new Promise(resolve=>setTimeout(resolve,1300))]);
+    };
     function toggle(choice,remote){
       const phrase=choice.phrase;
       const id=key(choice),replay=announced.has(id);
@@ -736,10 +796,11 @@
         if(!clip&&music?.loaded())status.textContent='파일에 없는 이름이나 코트 · 기기 음성 사용';
         voice.onend=()=>stop(item,false);
         voice.onerror=()=>{if(item===active){if(!replay)announced.delete(id);item.error=true;stop(item,false);if(!remote)fail();}};
-        if(remote){
-          // Safari permits a source in the context resumed by the pairing tap.
-          // Keep that context open across clips and across different officers.
-          const ctx=remote.ctx;
+        if(remote||clip){
+          // Resume on the tap and use one context for the chime and speech.
+          // A paired speaker keeps its own context across different officers.
+          const ctx=remote?.ctx||(item.ctx=new (window.AudioContext||window.webkitAudioContext)());
+          const resumed=remote?Promise.resolve():ctx.resume();
           item.timer=setTimeout(()=>stop(item),Math.max(35000,phrase.length*600));
           const playBuffer=(buffer,done)=>{
             const source=item.source=ctx.createBufferSource();
@@ -747,11 +808,11 @@
           };
           const play=async()=>{
             const [intro,main]=await Promise.all([replay?null:decode(ctx,'court-notice.wav'),
-              clip?clip.arrayBuffer().then(data=>ctx.decodeAudioData(data)):null]);
+              clip?clip.arrayBuffer().then(data=>ctx.decodeAudioData(data)):null,resumed]);
             if(active!==item)return;
-            if(!remote.fresh()||ctx.state!=='running'||Date.now()>=remote.until)return voice.onerror();
+            if(ctx.state!=='running'||(remote&&(!remote.fresh()||Date.now()>=remote.until)))return voice.onerror();
             const body=()=>{
-              if(active!==item||!remote.fresh())return stop(item);
+              if(active!==item||(remote&&!remote.fresh()))return stop(item);
               if(main)playBuffer(main,voice.onend);
               else{
                 if(intro)voice.text=phrase.replace(/^다음 경기, /,'');
@@ -760,7 +821,7 @@
               }
             };
             if(intro)playBuffer(intro,body);else body();
-            if(intro||main)remote.signal('playing');
+            if(intro||main)remote?.signal('playing');
           };
           play().catch(voice.onerror);
           return;
@@ -772,15 +833,6 @@
           if(item.pending)clearTimeout(item.pending);
           if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
           // The recorded intro already says “다음 경기를 안내해 드리겠습니다”.
-          if(clip){
-            try{
-              item.url=URL.createObjectURL(clip);
-              const player=item.player=new window.Audio(item.url);
-              player.onended=voice.onend;player.onerror=voice.onerror;
-              player.play()?.catch(voice.onerror);
-            }catch{voice.onerror();}
-            return;
-          }
           if(withNotice)voice.text=phrase.replace(/^다음 경기, /,'');
           try{synth.speak(voice);}catch{voice.onerror();}
         };
@@ -799,7 +851,7 @@
     button.setAttribute('aria-pressed','false');
     try{window.speechSynthesis?.getVoices?.();}catch{}
     if(pa&&button.after){
-      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,notice,pa:playPA,remote:music.remote,active:()=>!!active,stop:()=>stop(),
+      remotePanel=broadcastPanel(music.bar,button,pa,{toggle,wait,notice,pa:playPA,remote:music.remote,active:()=>!!active,stop:()=>stop(),
         available:c=>(c.series||[c]).every(item=>available.has(key(item)))});
       pa.bind(remotePanel.command);
     }
@@ -818,6 +870,7 @@
         pa?.update(state);
         available=new Set(choices.map(key));
         if(state)remotePanel?.update(state);
+        if(state)music?.prepare(state);
         if(active?.remote){
           if(!active.remote.fresh())stop();
         }else if(active?.children){

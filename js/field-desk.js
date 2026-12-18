@@ -150,7 +150,7 @@ function refresh(){
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
   const choices=calls(state,true);
   announcer?.check(choices,{board:state,
-    broadcast:!isSampleMode()&&officialServerCapable()?{key:[checkinId,session.createdAt,session.rolloverAt,owner,boardScope].join(':'),send:broadcast}:null,
+    broadcast:!isSampleMode()&&officialServerCapable()?{key:[checkinId,session.createdAt,session.rolloverAt,owner,boardScope].join(':'),send:broadcast,voices:()=>broadcast({action:'voices'})}:null,
     game:window.clubCheckin?.gameDate||session.gameDate||'',
     ready:online()&&!document.hidden,paused:!!session.event.paused,
     ended:!!state.ended,inPlay:!!live&&!!(state.active.length||state.next.length)});

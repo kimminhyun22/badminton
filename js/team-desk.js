@@ -960,7 +960,7 @@ function paintBoard(op){
   if(finished)view.board.next=[];
   window.clubBoardView.show(view,{
     connected,onClose:forgetBoard,
-    broadcast:!new URLSearchParams(location.search).has('sample')&&window.firebase?.functions?{key:id,send:broadcast}:null,
+    broadcast:!new URLSearchParams(location.search).has('sample')&&window.firebase?.functions?{key:id,send:broadcast,voices:()=>broadcast({action:'voices'})}:null,
     onVoice:voice&&!finished?()=>{
       if(boardOwner!==id||operator()?.id!==id||!connected||document.hidden||busy||dialog.open)return;
       // Keep the user gesture alive for iOS and stack the review above the board.
