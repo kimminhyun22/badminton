@@ -148,29 +148,37 @@ function plan(line,ctx){
   if(cmd.kind==='expand'){
     if(!expand||!ctx.d)bad('최신 팀전 링크에서 다시 열어 주세요.');
     if(cmd.goal&&cmd.goal!==Number(ctx.d.gamesPerPlayer))bad('이 대회의 목표는 1인 '+ctx.d.gamesPerPlayer+'게임입니다.');
-    const locked=ctx.locked||[],p=expand.plan(ctx.d,{locked});
-    const longer=p.end-p.last,minutes=longer*({15:9,21:12,25:15}[ctx.d.pointSystem]||15);
+    const locked=ctx.locked||[],compact=!!ctx.compact,p=expand.plan(ctx.d,{locked,compact});
+    const perRound={15:9,21:12,25:15}[ctx.d.pointSystem]||15;
+    const longer=p.end-p.last,minutes=longer*perRound;
     const extra=p.totals.filter(x=>x.after>p.goal);
     const lines=[matches.length+' → '+p.matches.length+'경기 · '+p.last+' → '+p.end+'라운드'+
       (longer?' · 약 '+minutes+'분 연장 필요':' · 라운드 연장 없음')];
+    const streaks=p.longRuns.map(x=>x.n+' '+x.from+'~'+x.to+'R');
+    lines.push(streaks.length?'3연속 이상 · '+streaks.join(', '):'3연속 출전 없음');
+    const alt=p.alternative;
+    const diff=alt&&Math.abs(alt.end-p.end)*perRound;
+    const switchLabel=alt&&((compact?'휴식 우선 보기 · 약 '+diff+'분 더':'시간 우선 보기 · 약 '+diff+'분 단축')+
+      (alt.longPlayers?' · 3연속 이상 '+alt.longPlayers+'명':' · 3연속 없음'));
+    if(alt)lines[0]=(compact?'시간 우선':'휴식 우선')+' · '+lines[0];
     const deficits=p.totals.filter(x=>x.before<p.goal);
     lines.push(...deficits.map(x=>x.n+' '+x.before+' → '+x.after+'게임 ('+
-      p.matches.filter(m=>!m.voided&&[...m.t1,...m.t2].includes(x.n)).sort((a,b)=>a.round-b.round).map(m=>m.num+'번').join(' · ')+')'));
-    lines.push(extra.length?'추가 출전 '+extra.map(x=>x.n+' '+x.after+'회').join(', '):'출전 대상 모두 같은 횟수입니다.');
+      p.matches.filter(m=>!m.voided&&[...m.t1,...m.t2].includes(x.n)).sort((a,b)=>a.round-b.round).map(m=>m.round+'R '+m.num+'번').join(' · ')+')'));
+    lines.push(extra.length?'추가 출전 '+extra.length+'명 · '+extra.map(x=>x.n+' '+x.after+'회').join(', '):'출전 대상 모두 같은 횟수입니다.');
     lines.push('현재 라운드·기록·시작한 경기 유지'+(p.reserved.length?' · 고정 '+p.reserved.join(', ')+'번':''));
     if(p.away.length)lines.push('제외 '+p.away.join(', ')+' · 해당 자리는 그대로입니다. 불참이 확정되면 먼저 교체하세요.');
     const risk=p.gaps.some(g=>g.risk);
     lines.push('변경 경기 최대 전력 차  합계 '+Math.max(...p.gaps.map(g=>g.raw)).toFixed(2)+' · 파트너 보정 '+Math.max(...p.gaps.map(g=>g.adj)).toFixed(2));
     if(risk)lines.push('주의 · 권장 전력 차를 넘는 경기가 있습니다.');
-    if(p.consecutive||p.repeats)lines.push('전체 연속 출전 '+p.consecutive+'회 · 파트너 반복 '+p.repeats+'회');
+    if(p.repeats)lines.push('파트너 반복 '+p.repeats+'회');
     for(const m of [...p.modified].sort((a,b)=>a.round-b.round||a.court-b.court)){
       const old=matches.find(o=>o.num===m.num);
       const diff=old?[...old.t1,...old.t2].map((n,i)=>n===[...m.t1,...m.t2][i]?'':n+'→'+[...m.t1,...m.t2][i]).filter(Boolean).join(' · '):'신규';
       lines.push(m.num+'번 '+m.round+'R '+m.court+'코트 · '+diff+'\n'+m.t1.join('·')+' 대 '+m.t2.join('·'));
     }
     lines.push('적용 후 한 번에 되돌릴 수 없습니다.'+(longer?' 종료 가능 시간을 확인하세요.':''));
-    return {title:'출전 대상 '+p.totals.length+'명 · 최소 '+p.goal+'게임',note:lines.join('\n'),warning:!!(longer||risk||p.away.length),
-      command:{type:'team-official-expand',expected:p.key,locked}};
+    return {title:'출전 대상 '+p.totals.length+'명 · 최소 '+p.goal+'게임',note:lines.join('\n'),warning:!!(longer||risk||p.away.length||streaks.length),switchLabel,
+      command:{type:'team-official-expand',expected:p.key,locked,compact}};
   }
   if(cmd.kind==='add'){
     if(people.some(p=>key(p.n)===key(cmd.person)))bad('이미 명단에 있는 선수입니다. 지각을 해제하려면 이름 뒤에 도착을 입력하세요.');
@@ -544,7 +552,7 @@ function teamAction(request,op){
   }
   preview.scrollIntoView?.({block:'nearest'});
 }
-function build(){
+function build(compact=false){
   const op=operator();
   if(!op||op.id!==owner||!dialog.open)bad('운영진과 경기를 다시 확인해 주세요.');
   if(navigator.onLine===false)bad('인터넷 연결을 확인해 주세요.');
@@ -584,7 +592,7 @@ function build(){
   }
   const suggestion=voice?.draft();
   const locked=[...new Set([...el('Locks').value.split(/[,\s]+/).filter(Boolean).map(Number),...(suggestion?.locks||[])])];
-  const proposed=plan(line,{...deskContext(op),locked});
+  const proposed=plan(line,{...deskContext(op),locked,compact});
   const command=proposed.command;
   if(suggestion?.cover&&proposed.command.type==='team-official-late'&&proposed.command.late){
     const into=player(people,suggestion.cover).n;
@@ -608,7 +616,7 @@ function build(){
   return {owner,line,entered:input.value,plan:proposed};
 }
 function valid(last){
-  try{return !!last&&last===snapshot&&JSON.stringify(last)===JSON.stringify(build());}
+  try{return !!last&&last===snapshot&&JSON.stringify(last)===JSON.stringify(build(last.plan.command.compact));}
   catch(_){return false;}
 }
 // Only hand-written requests can open a menu. Links, GPT replies and
@@ -707,7 +715,7 @@ window.teamDeskRegistration={level:entryLevel,after(cmd,actorKey){
   return true;
 }};
 
-function review(manual=false,booking=null,requestedPair=null){
+function review(manual=false,booking=null,requestedPair=null,compact=false){
   if(busy)return;
   if(voice?.listening()){voice.reveal();return;}
   if(manual)input.blur();
@@ -766,7 +774,7 @@ function review(manual=false,booking=null,requestedPair=null){
     if(voice?.offerText())return;
   }
   try{
-    snapshot=build();
+    snapshot=build(compact);
     const p=snapshot.plan;
     const automatic=requestedPair&&p.command.type==='team-official-reserve';
     if(!selectedBooking&&!fromLink&&!/^https?:/i.test(snapshot.entered.trim())){
@@ -781,6 +789,21 @@ function review(manual=false,booking=null,requestedPair=null){
       else voice?.forget();
     }else voice?.forget();
     preview.textContent=[p.place,p.title,automatic?'상대 추천 · '+p.command.names.filter(n=>!requestedPair.includes(n)).join(' · '):'',p.note,p.command.action==='add'?'이름 철자와 급수를 확인하세요.':''].filter(Boolean).join('\n');
+    if(p.switchLabel){
+      const prior=snapshot;
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=p.switchLabel;
+      button.onclick=()=>{
+        if(busy||snapshot!==prior)return;
+        if(!valid(prior))return clear('대진이 바뀌었습니다. 다시 확인하세요.');
+        followReadyAt=Date.now()+750;
+        review(false,null,null,!prior.plan.command.compact);
+      };
+      const text=preview.textContent.split('\n');
+      preview.textContent=text.slice(0,4).join('\n');
+      preview.append(button,text.slice(4).join('\n'));
+    }
     preview.classList.toggle('warn',!!p.warning);
     apply.classList.toggle('warn',!!p.warning);
     apply.textContent=selectedBooking?'확인하고 예약 취소':p.command.type==='team-official-expand'?'확인하고 대진 적용':p.warning?'주의사항 확인 후 교체':'확인하고 적용';
@@ -1113,7 +1136,9 @@ function refresh(){
       followReadyAt=Date.now()+750;
       review();
       if(snapshot){
-        preview.textContent=n+' 등록 완료 · 대진 변경안\n'+preview.textContent;
+        const headline=n+' 등록 완료 · 대진 변경안\n';
+        if(snapshot.plan.switchLabel&&preview.prepend)preview.prepend(headline);
+        else preview.textContent=headline+preview.textContent;
         status('다른 선수를 더 등록하려면 아래에 입력하세요.');
       }else status(n+' 등록 완료 · 대진 미적용\n'+el('Status').textContent,true);
     }
