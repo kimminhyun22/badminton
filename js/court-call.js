@@ -33,8 +33,9 @@
     const rows=b.next||[],active=b.active||[];
     const current=active.filter(m=>m.callReady&&!m.restPass&&complete(m));
     const order=items=>items.sort((a,b)=>a.m.court-b.m.court);
-    // A round handoff remains callable even after a long wait for a missing player.
-    if(!practice&&!active.some(m=>m.done)&&(b.roundOpenedAt||b.round===1||!rows.length)&&
+    // A round is current even when all previous courts were voided, so
+    // there need not be a win timestamp. Never jump over an unplayed round.
+    if(!practice&&!active.some(m=>m.done)&&(b.round>0||b.roundOpenedAt||!rows.length)&&
        active.some(m=>typeof m.callReady==='boolean')){
       return order(current.map(m=>({m,phrase:line(m)})));
     }
@@ -118,6 +119,11 @@
     const header=court.slice(0,44),view=new DataView(header.buffer);
     view.setUint32(4,size+36,true);view.setUint32(40,size,true);
     return new Blob([header,...chunks],{type:'audio/wav'});
+  }
+  function nextRoundRows(b){
+    if(!b?.round)return [];
+    return (b.next||[]).filter(m=>m.round>b.round&&m.court&&complete(m)&&!m.restPass)
+      .map(m=>spoken(m)).sort((a,b)=>a.court-b.court);
   }
   // Board queue ranks are absolute. Never present a predicted court as free.
   function boardRows(b){
@@ -234,7 +240,8 @@
       const rows=boardRows(state.board);
       const names=new Set(rows.flatMap(m=>[...m.t1,...m.t2]).map(n=>n.trim().normalize()));
       const wanted=new Set(rows.map(phraseKey));
-      const next=JSON.stringify([...wanted].sort());
+      const upcoming=nextRoundRows(state.board);
+      const next=JSON.stringify([state.board?.round||0,...[...wanted].sort()]);
       if(!names.size){if(lineup)forget();return;}
       if(next===lineup&&(loading||!retryAt||Date.now()<retryAt||attempts>=3))return;
       if(next!==lineup){attempts=0;lineup=next;}
@@ -254,11 +261,22 @@
       };
       trim(pack);
       const display=()=>{
+        if(upcoming.length&&rows.every(exact)){
+          load.textContent='3번 성우 · '+upcoming[0].round+'라운드 준비 완료';
+          return;
+        }
         load.textContent=rows.every(covers)?'3번 성우 · 자동':
           rows.some(covers)?'3번 성우 · 일부 기기 음성':'기기 음성';
       };
       if(rows.every(exact)){loading=null;display();return;}
-      load.textContent='3번 성우 준비 중…';
+      const progress=()=>{
+        if(!activeKeys.size||![...activeKeys].every(k=>pack?.phrases.has(k))){
+          load.textContent='3번 성우 준비 중…';
+        }else if(upcoming.length){
+          load.textContent='현재 호명 가능 · '+upcoming[0].round+'라운드 준비 중';
+        }else load.textContent='3번 성우 · 현재 코트 준비됨';
+      };
+      progress();
       loading=Promise.resolve().then(async()=>{
         if(!current())return;
         // Published games use a current full take even if an earlier
@@ -303,9 +321,7 @@
             const remaining=group.filter(m=>!exact(m));
             if(remaining.length)await fill(remaining);
             if(current()&&rows.every(covers))display();
-            else if(current()&&activeKeys.size&&[...activeKeys].every(k=>pack?.phrases.has(k))){
-              load.textContent='3번 성우 · 현재 코트 준비됨';
-            }
+            else if(current())progress();
           }
         }
         if(current())display();
@@ -830,7 +846,8 @@
       const keys=rows.map(phraseKey);
       const wanted=current.board?.round?team(current.board,m=>m.ready&&!m.restPass):[];
       const all=wanted.length>1?speechRows(batch(wanted)):[];
-      const stamp=JSON.stringify([keys,audioKey(all)]);
+      const upcoming=nextRoundRows(current.board);
+      const stamp=JSON.stringify([keys,audioKey(all),audioKey(upcoming)]);
       if(u.stamp===stamp)return;
       u.stamp=stamp;
       const revision=u.revision=(u.revision||0)+1;
@@ -847,6 +864,9 @@
         }catch{} // Validated WAV is still available for the ordinary decode path.
       };
       if(running&&all.length&&all.every(controls.exact))preload(all);
+      // Mix the next entire round ahead of the handoff, including courts
+      // whose players are still busy. Playback still requires live eligibility.
+      if(running&&upcoming.length>1&&upcoming.every(controls.exact))preload(upcoming);
       for(const m of rows)preload([m]);
       u.buffers=cache;
       const report=async()=>{
@@ -1260,6 +1280,9 @@
     async function inspect(s,c){
       if(s?.state!=='connected'||!Array.isArray(s.clips))return;
       const keys=new Set([c.choice,...c.courts].filter(Boolean).flatMap(x=>speechRows(x).map(phraseKey)));
+      // A phone may keep the menu open while the last result arrives.
+      // Prepare only identifiers here. Never add future matches to the menu.
+      for(const m of nextRoundRows(c.board))keys.add(phraseKey(m));
       const have=new Set(s.clips),ready=new Set();
       await Promise.all([...keys].map(async k=>{
         if(have.has(await clipId(s.session,k)))ready.add(k);
@@ -1453,8 +1476,10 @@
       if(!c)return;
       if(!c.ready&&job?.preparing)reset();
       if(!c.ready&&(target||sending||checking)){invalidate();target=null;if(job){job.stopping=false;bar(job.title,'연결 확인 중…');}}
+      const before=menuKey;
       if(sheet.open)menu(c);
-      if(active()&&!target&&!checking&&!sending)schedule(0);
+      const changed=sheet.open&&before!==menuKey&&target?.readyKeys&&c.choice&&!instant(target,c.choice);
+      if(active()&&(!target||changed)&&!checking&&!sending)schedule(0);
     }
     open.onclick=()=>{reset();show();check();};
     stop.onclick=halt;

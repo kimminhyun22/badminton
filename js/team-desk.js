@@ -969,7 +969,7 @@ const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
   const courts=[...new Map([...lines,...active].map(c=>[c.m.court,c])).values()].sort((a,b)=>a.m.court-b.m.court);
   const ownerNow=()=>el('Board')&&globalThis.VaultPlay?.scope===scope?op.id:'';
   return {key:JSON.stringify([op.id,scope]),ready:!sample&&connected,sample,team:true,ended,
-    choice:CourtCall.batch(lines),courts,send:data=>sendPA(data,false,ownerNow),
+    board:b,choice:CourtCall.batch(lines),courts,send:data=>sendPA(data,false,ownerNow),
     lines:rows=>sendPA({rows},true,ownerNow)};
 });
 function paintBoard(op){
