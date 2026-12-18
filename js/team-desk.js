@@ -3,6 +3,7 @@
 'use strict';
 const expand=typeof module==='object'&&module.exports?require('../functions/team-expand'):window.TeamExpand;
 const reserve=typeof module==='object'&&module.exports?require('../functions/team-reserve'):window.TeamReserve;
+const field=typeof module==='object'&&module.exports?require('../functions/team-field-substitution'):window.TeamFieldSubstitution;
 const guard=typeof module==='object'&&module.exports?require('../functions/team-desk-guard'):window.TeamDeskGuard;
 const bad=msg=>{throw Error(msg);};
 const key=s=>String(s||'').normalize('NFC').replace(/\s+/g,'').toLowerCase();
@@ -25,8 +26,8 @@ function parse(value){
   if((m=match(name+' (?:(청|홍)(?: *팀)? )?(남|여)(?:성)? (?:(20대|30대|40대|50대|60대[+]?) )?([sSaAbBcCdDeE]|초심)(?:조|급)? (?:추가|신규 등록|등록)')))
     return {kind:'add',person:m[1],team:m[2]?(m[2]==='청'?'blue':'red'):'',gender:m[3]==='남'?'M':'F',
       ...(m[4]?{ageGroup:m[4]==='60대'?'60대+':m[4]}:{}),grade:m[5]==='초심'?'E':m[5].toUpperCase()};
-  if(line.includes('예약'))bad('청팀 두 명과 홍팀 두 명을 편별로 지정하거나 경기 번호와 교체할 두 사람을 입력하세요.');
-  bad('아래 예시처럼 한 줄로 입력하세요. 코트 번호 대신 경기 번호를 써 주세요.');
+  if(line.includes('예약'))bad('같은 편 두 명 또는 청팀 두 명 대 홍팀 두 명을 지정하세요.');
+  bad('한 줄로 입력하세요. 예) 2코트 청승, 마루 가람 교체, 마루 가람 예약');
 }
 function invitation(origin,id,start,rev=0){
   if(!/^[A-Z0-9]{6}$/.test(id)||!Number.isSafeInteger(start)||start<=0)bad('경기 정보를 다시 확인하세요.');
@@ -80,6 +81,53 @@ function askLineup(text,ctx){
 }
 function changes(people,matches,late){
   return people.filter(p=>late(p.n)).map(p=>({name:p.n,games:openGames(matches,p.n)}));
+}
+// A two-name request describes a pair, never a change of team. Complete
+// the doubles fixture locally, then use the normal four-name server command.
+function partnerLine(d,names){
+  if(!expand?.inspect||!reserve?.plan||!field?.assess)bad('최신 팀전 링크에서 다시 열어 주세요.');
+  const {players,rows,active,last,current,courts}=expand.inspect(d,{reservation:true});
+  const team=names.map(n=>players.get(n));
+  if(team.length!==2||new Set(names).size!==2||team.some(p=>!p))bad('오늘 출전하는 두 선수를 확인하세요.');
+  const away=team.find(p=>p.out||p.p.registrationCancelled);
+  if(away)bad(away.n+' 님은 제외 상태입니다. 도착 또는 복귀 후 예약하세요.');
+  if(team[0].i!==team[1].i)bad('두 선수가 서로 다른 팀입니다. 같은 편 두 명 또는 청팀 두 명 대 홍팀 두 명을 지정하세요.');
+  const existing=rows.find(m=>!m.voided&&!m.win&&[m.t1,m.t2].some(side=>names.every(n=>side.includes(n))));
+  if(existing)bad('두 선수는 이미 '+existing.num+'번 경기에서 같은 편입니다. 한 판 더 하려면 상대 두 명까지 지정하세요.');
+  const pool=active.filter(p=>p.i!==team[0].i&&!p.special&&!p.p.registrationCancelled);
+  const member=n=>players.get(n).p;
+  const tail=rows.filter(m=>m.round===last);
+  const fits=last>current&&Math.max(...tail.map(m=>m.court))<courts&&
+    !tail.some(m=>m.win||m.startAt||m.winAt||m.voided)&&!team.some(p=>p.games.includes(last));
+  const keyOf=(a,b)=>JSON.stringify([a,b].sort());
+  const repeats=new Set(),opponents=new Map();
+  for(const m of rows)if(!m.voided){
+    for(const side of [m.t1,m.t2])repeats.add(keyOf(...side));
+    for(const n of names){
+      const other=m.t1.includes(n)?m.t2:m.t2.includes(n)?m.t1:[];
+      for(const x of other)opponents.set(x,(opponents.get(x)||0)+1);
+    }
+  }
+  let best;
+  for(let i=0;i<pool.length;i++)for(let j=i+1;j<pool.length;j++){
+    const a=pool[i],b=pool[j],other=[a.n,b.n];
+    const t1=team[0].i===0?names:other,t2=team[0].i===0?other:names;
+    const score=field.assess({t1,t2},t1[0],member(t1[0]),member,expand.rating);
+    if(!score.ratingsKnown)continue;
+    const append=fits&&![a,b].some(x=>x.games.includes(last));
+    const previous=append?last-1:last;
+    // Apply the published close band first. Among comparable opponents
+    // favor fewer appearances, fewer back-to-back games and new pairings.
+    const rank=[Number(!score.allowed),Math.max(1,Math.ceil((score.adjustedGap-1e-9)/.2)),
+      Math.max(a.games.length,b.games.length),a.games.length+b.games.length,
+      [...team,a,b].filter(p=>p.games.includes(previous)).length,Number(!append),
+      score.adjustedGap,score.rawGap,Number(repeats.has(keyOf(...other))),
+      (opponents.get(a.n)||0)+(opponents.get(b.n)||0)];
+    const first=best?rank.findIndex((v,k)=>v!==best.rank[k]):-1;
+    if(!best||first>=0&&rank[first]<best.rank[first])best={rank,t1,t2};
+  }
+  if(!best)bad('자동으로 추천할 상대 두 명이 부족합니다. 청팀 두 명 대 홍팀 두 명으로 직접 지정하세요.');
+  return best.t1.join(' ')+' 대 '+best.t2.join(' ')+' 예약';
 }
 function plan(line,ctx){
   const cmd=parse(line),{people,matches,rounds,late,options,started,label}=ctx;
@@ -195,7 +243,7 @@ function boardData(d,round,late){
     pointSystem:d.pointSystem,gamesPerPlayer:d.gamesPerPlayer,
     completed:matches.filter(m=>m.done).length,operationStarted:true,paused:!!d.paused,ended:!round}};
 }
-if(typeof module==='object'&&module.exports){module.exports={parse,plan,readDraft,invitation,changes,boardData,askLineup};return;}
+if(typeof module==='object'&&module.exports){module.exports={parse,plan,partnerLine,readDraft,invitation,changes,boardData,askLineup};return;}
 
 const el=s=>document.getElementById('teamDesk'+s);
 const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
@@ -375,8 +423,26 @@ function teamAction(request,op){
   const list=[];
   const active=op.d.matches.filter(m=>Number(m.round)===current&&!m.win&&!m.voided&&
     !m.waiting&&!['waiting','queued','pending','finished','void','대기','종료'].includes(m.status));
+  if(action==='partner'){
+    const line=partnerLine(op.d,names);
+    voice?.cancel();
+    input.value=line;
+    return review(false,null,names);
+  }
   if(action==='swap'||action==='status'){
-    const {out,incoming,match}=window.VoiceIntents.playerTarget(active,request);
+    let games=active;
+    if(action==='swap'&&(request.matchNum||request.nextRound)){
+      const ctx=deskContext(op);
+      games=ctx.matches.filter(m=>!m.voided&&!m.win&&(request.matchNum?
+        Number(m.num)===request.matchNum:Number(m.round)===ctx.rounds[1]));
+      if(!games.length)bad('교체할 수 있는 경기 번호와 라운드를 확인하세요.');
+    }
+    if(action==='swap'&&names.length===2){
+      const slots=names.map(n=>games.find(m=>[...m.t1,...m.t2].includes(n)));
+      if(slots.every(Boolean))bad(slots[0]===slots[1]?'두 선수 모두 이미 이 경기에 있습니다. 다른 교체 선수를 지정하세요.':
+        '두 선수 모두 같은 라운드에 출전합니다. 이 라운드에 배정되지 않은 선수를 지정하세요.');
+    }
+    const {out,incoming,match}=window.VoiceIntents.playerTarget(games,request);
     if(action==='status'){
       const absent=!!_lateOn(out);
       for(const [state,value] of absent?[['wait','복귀']]:[['rest','휴식'],['done','조퇴']]){
@@ -384,18 +450,23 @@ function teamAction(request,op){
       }
       if(!list.length)bad(absent?'이미 제외된 선수입니다. 복귀할 수 있어요.':'이미 출전 가능한 선수입니다.');
     }else{
+      if(incoming&&!request.mutual&&_lateOn(incoming))bad(incoming+' 님은 제외 상태입니다. 도착 또는 복귀 후 교체하세요.');
+      const ctx=deskContext(op);
       if(!match){
-        if(!incoming)bad('진행 중인 경기가 없습니다. 교체할 경기 번호를 확인하세요.');
-        for(const m of openGames(op.d.matches,out)){
-          const line=m.num+'번 '+out+' 대신 '+incoming+' 교체';
+        if(request.matchNum||request.nextRound||!incoming)bad('해당 경기의 교체 대상이 없습니다. 경기 번호와 선수 이름을 확인하세요.');
+        const directions=request.mutual?[[out,incoming],[incoming,out]]:[[out,incoming]];
+        for(const [from,to] of directions)for(const m of openGames(ctx.matches,from)){
+          const line=m.num+'번 '+from+' 대신 '+to+' 교체';
           try{
-            const p=plan(line,deskContext(op));
+            const p=plan(line,ctx);
             if(!guard.check(op.d,{...p.command,desk:{start:op.start,rev:sourceRev}}))
-              list.push({label:p.place+' · '+p.title,line,incoming});
+              list.push({label:p.place+' · '+p.title,line,incoming:to,matchNum:m.num});
           }catch{/* Not an eligible substitute for this game. */}
         }
+        list.sort((a,b)=>a.matchNum-b.matchNum);
       }else{
-        for(const c of deskContext(op).options(match,out)){
+        if(incoming&&_lateOn(incoming))bad(incoming+' 님은 제외 상태입니다. 도착 또는 복귀 후 교체하세요.');
+        for(const c of ctx.options(match,out)){
           if(incoming&&c.name!==incoming||_lateOn(c.name)||op.people.filter(p=>p.n===c.name).length!==1)continue;
           list.push({label:c.name+(c.crossTeam?' · 상대 팀':''),line:match.num+'번 '+out+' 대신 '+c.name+' 교체',incoming:c.name});
         }
@@ -439,7 +510,7 @@ function teamAction(request,op){
     action==='status'?'변경할 상태를 입력하거나 선택하세요.':action==='finish'?'어느 팀이 이겼나요?':'취소할 예약 한 건을 선택하세요.';
   for(const [index,item] of list.entries()){
     const b=document.createElement('button');
-    b.type='button';b.textContent=(action==='unbook'||player?(index+1)+'. ':'')+item.label;b.onclick=()=>choose(item);
+    b.type='button';b.textContent=(action==='unbook'||player&&!item.matchNum?(index+1)+'. ':'')+item.label;b.onclick=()=>choose(item);
     preview.append(b);
   }
   preview.scrollIntoView?.({block:'nearest'});
@@ -508,10 +579,16 @@ function valid(last){
   try{return !!last&&last===snapshot&&JSON.stringify(last)===JSON.stringify(build());}
   catch(_){return false;}
 }
-function review(manual=false,booking=null){
+function review(manual=false,booking=null,requestedPair=null){
   if(busy)return;
   if(voice?.listening()){voice.reveal();return;}
   if(manual)input.blur();
+  // Repeated Enter on a resolved sentence must not start a second GPT call.
+  if(manual&&snapshot&&input.value===snapshot.entered){
+    if(!valid(snapshot))return clear('대진 또는 선수 상태가 바뀌었습니다. 내용을 다시 확인해 주세요.');
+    apply.scrollIntoView({block:'nearest'});
+    return;
+  }
   if(manual&&timed){clockEvent('start');clockEvent('submitted');}
   clear();
   if(booking)selectedBooking=booking;
@@ -559,6 +636,7 @@ function review(manual=false,booking=null){
   try{
     snapshot=build();
     const p=snapshot.plan;
+    const automatic=requestedPair&&p.command.type==='team-official-reserve';
     if(!selectedBooking&&!fromLink&&!/^https?:/i.test(snapshot.entered.trim())){
       const cmd=parse(snapshot.line);
       if(cmd.kind==='sub')voice?.remember('swap',[p.command.outName,p.command.inName],cmd.num);
@@ -570,10 +648,12 @@ function review(manual=false,booking=null){
       else if(cmd.kind==='reserve')voice?.remember('reserve',cmd.names);
       else voice?.forget();
     }else voice?.forget();
-    preview.textContent=[p.place,p.title,p.note,p.command.action==='add'?'이름 철자와 급수를 확인하세요.':''].filter(Boolean).join('\n');
+    preview.textContent=[p.place,p.title,automatic?'상대 추천 · '+p.command.names.filter(n=>!requestedPair.includes(n)).join(' · '):'',p.note,p.command.action==='add'?'이름 철자와 급수를 확인하세요.':''].filter(Boolean).join('\n');
     preview.classList.toggle('warn',!!p.warning);
     apply.classList.toggle('warn',!!p.warning);
     apply.textContent=selectedBooking?'확인하고 예약 취소':p.command.type==='team-official-expand'?'확인하고 대진 적용':p.warning?'주의사항 확인 후 교체':'확인하고 적용';
+    if(p.command.type==='team-official-reserve')apply.textContent='확인하고 1경기 예약';
+    if(p.command.type==='team-official-substitute')apply.textContent=p.warning?'주의사항 확인 후 교체':'확인하고 교체';
     if(p.cover)apply.textContent='지각 적용 후 교체할 경기 보기';
     preview.hidden=apply.hidden=false;
     if(trace?.response&&!trace.approved)clockEvent('preview');
@@ -713,6 +793,7 @@ function open(op,draft){
   linkedDesk=!!draft;
   if(!draft){
     sourceRev=guard.revision(op.d);
+    input.placeholder='예) 마루 가람 예약 · 2코트 청승';
     if(voice)voice.setWriting(true,true);
     else {dialog.querySelector('[data-voice-editor]').hidden=false;input.focus();}
     return;

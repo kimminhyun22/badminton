@@ -23,12 +23,10 @@ function taskFor(text,mode,roster){
   if(/누구|누가|어느|어디|몇|얼마|알려|보여|현황|상황|스코어|점수|전적|최다출전|최소출전|가장적게|제일적게|제일많이|가장많이|이기고있|어떻게됐|남았|남은사람|뛰었|뛴사람|뛰는사람|어때|궁금|확인해|(?:승리했|이겼|왔|졌|맞|끝났)(?:니|나요|나|냐|을까|는지)/.test(s)||
     !polite&&/[?？]/.test(s)||/^(?:지금|현재|다음|청홍|팀별)*(?:점수|승수|전적|순위|경기|대진|게임|지각자|코트|출전횟수)(?:은|는|요)?$/.test(s))return 'question';
   if(/재조정|재편성|재생성|다시(?:짜|편성|만들|배정|맞|조정|뽑)|출전수맞|추가대진|(?:게임|경기|겜|판)(?:씩)?(?:맞|채|보장)|(?:전원|다들|다같이|모두).*(?:게임|경기|겜|판)|(?:대기|순위|대진).*(?:새로|섞|재배정)/.test(s))return 'complex';
-  if(mode==='daily'){
-    try{if(root.VoiceIntents?.dailyPair?.(text,roster))return '';}catch{/* ambiguous name */}
-  }
+  try{if(root.VoiceIntents?.partnerRequest?.(text,roster,mode))return '';}catch{/* ambiguous name */}
   const count=roster.filter(n=>n&&s.includes(compact(n))).length;
   if(count>=4||/예약|파트너|같은편|같은팀|한팀|상대편|한조|붙여|복식|조합|같이뛰|같이뛸/.test(s)){
-    // A direct replacement or a simple free-play pair needs no cloud call.
+    // A direct replacement or a simple pair needs no cloud call.
     if(count===2&&/대신|교체/.test(s)&&!/(?:그리고|다음|연속|추가|유지|고정|[0-9]시)/.test(s))return '';
     if(mode==='daily'&&count===2&&!/코트|순위|그리고|다음|유지|상대|한번|같이뛸|붙여|[0-9]시/.test(s)){
       try{if(decode(text,mode,roster).line.endsWith(' 예약'))return '';}catch{}
@@ -472,7 +470,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
           }
           if(!options?.length)throw Error('지금 교체 가능한 경기를 찾지 못했습니다.');
           timing?.('response',tier);
-          if(mode==='daily'&&options.length===1&&options[0].target){
+          if(options.length===1&&options[0].target){
             input.value=options[0].sentence;
             spoken={token,line:input.value,draft:{locks:[],followGoal:0}};
             stage(route+' · 경기 확인');
@@ -527,14 +525,13 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     try{const exact=parse(text);if(exact)return exact;}catch(e){issue=e;}
     const raw=compact(text);
     if(raw.length<=80&&!/[?？\r\n#@:]|하지|아니|말고|나중|다음|취소|지않|금지|말아|빼지|내일/.test(raw)&&
-       (mode==='daily'||!/예약/.test(raw))&&
        /교체|대신|바꿔|빼고|자리에|종료|끝|휴식|쉬게|상태|대기|조퇴|복귀|마무리|예약|파트너|같은팀|한조/.test(raw)){
       const names=roster.filter(n=>/^[가-힣]{3,4}$/.test(n));
       const options=new Map();
       for(const token of raw.matchAll(/(?=([가-힣]{2,4}))/g)){
         const i=token.index;
         if(i&&!/(?:대신에?|에서|빼고|자리에|코트|경기|게임|중인|선수|랑|하고|와|과|를|을|교체|예약|·|,|[/])$/.test(raw.slice(0,i))&&
-          !(mode==='daily'&&names.some(n=>[n,n.slice(1)].includes(raw.slice(0,i)))))continue;
+          !names.some(n=>[n,n.slice(1)].includes(raw.slice(0,i))))continue;
         if(names.some(n=>raw.startsWith(n,i)))continue;
         for(const name of names){
           const part=token[1].slice(0,name.length);
@@ -560,7 +557,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     if(issue)throw issue;
     // A missing player in a short command is not a reason to guess or to
     // submit it as a new registration. A near match always needs a tap.
-    const short=mode==='daily'&&text.trim().match(/^([가-힣]{2,4})\s+([가-힣]{2,4})\s+(예약|교체)(?:해줘|해주세요)?[.!]?$/);
+    const short=text.trim().match(/^([가-힣]{2,4})\s+([가-힣]{2,4})\s+(예약|교체)(?:해줘|해주세요)?[.!]?$/);
     if(short&&!/코트|순위|다음|기존|이번|취소|대진|선수|경기|게임|자리|파트너|같이|한팀|같은|대기|예약.*예약|교체.*교체/.test(raw)){
       const aliases=n=>[n,...(/^[가-힣]{3}$/.test(n)?[n.slice(1)]:[])];
       const missing=short.slice(1,3).filter(w=>!roster.some(n=>aliases(n).includes(w)));

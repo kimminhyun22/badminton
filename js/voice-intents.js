@@ -164,7 +164,7 @@ function interpret(text,mode,names){
     return found[0]+' '+found[1]+' 대 '+found[2]+' '+found[3]+' 예약';
   if(!found.length||(/교체|대신|예약/.test(line)&&found.length<2))fail(identity);
   if(/해줘.+|해주세요.+|부탁해.+|(?:지각|도착|휴식|복귀|교체|등록|예약)하고(?!싶)|(?:지각|도착|휴식|복귀|교체|등록|예약).*(?:지각|도착|휴식|복귀|교체|예약)/.test(line))fail(single);
-  if(team&&/예약/.test(s))fail('청홍전은 경기 번호와 교체할 두 선수 이름이 필요합니다.');
+  if(team&&/예약/.test(s))fail('같은 편 두 명 또는 청팀 두 명 대 홍팀 두 명을 지정하세요.');
   const err=new Error(team?'경기 번호와 이름을 확인해 주세요. 예시처럼 한 가지씩 입력해 주세요.':'이름과 요청을 확인해 주세요. 예약할 두 사람 또는 네 사람을 차례로 입력해 주세요.');
   err.code='unsupported';throw err;
 }
@@ -249,7 +249,7 @@ function finishMatch(matches,names,court,players){
 // consume a queue rank, a future round, or only part of a longer request.
 // Only consume a complete, unconditional same-side request. A time, court,
 // opponent or other condition belongs to the full sentence interpreter.
-function dailyPair(text,roster){
+function partnerRequest(text,roster,mode='daily'){
   if(typeof text!=='string'||text.length>180||/[\r\n#@:]/.test(text))return null;
   const s=plain(text).replace(/[.!。]+$/,'').replace(/^(?:저기요|부탁인데|지금|자,)/,'');
   if(!/예약|파트너|페어|같은팀|같은편|한팀|한조|같이/.test(s))return null;
@@ -263,12 +263,13 @@ function dailyPair(text,roster){
     return '@';
   });
   if(names.length!==2)return null;
-  const pair='@'+tag+'(?:이랑|랑|와|과|하고|,|，|/|·|&|[+])?@'+tag+'(?:둘이|두명|두사람)?(?:좀)?';
+  const pair='@'+tag+'(?:이랑|랑|와|과|하고|,|，|/|·|&|[+])?@'+tag+'(?:둘이|두명|두사람이?)?(?:좀)?';
   const side='(?:같은편|같은팀|파트너|페어|한팀|한조)(?:으로|로)?';
   const verb='(?:예약(?:잡아)?|묶어|잡아|넣어|배정|신청|접수|편성|만들어|해)';
   const end='(?:좀)?(?:해줘|해주세요|해주라|해줄래|부탁해|부탁해요|줘|주세요|요|해)?';
   const action='(?:예약(?:잡아)?|'+side+'(?:(?:한게임|한판)?'+verb+')?|같이(?:뛰게|치게|예약))';
-  if(!new RegExp('^(?:'+pair+action+end+'|(?:파트너)?예약'+pair+')$').test(line))return null;
+  const conversational=mode==='team'&&new RegExp('^'+pair+'(?:같이|같은편으로|같은팀으로|한팀으로)(?:한번|한게임|한판)?(?:뛸|칠|운동할)수있게(?:한번)?(?:붙여|잡아|해|예약해|편성해)(?:줘|주세요|줄래|줄수있어|줄수있어요)$').test(line);
+  if(!conversational&&!new RegExp('^(?:'+pair+action+end+'|(?:파트너)?예약'+pair+')$').test(line))return null;
   if(names.some(n=>!n)||names[0]===names[1])fail('서로 다른 두 선수의 성과 이름을 확인하세요.');
   return {action:'partner',names};
 }
@@ -356,6 +357,14 @@ function playerReply(text,request,items,roster){
       return i;
     }
   }else if(request.action==='swap'){
+    if(items.some(row=>row.matchNum)){
+      const match=line.match(/^([1-9]\d{0,2})번(?:경기|게임)?(?:으로|로|에서)?(?:해줘|해주세요)?$/);
+      if(match){
+        const i=items.findIndex(row=>row.matchNum===Number(match[1]));
+        if(i<0)fail('표시된 경기 번호를 선택하세요.');
+        return i;
+      }
+    }
     const rank=line.match(/^([1-9]\d?)순위(?:로|에서)?$/);
     if(rank&&items.some(row=>row.type==='queueSwap')){
       const i=items.findIndex(row=>row.rank===Number(rank[1]));
@@ -398,9 +407,18 @@ function operation(text,mode,names=[]){
   const end=s.match(new RegExp('^(?:지금|현재|진행중인)?(?:'+place+')?'+finish+handoff+'$'));
   if(end&&!end[1]&&!/^(?:현재|진행중인)?(?:경기|게임|겜|시합)/.test(s))fail('종료할 코트를 알려 주세요. 예) 2코트 종료');
   if(end)return {action:'finish',court:end[1]?number(end[1],99):0,handoff:!!end[2]};
+  const pair=partnerRequest(text,names,mode);
+  if(pair)return pair;
+  if(mode==='team'){
+    // A printed match number is not a court number or a list position.
+    const slot=s.match(/^(?:([1-9]\d{0,2})번(?:경기|게임)?|다음(?:라운드|경기|게임|대진))(?:에서|에)?(.+)$/);
+    if(slot){
+      const swap=playerOperation(slot[2],names,place);
+      if(swap?.action==='swap'&&!swap.explicit)
+        return {...swap,matchNum:Number(slot[1]||0),nextRound:!slot[1]};
+    }
+  }
   if(mode==='daily'){
-    const pair=dailyPair(text,names);
-    if(pair)return pair;
     const queued=s.match(/^(?:([1-9]\d?)순위(?:대기)?|대기(?:중인)?(?:대진|게임|경기))(?:에서|에)?(.+)$/);
     if(queued){
       const swap=playerOperation(queued[2],names,place);
@@ -474,7 +492,7 @@ function choiceIndex(text,rows){
   if(hits.length>1)fail('해당 선수가 속한 예약이 여러 건입니다. 목록 번호로 골라 주세요.');
   return hits[0]??-1;
 }
-const api={interpret,number,lateCover,dailyPair,operation,choiceIndex,finishMatch,playerTarget,playerReply};
+const api={interpret,number,lateCover,partnerRequest,dailyPair:partnerRequest,operation,choiceIndex,finishMatch,playerTarget,playerReply};
 if(typeof module==='object'&&module.exports)module.exports=api;
 else root.VoiceIntents=api;
 })(typeof window==='undefined'?globalThis:window);
