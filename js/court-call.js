@@ -7,11 +7,9 @@
   }
   function line(m,rank,court=m.court){
     if(!complete(m))return '';
-    const place=court?(m.round?m.round+'라운드 ':'')+court+'코트':rank+'번 대진';
-    const names=m.t1.join('. ')+'.  '+m.t2.join('. ')+'.';
-    const again=court?court+'코트':place;
-    const close=court?' 해당 코트로 입장해 주세요.':' 출전 준비해 주세요.';
-    return '다음 경기, '+place+', '+names+'  '+again+', '+names+close;
+    const place=court?court+'코트':rank+'번 대진 준비';
+    const call=place+', '+m.t1.join('. ')+'.  '+m.t2.join('. ')+'.';
+    return call+'  '+call;
   }
   function recent(at){const age=Date.now()-Number(at);return age>=0&&age<120000;}
   function daily(state,available,all=false){
@@ -52,11 +50,7 @@
     const first=rows[0];
     if(!first?.m?.round||!first.m.court||rows.length===1)return first;
     const series=rows.filter(c=>c.m?.round===first.m.round&&c.m.court);
-    const phrases=series.map((c,i)=>{
-      const s=i?c.phrase.replace(/^다음 경기, (?:[0-9]+라운드 )?/,''):c.phrase;
-      return i===series.length-1?s:s.replace(/ 해당 코트로 입장해 주세요\.$/,'');
-    });
-    return {series,phrase:phrases.join('  ')};
+    return {series,phrase:series.map(c=>c.phrase).join('  ')};
   }
   // A private pack contains mono PCM clips. Decode as samples, never as URLs.
   function pcm(s,limit=150000){
@@ -92,7 +86,7 @@
     const rows=Array.isArray(m)?m:[m];
     const gap=seconds=>new Uint8Array(Math.round(14700*seconds)*2);
     const chunks=[];
-    let court,tail;
+    let court;
     for(const row of rows){
       if(!complete(row))return;
       court=pack.courts.get(String(row.court||(row.cueState==='free'&&row.targetCourt)));
@@ -103,13 +97,11 @@
       if(!line&&(!court||!names.every(Boolean)))return;
       court=line||court;
       const group=line?[line]:[court,gap(.60),names[0],gap(.38),names[1],gap(.75),names[2],gap(.38),names[3]];
-      tail=!placeOf(row)?pack.courts.get('ready'):line&&rows.length===1?pack.courts.get('end'+placeOf(row)):null;
-      if(!placeOf(row)&&!tail)return;
       if(chunks.length)chunks.push(gap(1.25));
       chunks.push(...group,gap(1.1),...group);
     }
     if(!court)return;
-    chunks.push(gap(.56),tail||pack.courts.get('end'),gap(.30));
+    chunks.push(gap(.30));
     for(let i=0;i<chunks.length;i++)if(chunks[i][0]===82)chunks[i]=chunks[i].subarray(44);
     const header=court.slice(0,44),view=new DataView(header.buffer);
     const size=chunks.reduce((n,s)=>n+s.length,0);
@@ -173,9 +165,9 @@
     };
     const auth={gameId,...(viewer?{viewer}:{})};
     entry.task=(async()=>{
-      const preset=await post('courtBroadcast',{...auth,action:'voices'}).catch(()=>null);
-      const ready=new Set((preset?.pack?.phrases||[]).map(phraseKey));
-      const missing=rows.filter(m=>!ready.has(phraseKey(m)));
+      // Legacy libraries contain spoken suffixes. Warm only the current
+      // versioned renderer, including games published before this update.
+      const missing=rows;
       for(const batch of batches(board,missing)){
         if(warming.get(gameId)!==entry)return false;
         extend(null,await post('courtVoiceLine',{...auth,rows:await references(batch)}),batch);
@@ -251,18 +243,15 @@
       load.textContent='3번 성우 준비 중…';
       loading=Promise.resolve().then(async()=>{
         if(!current())return;
-        if(route.voices&&(!route.lines||!pack||pack.people.size)){
-          const candidate=await Promise.resolve(route.voices()).then(r=>r?.pack?parsePack(r.pack):null)
-            .catch(e=>{if(!route.lines)throw e;return null;});
+        // Published games use a current full take even if an earlier
+        // recording was bound to the same four names. Practice is offline.
+        if(route.voices&&!route.lines){
+          const response=await route.voices();
           if(!current())return;
-          if(candidate){
-            trim(candidate);
-            if(pack){
-              for(const [k,v] of pack.phrases)if(!candidate.phrases.has(k))candidate.phrases.set(k,v);
-              if(pack.courts.has('ready'))candidate.courts.set('ready',pack.courts.get('ready'));
-            }
-            pack=candidate;
-          }else if(!route.lines)resetPack();
+          if(response?.pack){
+            const candidate=parsePack(response.pack);
+            trim(candidate);pack=candidate;
+          }else resetPack();
         }
         if(route.lines){
           const missing=rows.filter(m=>!exact(m));
@@ -929,8 +918,7 @@
     let remotePanel,available=new Set(),active=null,preferred='',first='';
     const announced=new Set();
     // IDs disambiguate two consecutive games with identical names and court.
-    const key=c=>c.series?JSON.stringify(c.series.map(key)):JSON.stringify([c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
-    const again=phrase=>phrase.replace(/다음 경기, (?:[0-9]+라운드 )?/g,'');
+    const key=c=>c.series?JSON.stringify(c.series.map(key)):JSON.stringify([c.m?.round,c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
     let caption=button.textContent||'다음 호명',canCall=false;
     const pa=music&&sessionPA(music.bar,playPA,()=>stop());
     function stop(item=active,cancel=true){
@@ -1029,7 +1017,7 @@
       if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
       const item={phrase,id,remote,children:choice.series?.map(key)};
       try{
-        const voice=clip?{}:new window.SpeechSynthesisUtterance(replay?again(phrase):phrase);
+        const voice=clip?{}:new window.SpeechSynthesisUtterance(phrase);
         voice.lang='ko-KR';voice.rate=.76;
         if(!clip&&synth.getVoices){
           const local=synth.getVoices().filter(v=>/^ko([-_]KR)?$/i.test(v.lang)&&v.localService);
@@ -1059,7 +1047,7 @@
             source.buffer=buffer;source.connect(ctx.destination);source.onended=done;source.start();
           };
           const play=async()=>{
-            const [intro,main]=await Promise.all([replay?null:decode(ctx,'court-notice.wav'),
+            const [intro,main]=await Promise.all([replay?null:decode(ctx,'court-chime.wav'),
               clip?clip.arrayBuffer().then(data=>ctx.decodeAudioData(data)):null,resumed]);
             if(active!==item)return;
             if(ctx.state!=='running'||(remote&&(!remote.fresh()||Date.now()>=remote.until)))return voice.onerror();
@@ -1067,7 +1055,6 @@
               if(active!==item||(remote&&!remote.fresh()))return stop(item);
               if(main)playBuffer(main,voice.onend);
               else{
-                if(intro)voice.text=phrase.replace(/^다음 경기, /,'');
                 if(!intro)voice.onstart=()=>{if(active===item)remote.signal('playing');};
                 item.speaking=true;synth.speak(voice);
               }
@@ -1079,24 +1066,22 @@
           return;
         }
         if(window.setTimeout)item.timer=window.setTimeout(()=>stop(item),Math.max(35000,phrase.length*500));
-        const speak=withNotice=>{
+        const speak=()=>{
           if(active!==item||item.speaking)return;
           item.speaking=true;
           if(item.pending)clearTimeout(item.pending);
           if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
-          // The recorded intro already says “다음 경기를 안내해 드리겠습니다”.
-          if(withNotice)voice.text=phrase.replace(/^다음 경기, /,'');
           try{synth.speak(voice);}catch{voice.onerror();}
         };
         if(!replay&&window.Audio){
           try{
-            const audio=item.notice=new window.Audio('./audio/court-notice.wav');
-            audio.onended=()=>speak(true);
-            audio.onerror=()=>speak(false);
-            item.pending=window.setTimeout(()=>speak(audio.currentTime>2),6500);
-            audio.play()?.catch(()=>speak(false));
-          }catch{speak(false);}
-        }else speak(false);
+            const audio=item.notice=new window.Audio('./audio/court-chime.wav');
+            audio.onended=speak;
+            audio.onerror=speak;
+            item.pending=window.setTimeout(speak,3000);
+            audio.play()?.catch(speak);
+          }catch{speak();}
+        }else speak();
       }catch{if(!replay)announced.delete(id);stop(item);fail();}
     }
     button.className='court-call';
