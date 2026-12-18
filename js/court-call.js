@@ -357,7 +357,10 @@
     done.style.color='#ccc';done.style.borderColor='#444';
     const extras=['전체 공지 · 중앙으로','운동 마감 · 10분 전','마무리 청소'].map((label,i)=>
       tool(label,()=>{open(false);command(['notice','finish','cleanup'][i]);}));
-    panel.append(pa.start,...extras,pa.finish,done);
+    const title=document.createElement('strong');
+    title.textContent='안내방송 · 기본 2회';
+    title.style.cssText='font:650 15px/1.4 system-ui;color:#f5f5f7;padding:5px 4px 7px;text-align:center';
+    panel.append(title,pa.start,...extras,pa.finish,done);
     bar.prepend(menu);bar.append(panel);open(false);
     dialog.addEventListener('click',e=>{if(!panel.hidden&&e.target!==menu&&!panel.contains(e.target))open(false);});
     dialog.addEventListener('cancel',e=>{if(!panel.hidden){e.preventDefault();open(false);}});
@@ -674,7 +677,9 @@
         item.error='방송을 다시 눌러 주세요';stop(item);
       };
       try{
-        item.timer=window.setTimeout(fail,closing?80000:30000);
+        // Each asset contains one chime and two spoken passes. Stop always
+        // cancels the entire announcement, including the single music tail.
+        item.timer=window.setTimeout(fail,closing?90000:30000);
         if(job){
           const src=item.source=job.ctx.createBufferSource();
           src.buffer=job.buffer;src.connect(job.ctx.destination);src.onended=done;
