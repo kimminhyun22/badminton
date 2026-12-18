@@ -1769,6 +1769,8 @@ async function submitTeamResult(matchNum,win,expectedWin){
       actorPlayerName:viewer.n||viewer.name||'',
       matchNum:Number(matchNum), win:String(win||''),
       expectedWin:String(expectedWin||''),
+      expectedT1:[...(match.t1||[])], expectedT2:[...(match.t2||[])],
+      expectedRound:Number(match.round), expectedCourt:Number(match.court),
       expiresAt:Date.now()+10*60*1000
     }});
     const data=res&&res.data;
@@ -2111,6 +2113,7 @@ async function submitTeamSubstitute(matchNum,outName,inName){
     return alert('교체 가능한 선수가 바뀌었습니다. 대진표를 다시 확인해 주세요.');
   }
   const crossTeam=candidate.crossTeam;
+  const expectedOutAbsent=!!_lateOn(outName);
   if(crossTeam&&!confirm(inName+' 선수는 상대 팀입니다.\n그래도 이 경기에 넣을까요?\n\n팀 전력이 달라집니다.'))return;
   if(candidate.ratingsKnown&&(candidate.rawBalance>0.05||candidate.adjustedBalance>0.05||!candidate.allowed)){
     const adjusted=_balanceMark({balance:candidate.adjustedBalance}).text;
@@ -2129,6 +2132,7 @@ async function submitTeamSubstitute(matchNum,outName,inName){
       actorPlayerName:viewer.n||viewer.name||'',
       matchNum:Number(matchNum), outName:String(outName), inName:String(inName),
       allowCrossTeam:crossTeam, allowStarted:_isMatchUnderway(d,match),
+      expectedRound:Number(match.round), expectedCourt:Number(match.court), expectedOutAbsent,
       expectedT1:[...(match.t1||[])], expectedT2:[...(match.t2||[])],
       expiresAt:Date.now()+10*60*1000
     }});

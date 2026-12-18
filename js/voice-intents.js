@@ -52,6 +52,9 @@ function winner(s){
 const grades={에스:'S',에이:'A',비:'B',씨:'C',시:'C',디:'D',이:'E',초심:'초심'};
 // Recognize an explicit new registration, separate from a known player's
 // attendance, a substitution, a question or a conditional future request.
+function unnamed(n){
+  return /^(?:이분|그분|그사람|그친구|한사람|아는분|한분더|아무나|코치|임원|손님|새?회원|신입|게스트|한명더?|두명|남자|여자|선수|방문자|추가인원|참가인원|지각자|새사람|현장|다음사람|친구한명|지인|친구|객원)(?:을|를|도)?$/.test(n);
+}
 function joinRequest(text,roster=[]){
   if(typeof text!=='string'||text.length>110||/[\r\n#@?？]|https?:/i.test(text))return null;
   const raw=text.normalize('NFC').trim().replace(/[!。.]$/,'').trim();
@@ -69,6 +72,8 @@ function joinRequest(text,roster=[]){
   if(leading)s=s.slice(leading[0].length);
   s=s.replace(ending,'').replace(/^(?:신규참가자|신규선수|새로온선수|새참가자|신입선수|게스트|참가자|선수|신규)/,'');
   if(!s||/^(?:명부|명부에서|클럽명부|새사람|손님|방문자|회원|팀원|한명|한사람|명단|새로온사람)$/.test(s))return {...spec,incomplete:true};
+  if(/^또\s+/.test(raw))s=s.slice(1);
+  s=s.replace(/^(여자|남자|여성|남성)(?:선수)?(?:한명|1명)$/,'$1');
   // Preserve a separated name even when its last syllable is 남 or 여.
   const given=raw.split(/[\s,/，·]+/).find(w=>/^[가-힣]{2,4}$/.test(w)&&s.startsWith(w)&&!/^(?:남자|여자|남성|여성|초심|청팀|홍팀)$/.test(w));
   const attr=/^(?:청팀|홍팀|남|여|[2-6]0|[이삼사오육]십대|에스|에이|비조|씨조|시조|디조|이조|[sabcde]|초심)/;
@@ -79,14 +84,23 @@ function joinRequest(text,roster=[]){
     spec.name=s.slice(0,i);
   }
   let rest=s.slice(spec.name.length);
-  // Do not join two given names, or truncate actual names such as 가을.
-  if(spec.name.length===4&&!raw.includes(spec.name))return null;
-  spec.name=spec.name.replace(/(?:님|선수)(?:을|를)$/,'').replace(/(?:선수님|님|선수)$/,'').replace(/를$/,'');
-  if(spec.name&&(!/^[가-힣]{2,4}$/.test(spec.name)||/선수|신규|추가|등록|합류|지금|오늘|게스트|명단|명부|부탁|초심|^신입$|도착|방금|제외|모두|다시|한명|두명|누군가|아무개|없어|안돼|하면|갑자기|빼고|선택|인원|참가자|말자|하지|없는|했니|했나|보여|도와/.test(spec.name)))return null;
-  if(!rest&&/[이가은는]$/.test(spec.name)&&!roster.includes(spec.name)){
-    const stem=spec.name.slice(0,-1);
-    if(roster.some(n=>n===stem||n?.length===3&&n.slice(1)===stem))spec.name=stem;
+  // Prefer exact names (including 가을 and 다은) to a possible grammatical ending.
+  const known=n=>roster.some(x=>x===n||n.length===2&&x?.length===3&&x.slice(1)===n);
+  if(unnamed(spec.name)&&!known(spec.name))spec.name='';
+  if(!known(spec.name)){
+    spec.name=spec.name.replace(/(?:선수님|님|씨|쌤|선수)(?:이|가|은|는|을|를|도)?$/,'');
+    if(!known(spec.name)&&/[이가은는을를도]$/.test(spec.name)){
+      const stem=spec.name.slice(0,-1);
+      if(known(stem))spec.name=stem;
+      // With no roster match, don't guess whether a four-syllable name ends
+      // in a particle. Keep the spelling editable until the operator verifies it.
+      else if(spec.name.length===4&&raw.includes(spec.name))spec.incomplete=true;
+    }
   }
+  if(unnamed(spec.name)&&!known(spec.name))
+    spec.name='';
+  if(spec.name.length===4&&!raw.includes(spec.name))return null;
+  if(spec.name&&(!/^[가-힣]{2,4}$/.test(spec.name)||/선수|신규|추가|등록|합류|지금|오늘|게스트|명단|명부|부탁|초심|^신입$|도착|방금|제외|모두|다시|한명|두명|누군가|아무개|없어|안돼|하면|갑자기|빼고|선택|인원|참가자|말자|하지|없는|했니|했나|보여|도와/.test(spec.name)))return null;
   while(rest){
     const m=rest.match(/^(청팀|홍팀|남자|남성|남|여자|여성|여|[2-6]0대?[+]?|[이삼사오육]십대|에스|에이|비|씨|시|디|이|[sabcde]|초심)(?:조|급)?(?:이고|고|으로|로|에(?!이|스))?/);
     if(!m)return null;
@@ -118,6 +132,7 @@ function newcomer(s,lookup,spoken){
   if(i===line.length)return '';
   const name=line.slice(0,i).replace(/(?:이|가|은|는)?(?:현장에)?(?:추가로)?(?:왔어|왔어요|도착했어)$/,'')
     .replace(/(?:선수님|님|선수)(?:이|가|은|는|을|를)?$/,'').replace(/(?:을|를|는)$/,'');
+  if(unnamed(name)||name.length>=4&&!spoken.normalize('NFC').toLowerCase().includes(name))fail('한 분의 이름과 성별, 급수를 확인해 주세요.');
   let rest=line.slice(i),gender,age,team,grade;
   while(rest){
     const word=rest.match(/^(청팀|홍팀|남자|남성|남|여자|여성|여|[2-6]0대|[이삼사오육]십대|에스|에이|비|씨|시|디|이|[sabcde]|초심)(?:조|급|자)?(?:이고|고|로|으로|에(?!이|스))?/);
@@ -529,6 +544,18 @@ function operation(text,mode,names=[]){
 function choiceIndex(text,rows){
   if(!text||/[\r\n?？]/.test(text))return -1;
   const s=plain(text).replace(/[.!。]+$/,'');
+  // Team bookings have both a row and a match number. Never silently
+  // interpret a bare number as the other booking when both are valid.
+  if(rows.length && rows.every(row=>Number.isSafeInteger(row.matchNum))){
+    const named=s.match(new RegExp('^'+target+'번(경기|게임)?(?:을|를|으로|로)?(?:예약)?(?:취소|선택)?$'));
+    if(named){
+      const n=number(named[1],999),i=rows.findIndex(row=>row.matchNum===n);
+      if(!named[2]&&!s.includes('예약')&&i>=0&&n<=rows.length&&n-1!==i)
+        fail('번호가 겹칩니다. “'+n+'번 경기 예약 취소” 또는 “목록 '+n+'번”으로 구분해 주세요.');
+      if(i>=0)return i;
+      if(named[2])fail('선택한 예약에 해당 경기 번호가 없습니다.');
+    }
+  }
   const index=s.replace(/^첫번째/,'1번째').match(new RegExp('^(?:목록)?'+target+'(?:번|번째|번째꺼|번째거|번째걸)(?:으로|로|선택|취소)?$'));
   if(index){
     const i=number(index[1],99)-1;

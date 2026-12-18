@@ -41,6 +41,9 @@
     #clubPublicBoard button{min-height:46px;border:0;border-radius:10px;cursor:pointer;padding:11px 15px;
       font:700 clamp(16px,1.65vw,28px)/1.25 system-ui;background:#aff5c9;color:#07271c}
     #clubPublicBoard button:last-child{color:#fff;background:#205046}
+    #clubPublicBoard header button.calling{background:#ff913d;color:#181819}
+    #clubPublicBoard button.court-play{background:transparent;color:#ffad68;border:1px solid #ff934780;
+      font-size:max(13px,.74em);padding:5px;margin-right:5px}
     #clubPublicBoard [hidden]{display:none}
     #clubPublicBoard button:disabled{opacity:.55;cursor:default}
     #clubPublicBoard .cb-details{color:#c6e3d9;margin:.55em 0 0;font-size:max(15px,.68em)}
@@ -61,10 +64,19 @@
       #clubPublicBoard b{font-size:13px}
     }
   `);
-  let latest,updated=0,watch,lock,requesting=false,utterance,standalone,failure='';
+  let latest,updated=0,watch,lock,requesting=false,standalone,failure='';
+  const announcer=globalThis.CourtCall?.create(call,status);
+  function choices(){
+    return globalThis.CourtCall?.team(latest.board,ready,!!standalone?.onStep)||[];
+  }
   function row(parent,label,m,cls){
     const item=make(parent,'div',null,cls);
-    make(item,'b',label);
+    const cue=m&&choices().find(c=>c.m===m&&m.court);
+    if(cue){
+      const b=make(item,'button',label+' ▶','court-play');
+      b.setAttribute('aria-label',label+' 호명');
+      b.onclick=()=>play(cue.phrase);
+    }else make(item,'b',label);
     make(item,'span',m?m.t1.join(' · '):'비어 있음');
     make(item,'small',m?'대':'');
     make(item,'span',m?m.t2.join(' · '):'');
@@ -72,7 +84,7 @@
   const finished=m=>m?.done===true||m?.completed===true;
   const ready=m=>!finished(m)&&m.ready===true&&!m.restPass&&m.t1.length===2&&m.t2.length===2;
   function stopVoice(){
-    if(utterance){utterance=null;window.speechSynthesis?.cancel();}
+    announcer?.stop();
   }
   function updateStatus(){
     const b=latest?.board;
@@ -81,17 +93,11 @@
     const stale=document.hidden||!!failure||standalone?.connected===false||(!practice&&(navigator.onLine===false||Date.now()-updated>30000));
     const label=stale?'연결 확인 중':b.ended?'경기 완료':b.paused?'일시 정지':!b.operationStarted?'운동 준비 중':b.finishMode?'운동 마무리':'진행 중';
     status.textContent=failure||label+(practice?' · 가상 대진':' · '+new Date(updated).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 확인');
-    const index=stale||b.ended||b.paused||!b.operationStarted?-1:(b.next||[]).findIndex(ready);
-    call.disabled=index<0;
+    const available=stale||b.ended||b.paused||!b.operationStarted?[]:choices();
+    call.disabled=!available.length;
     if(!failure&&standalone?.onVoice)action.disabled=stale||!!b.ended;
-    const m=b.next?.[index];
-    const matches=m?.round&&m.court?b.next.filter(q=>q.round===m.round&&q.court&&ready(q)):m?[m]:[];
-    const phrase=matches.map(q=>{
-      const cue=q.round&&q.court?q.round+'라운드 '+q.court+'코트':(index+1)+'번 대진';
-      return cue+', '+[...q.t1,...q.t2].join(', ')+', 준비해 주세요.';
-    }).join(' ');
-    if(utterance&&utterance.text!==phrase)stopVoice();
-    return phrase;
+    announcer?.check(available);
+    return available;
   }
   function paint(){
     if(!dialog.open||!latest)return;
@@ -125,20 +131,13 @@
     }
     updateStatus();
   }
-  call.onclick=()=>{
-    const phrase=updateStatus();
-    if(!phrase)return;
-    const unsupported=()=>{status.textContent='음성 미지원 · 직접 호명해 주세요';};
-    try{
-      if(!window.speechSynthesis||!window.SpeechSynthesisUtterance)return unsupported();
-      stopVoice();
-      const voice=utterance=new window.SpeechSynthesisUtterance(phrase);
-      voice.lang='ko-KR';voice.rate=.88;
-      voice.onend=()=>{if(utterance===voice)utterance=null;};
-      voice.onerror=()=>{if(utterance===voice){utterance=null;unsupported();}};
-      window.speechSynthesis.speak(voice);
-    }catch{utterance=null;unsupported();}
-  };
+  function play(requested){
+    if(announcer?.playing())return stopVoice();
+    const rows=updateStatus();
+    const choice=announcer?.choose(rows||[],requested);
+    if(choice)announcer.toggle(choice);
+  }
+  call.onclick=()=>play();
   async function release(handle){
     try{await handle?.release();}catch{}
   }

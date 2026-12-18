@@ -81,6 +81,11 @@ function validDesk(base,id,game){
 if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validDesk,scopedArrivals};return;}
 const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
+const announcer=globalThis.CourtCall?.create(el('fieldCall'),el('fieldStatus'));
+function calls(state){
+  if(!announcer||document.hidden||state.blocked||!online())return [];
+  return CourtCall.daily(state,m=>ready(m,officialQueueReadyForHandoff));
+}
 const help=el('dailyInfo')?.querySelector?.('p');
 if(help?.prepend)help.prepend('선수 추가 · 강가람 여 30대 B 추가',document.createElement('br'),
   '가람 대진 앞으로 · 다음 호명',document.createElement('br'));
@@ -108,42 +113,52 @@ function refresh(){
   if(!board.open&&!dialog.open)return;
   const state=officialTaskState();
   if(!state||state.actor.id!==owner||sessionExpired()||(dialog.open&&openedScope!==window.clubCheckin?.scope)){
-    input.value='';board.close();dialog.close();return;
+    announcer?.stop();input.value='';board.close();dialog.close();return;
   }
   voice?.check();
   if(!board.open)return;
   const blocked=!online()?'연결 끊김 · 마지막 대진':state.blocked;
   el('fieldStatus').textContent=blocked|| (isSampleMode()?'연습 중':'실시간')+' · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
-  el('fieldCall').disabled=!!blocked;
+  const choices=calls(state);
+  announcer?.check(choices);
+  el('fieldCall').disabled=!choices.length;
   el('fieldBoardMic').disabled=busy||!!blocked;
   const line=(label,m)=>{
     const row=document.createElement('div');
     for(const t of [label,m?m.t1.join(' · '):'비어 있음',m?'대':'',m?m.t2.join(' · '):'']){
-      const span=document.createElement('span');span.textContent=t;row.append(span);
+      const cue=t===label&&m&&choices.find(c=>c.m===m&&(m.court||m.cueState==='free'));
+      const span=document.createElement(cue?'button':'span');
+      span.textContent=cue?label+' ▶':t;
+      if(cue){
+        span.className='court-play';span.type='button';
+        span.setAttribute('aria-label',label+' 호명');
+        span.onclick=()=>speak(cue.phrase);
+      }
+      row.append(span);
     }
     return row;
   };
   el('fieldNow').replaceChildren(...eventCourtRows(session.event).map(x=>line(x.court+'코트',x.match)));
-  const list=state.next.map((q,i)=>line((i+1)+'번 '+(q.restPass?'보류':ready(q,officialQueueReadyForHandoff)?'준비':'대기'),q));
+  const list=state.next.map((q,i)=>line((q.targetCourt&&q.cueState==='free'?q.targetCourt+'코트 ':(i+1)+'번 ')+(q.restPass?'보류':ready(q,officialQueueReadyForHandoff)?'준비':'대기'),q));
   el('fieldNext').replaceChildren(...(list.length?list:['다음 대진을 기다리고 있습니다.']));
 }
-function speak(){
+function speak(requested){
+  if(announcer?.playing())return announcer.stop();
   const state=officialTaskState();
-  if(!online()||!state||state.actor.id!==owner||state.blocked||sessionExpired())return refresh();
-  const i=state.next.findIndex(q=>ready(q,officialQueueReadyForHandoff));
-  const q=state.next[i];
-  if(!q||!window.speechSynthesis){el('fieldStatus').textContent=q?'음성 미지원 · 직접 호명해 주세요':'지금 준비 가능한 대진이 없습니다';return;}
-  const phrase=(i+1)+'번 대진, '+[...q.t1,...q.t2].join(', ')+', 준비해 주세요.';
-  const voice=new SpeechSynthesisUtterance(phrase);voice.lang='ko-KR';voice.rate=.88;
-  speechSynthesis.cancel();speechSynthesis.speak(voice);
+  if(!board.open||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
+  const choices=calls(state);
+  const choice=announcer?.choose(choices,requested);
+  if(!choice){el('fieldStatus').textContent='지금 준비 가능한 대진이 없습니다';return;}
+  announcer.toggle(choice);
 }
 async function wake(){
   if(board.open&&!document.hidden&&!lock)try{lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>lock=null);}catch{}
 }
 el('fieldOpen').onclick=()=>{const s=officialTaskState();if(!s)return;owner=s.actor.id;board.showModal();refresh();wake();};
-board.onclose=()=>{lock?.release();window.speechSynthesis?.cancel();};
+board.onclose=()=>{lock?.release();announcer?.stop();};
+window.addEventListener('pagehide',()=>announcer?.stop());
 document.addEventListener('visibilitychange',()=>{refresh();wake();});
-el('fieldCall').onclick=speak;
+el('fieldCall').onclick=()=>speak();
 const arrivalRows=()=>scopedArrivals(officialArrivalPlayers(),officialPrimaryClub());
 const voiceNames=()=>{
   const seen=new Set(session.players.map(p=>String(p.id)));
@@ -721,7 +736,7 @@ el('fieldCommand').onclick=()=>openDesk(true);
 el('fieldBoardMic').onclick=()=>{
   const state=officialTaskState();
   if(!board.open||dialog.open||busy||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
-  openDesk(true);
+  announcer?.stop();openDesk(true);
 };
 dialog.addEventListener('close',()=>{if(!dialog.open){input.value='';clearPreview();}});
 input.addEventListener('input',()=>{if(voice?.preservesInput())return;clearPreview();fromLink=false;el('fieldError').textContent='';});
@@ -761,7 +776,7 @@ async function submitField(resolved=false){
       const menu=menuRequest(input.value);
       if(menu)return openMenu(menu);
       const addName=input.value.trim().match(/^([가-힣A-Za-z0-9]{2,20})\s+(?:선수\s*)?추가(?:해줘|해주세요)?[.!]?$/)?.[1];
-      const join=window.VoiceIntents?.joinRequest?.(input.value,roster)||
+      const join=window.VoiceIntents?.joinRequest?.(input.value,voiceNames())||
         (addName&&byName([...session.players,...arrivalRows()],addName).length?{name:addName,incomplete:true}:null);
       if(join)return await addPlayer(join);
       const local=queueOrStatus(input.value);

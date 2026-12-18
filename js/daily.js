@@ -5162,7 +5162,9 @@ async function dailyPickActiveReplacement(matchId,side,pos){
   if(_dailyMatchPlayers(m).some(p=>p.id===candidate.id)){alert('이미 이 경기에 포함된 선수입니다.');return;}
   // 맞교환은 두 코트의 대진이 함께 바뀝니다. 실수로 누르면 여덟 명이 흔들리니 한 번 더 확인합니다.
   if(chosen.swap&&!confirm(`⚠️ 맞교환\n${candidate.name} 선수는 ${chosen.court}코트에서 경기 중입니다.\n${m.court}코트 ↔ ${chosen.court}코트 두 경기의 대진이 함께 바뀝니다.\n\n${current?.name||'선수'} ↔ ${candidate.name} 교체할까요?`))return;
-  if(!chosen.swap&&!confirm(`${current?.name||'선수'} → ${candidate.name}\n선수를 교체할까요?\n${current?.name||'기존 선수'}님은 대기로 전환됩니다.`))return;
+  const after=_dailyPlayer(currentId)?.afterMatchStatus;
+  const next=after==='rest'?'휴식으로':after==='done'?'운동 종료로':'대기로';
+  if(!chosen.swap&&!confirm(`${current?.name||'선수'} → ${candidate.name}\n선수를 교체할까요?\n${current?.name||'기존 선수'}님은 ${next} 전환됩니다.`))return;
   if(_dailyCheckinId){
     const sent=await _dailySendAdminCommand({
       type:'official-active-replace',
@@ -5230,8 +5232,10 @@ function _dailyApplyActiveReplaceLocal(m,outId,inId,operationAt,serverInfo){
     inPlayer.lastStatusAt=at;
   }
   if(outPlayer){
-    outPlayer.status='wait';
-    outPlayer.waitFrom=at-(credit?.outWaitMs||0);
+    // Old receipts without outStatus always returned the outgoing player to wait.
+    const after=serverInfo?.mode==='sub'?serverInfo.outStatus:outPlayer.afterMatchStatus;
+    outPlayer.status=['rest','done'].includes(after)?after:'wait';
+    if(outPlayer.status==='wait')outPlayer.waitFrom=at-(credit?.outWaitMs||0);
     outPlayer.currentMatchId=null;
     outPlayer.afterMatchStatus=null;
     outPlayer.lastStatusAt=at;

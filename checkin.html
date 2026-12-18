@@ -3076,6 +3076,9 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 #fieldBoard{box-sizing:border-box;margin:0;border:0;max-width:none;max-height:none;width:100vw;height:100dvh;background:#092622;color:white;padding:clamp(10px,2vw,30px);font:600 clamp(16px,2.45vw,44px)/1.25 system-ui}
 #fieldBoard header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #fieldBoard button{background:#aff5c9;border:0;border-radius:10px;color:#07271c;padding:12px;font:bold clamp(16px,1.65vw,28px) system-ui}
+body #fieldBoard #fieldCall.calling{background:#ff913d;color:#181819}
+body #fieldBoard header{position:sticky;top:0;background:inherit;z-index:1;padding-block:5px}
+body #fieldBoard button.court-play{min-height:44px;background:transparent;color:#ffad68;border:1px solid #ff934780;font-size:max(13px,.74em);padding:5px;margin-right:5px}
 #fieldBoard h2{font-size:.8em;margin:1em 0 .5em;color:#a6f2c6}
 #fieldStatus{margin-right:auto;font-size:17px}
 #fieldBoard>div>div{display:grid;grid-template-columns:20% 1fr 6% 1fr;text-align:center;align-items:center;border-bottom:1px solid #34615a;padding:.35em 0;word-break:keep-all;overflow-wrap:anywhere}
@@ -3218,6 +3221,7 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 <script src="js/voice-intents.js?v=1.10.838"></script>
 <script src="js/voice-model.js?v=1.10.838"></script>
 <script src="js/voice-desk.js?v=1.10.838"></script>
+<script src="js/court-call.js?v=1.10.838"></script>
 <script src="js/field-desk.js?v=1.10.838"></script>
 <script src="js/court-recommendation.js?v=1.10.838"></script>
 <script>
@@ -6380,7 +6384,7 @@ async function sendOfficialPlayerStatus(actorId,status,targetId,voiceCorrection)
   if(!playing&&compactLabel(target.status)===compactLabel(status))return toast('이미 같은 상태입니다.');
   const actionLabel=playing?`경기 후 ${compactLabel(status)}`:compactLabel(status);
   if(playing){
-    if(!confirm(`${target.name}님은 경기 중입니다.\n현재 경기가 끝난 뒤 ${compactLabel(status)}로 변경할까요?`))return;
+    if(!confirm(`${target.name}님은 경기 중입니다.\n현재 경기가 끝난 뒤 ${status==='rest'?'휴식으로':'운동 종료로'} 변경할까요?\n도중에 교체되면 바로 반영됩니다.`))return;
   }else if(status==='done'&&!confirm(`${target.name}님을 오늘 운동 종료로 처리할까요?`))return;
   const now=Date.now();
   const ok=await pushOfficialRequest({
@@ -6442,7 +6446,10 @@ function sampleReplaceActive(req){
   }
   replace(match,out,into);
   if(other)replace(other,into,out);
-  else Object.assign(out,{status:'wait',statusLabel:'참가 중',locked:false,currentMatchId:''});
+  else{
+    const status=['rest','done'].includes(out.afterMatchStatus)?out.afterMatchStatus:'wait';
+    Object.assign(out,{status,statusLabel:compactLabel(status),locked:false,currentMatchId:'',afterMatchStatus:'',lastStatusAt:Date.now()});
+  }
   sampleRefreshQueue();
   render();
   return true;
@@ -7535,9 +7542,11 @@ async function sendOfficialActiveReplace(actorId,matchId,outPlayerId,chosen,voic
   const candidate=pool.others.find(p=>p.id===chosen.id)||pool.waiting.find(p=>p.id===chosen.id);
   if(!candidate||!!candidate.swap!==!!chosen.swap||candidate.court!==chosen.court||candidate.matchId!==chosen.matchId||!!candidate.queued!==!!chosen.queued)
     return toast('선수 상태가 바뀌었습니다. 현재 대진에서 교체할 선수를 다시 선택해 주세요.');
+  const after=session.players.find(p=>String(p.id)===String(outPlayerId))?.afterMatchStatus;
+  const change=after==='rest'?'님은 휴식으로 전환됩니다.':after==='done'?'님은 운동 종료로 전환됩니다.':'님은 대기로 전환됩니다.';
   const ask=chosen.swap
     ? `⚠️ 맞교환\n${chosen.name} 선수는 ${chosen.court}코트에서 경기 중입니다.\n${m.court}코트 ↔ ${chosen.court}코트 두 경기의 대진이 함께 바뀝니다.\n\n${outName} ↔ ${chosen.name} 교체할까요?`
-    : `${outName} ↔ ${chosen.name} 교체할까요?\n${outName}님은 대기로 전환됩니다.`;
+    : `${outName} ↔ ${chosen.name} 교체할까요?\n${outName}${change}`;
   if(!confirm(ask))return;
   const now=Date.now();
   await pushOfficialRequest({
