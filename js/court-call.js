@@ -415,10 +415,10 @@
       else if(linkCode){linkCode='';hint('연결 번호 만료');}
     }
     async function statusCheck(){
-      if(!route?.send||checking||pending||document.hidden||!dialog.open)return;
+      if(!route?.send||checking||setting||pending||document.hidden||!dialog.open)return;
       const g=generation,task=checking=route.send({action:'status'});
-      try{const info=await task;if(g===generation&&!setting&&!pending)refresh(info);}
-      catch{if(g===generation&&linked)hint('스피커 연결 확인 중');}
+      try{const info=await task;if(checking===task&&g===generation&&!setting&&!pending)refresh(info);}
+      catch{if(checking===task&&g===generation&&linked)hint('스피커 연결 확인 중');}
       finally{if(checking===task)checking=null;}
     }
     async function command(kind,choice){
@@ -429,7 +429,7 @@
         return;
       }
       if(!route?.send)return local(kind,choice);
-      if(pending&&kind!=='stop')return;
+      if(setting||(pending&&kind!=='stop'))return;
       if(kind==='stop'&&controls.active())return controls.stop();
       const g=generation,id=nonce();pending=id;
       const valid=()=>pending===id&&generation===g&&dialog.open&&!document.hidden;
@@ -460,7 +460,9 @@
         show(form,form.hidden);if(!form.hidden)code.focus();
         return;
       }
-      if(setting)return;
+      if(setting||pending)return;
+      // A status read started before linking can arrive after the new code.
+      checking=null;
       setting=true;const g=generation;
       try{
         const s=await route.send({action:linkCode?'local':'link'});
@@ -469,7 +471,7 @@
         hint(s.code?'아이패드에 입력 · '+linkCode:linked?'연결 해제는 아이패드에서 하세요':'연결 취소됨');
         if(linkCode)link.textContent='연결 취소';
       }catch{if(g===generation)hint('임원 권한과 연결을 확인하세요');}
-      finally{setting=false;}
+      finally{if(g===generation)setting=false;}
     }
     async function request(u,action,data={}){
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),14000);
@@ -587,7 +589,7 @@
     function reset(){
       generation++;disconnect();clearInterval(schedule);clearTimeout(lastTip);schedule=null;
       if(paired)controls.remote(false);
-      route=checking=pending=null;linkCode='';paired=linked=false;show(form,false);code.value='';
+      route=checking=pending=null;linkCode='';setting=paired=linked=false;show(form,false);code.value='';
       pa.setRemote(false);open(false);show(off,false);show(link,false);hint('');
     }
     dialog.addEventListener('close',reset);
