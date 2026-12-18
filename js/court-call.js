@@ -124,6 +124,15 @@
     const relevant=rows.filter(m=>complete(m)&&!m.restPass&&(m.court||m.rank));
     return [...new Map(relevant.map(m=>[phraseKey(m),m])).values()];
   }
+  // An active substitution must not wait for the newly shuffled queue.
+  // A separate request returns the usable court before any later take.
+  function batches(board,rows){
+    const active=new Set((board.active||[]).filter(complete).map(m=>phraseKey(spoken(m))));
+    const groups=[rows.filter(m=>active.has(phraseKey(m))),rows.filter(m=>!active.has(phraseKey(m)))];
+    const result=[];
+    for(const group of groups)for(let i=0;i<group.length;i+=2)result.push(group.slice(i,i+2));
+    return result;
+  }
   async function references(rows){
     return Promise.all(rows.map(async m=>({court:m.court,rank:m.rank,hash:await identity(m)})));
   }
@@ -167,9 +176,8 @@
       const preset=await post('courtBroadcast',{...auth,action:'voices'}).catch(()=>null);
       const ready=new Set((preset?.pack?.phrases||[]).map(phraseKey));
       const missing=rows.filter(m=>!ready.has(phraseKey(m)));
-      for(let i=0;i<missing.length;i+=2){
+      for(const batch of batches(board,missing)){
         if(warming.get(gameId)!==entry)return false;
-        const batch=missing.slice(i,i+2);
         extend(null,await post('courtVoiceLine',{...auth,rows:await references(batch)}),batch);
       }
       return true;
@@ -197,10 +205,11 @@
     for(const b of [control,clear])b.style.cssText='font-size:14px;min-height:44px;padding:8px 13px;border:1px solid #56565e;background:#26262b;color:#ddd;border-radius:12px';
     hideClear(true);
     const packFile=document.createElement('input'),load=document.createElement('button');
+    let previousActive=new Set();
     let pack=null,scope='',lineup='',manual=false,revision=0,attempts=0,retryAt=0,loading;
     // A late download must never replace a selected file or a different match.
     function forget(){
-      ++revision;scope=lineup='';manual=false;attempts=retryAt=0;loading=null;
+      ++revision;previousActive.clear();scope=lineup='';manual=false;attempts=retryAt=0;loading=null;
       resetPack();load.disabled=false;
     }
     function prepare(state){
@@ -219,6 +228,9 @@
       if(!names.size){if(lineup)forget();return;}
       if(next===lineup&&(loading||!retryAt||Date.now()<retryAt||attempts>=3))return;
       if(next!==lineup){attempts=0;lineup=next;}
+      const activeKeys=new Set((state.board.active||[]).filter(complete).map(m=>phraseKey(spoken(m))));
+      const wasReady=pack&&activeKeys.size&&[...activeKeys].every(k=>previousActive.has(k)&&pack.phrases.has(k));
+      previousActive=activeKeys;
       const token=++revision;
       attempts++;retryAt=0;
       const current=()=>revision===token&&host.open&&!manual;
@@ -268,9 +280,16 @@
               }else retryAt=Date.now()+5000;
             }
           };
-          for(let i=0;i<missing.length&&current();i+=2){
-            await fill(missing.slice(i,i+2));
+          // Guest registration often triggers a transient queue immediately
+          // before the substitution. Coalesce it without delaying a new court.
+          if(wasReady&&!state.board.round&&missing.length)await new Promise(resolve=>setTimeout(resolve,1800));
+          for(const group of batches(state.board,missing)){
+            if(!current())return;
+            await fill(group);
             if(current()&&rows.every(covers))display();
+            else if(current()&&activeKeys.size&&[...activeKeys].every(k=>pack?.phrases.has(k))){
+              load.textContent='3번 성우 · 현재 코트 준비됨';
+            }
           }
         }
         if(current())display();
@@ -1019,5 +1038,5 @@
       }};
   }
   globalThis.CourtCall={create,daily,team,batch,warm};
-  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack,team,batch,extend,boardRows,warm};
+  if(typeof module==='object'&&module.exports)module.exports={mix,parsePack,team,batch,extend,boardRows,batches,warm};
 })();
