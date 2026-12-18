@@ -133,7 +133,7 @@ function plan(line,ctx){
     const absent=/취소|불참|조퇴/.test(cmd.reason);
     const reason=absent?cmd.reason+' · 출전 제외':cmd.reason.startsWith('지각')?'지각으로 일시 제외':'일시 제외';
     const seats=remaining.length?'남은 경기 '+remaining.join(' · '):'남은 배정 없음';
-    const note=cmd.late?(absent?'명부와 기록은 유지합니다. 남은 자리는 경기별로 교체해 주세요.':'도착 전 필요한 자리만 교체하세요. 이후 경기는 그대로 둡니다.'):
+    const note=cmd.late?(absent?'명부와 기록은 유지합니다. 남은 자리는 경기별로 교체해 주세요.':cmd.reason==='휴식'?'현재 경기와 남은 배정은 유지합니다. 필요한 자리만 교체하고 돌아오면 복귀하세요.':'도착 전 필요한 자리만 교체하세요. 이후 경기는 그대로 둡니다.'):
       '교체한 경기는 되돌리지 않습니다. 남은 배정대로 출전합니다.';
     return {title:p.n+' · '+(cmd.late?reason:'도착 확인 및 복귀'),person:identity(p),
       note:seats+'\n'+note,
@@ -269,7 +269,7 @@ function reset(){
   voice?.forget();
   voice?.cancel();
   voice?.setWriting(false);
-  pendingBookings=null;pendingCourt=null;sourceRev=0;
+  pendingChoices=null;pendingCourt=null;sourceRev=0;
   owner=rosterKey='';linkedDesk=fromLink=false;follow=null;followReadyAt=0;
   changeBox.replaceChildren();
   changeBox.hidden=true;
@@ -368,15 +368,45 @@ function swapChoices(text,token,prior=[]){
 }
 // Short speech-style instructions use the same live targets as the score cards.
 // Picking a team or a reservation only creates a draft, never a submission.
-let selectedBooking=null,choiceStamp=null,pendingCourt=null,pendingBookings=null;
+let selectedBooking=null,choiceStamp=null,pendingCourt=null,pendingChoices=null;
 function teamAction(request,op){
   const {action,court,rank,names,handoff}=request;
   const current=Number(op.d.currentRound)||_teamOfficialOverviewData(op.d).currentRound;
   const list=[];
-  if(action==='finish'){
+  const active=op.d.matches.filter(m=>Number(m.round)===current&&!m.win&&!m.voided&&
+    !m.waiting&&!['waiting','queued','pending','finished','void','대기','종료'].includes(m.status));
+  if(action==='swap'||action==='status'){
+    const {out,incoming,match}=window.VoiceIntents.playerTarget(active,request);
+    if(action==='status'){
+      const absent=!!_lateOn(out);
+      for(const [state,value] of absent?[['wait','복귀']]:[['rest','휴식'],['done','조퇴']]){
+        if(!request.state||request.state===state)list.push({label:out+' · '+value,line:out+' '+value,state});
+      }
+      if(!list.length)bad(absent?'이미 제외된 선수입니다. 복귀할 수 있어요.':'이미 출전 가능한 선수입니다.');
+    }else{
+      if(!match){
+        if(!incoming)bad('진행 중인 경기가 없습니다. 교체할 경기 번호를 확인하세요.');
+        for(const m of openGames(op.d.matches,out)){
+          const line=m.num+'번 '+out+' 대신 '+incoming+' 교체';
+          try{
+            const p=plan(line,deskContext(op));
+            if(!guard.check(op.d,{...p.command,desk:{start:op.start,rev:sourceRev}}))
+              list.push({label:p.place+' · '+p.title,line,incoming});
+          }catch{/* Not an eligible substitute for this game. */}
+        }
+      }else{
+        for(const c of deskContext(op).options(match,out)){
+          if(incoming&&c.name!==incoming||_lateOn(c.name)||op.people.filter(p=>p.n===c.name).length!==1)continue;
+          list.push({label:c.name+(c.crossTeam?' · 상대 팀':''),line:match.num+'번 '+out+' 대신 '+c.name+' 교체',incoming:c.name});
+        }
+      }
+      if(!list.length)bad('이 경기에서 교체할 수 없습니다. 같은 라운드 출전과 제외 상태를 확인하세요.');
+    }
+  }else if(action==='finish'){
     if(handoff)bad('청홍전에서는 이긴 팀을 먼저 입력하세요. 라운드가 끝나면 다음 대진으로 넘어갑니다.');
-    const matches=op.d.matches.filter(m=>Number(m.round)===current&&(!court||Number(m.court)===court)&&!m.win&&!m.voided&&
-      !m.waiting&&!['waiting','queued','pending','finished','void','대기','종료'].includes(m.status));
+    const matches=names?.length
+      ?[window.VoiceIntents.finishMatch(active,names,court)]
+      :active.filter(m=>!court||Number(m.court)===court);
     if(!matches.length)bad('현재 라운드에 해당하는 진행 경기가 없습니다.');
     if(new Set(matches.map(m=>Number(m.court))).size!==matches.length)bad('코트가 겹칩니다. 경기 번호를 확인하세요.');
     if(matches.length===1)pendingCourt={scope:voiceScope(),num:matches[0].num,at:Date.now()};
@@ -395,19 +425,21 @@ function teamAction(request,op){
   const choose=item=>{
     if(choiceStamp!==stamp||!dialog.open||busy)return;
     if(!stamp.scope||stamp.scope!==voiceScope()||input.value!==stamp.text)return clear('대진이 바뀌었습니다. 다시 확인하세요.');
-    pendingCourt=pendingBookings=null;voice?.cancel();
-    if(action==='finish')input.value=item.line;
+    pendingCourt=pendingChoices=null;voice?.cancel();
+    if(action!=='unbook')input.value=item.line;
     if(action==='unbook')input.value='예약 취소';
     review(false,action==='unbook'?item:null);
   };
-  if(list.length===1)return choose(list[0]);
-  if(action==='unbook')pendingBookings={scope:stamp.scope,list,text:stamp.text,at:Date.now()};
-  if(pendingCourt||pendingBookings){input.value='';stamp.text='';}
+  const player=action==='swap'||action==='status';
+  if(list.length===1&&(!player||request.state||names.length===2))return choose(list[0]);
+  if(action==='unbook'||player)pendingChoices={scope:stamp.scope,list,request,text:stamp.text,at:Date.now()};
+  if(pendingCourt||pendingChoices){input.value='';stamp.text='';}
   preview.hidden=false;
-  preview.textContent=action==='finish'?'어느 팀이 이겼나요?':'취소할 예약 한 건을 선택하세요.';
+  preview.textContent=action==='swap'?(names.length===1?names[0]+' 님 대신 들어갈 선수를 입력하거나 선택하세요.':'교체할 경기를 선택하세요.'):
+    action==='status'?'변경할 상태를 입력하거나 선택하세요.':action==='finish'?'어느 팀이 이겼나요?':'취소할 예약 한 건을 선택하세요.';
   for(const [index,item] of list.entries()){
     const b=document.createElement('button');
-    b.type='button';b.textContent=(action==='unbook'?(index+1)+'. ':'')+item.label;b.onclick=()=>choose(item);
+    b.type='button';b.textContent=(action==='unbook'||player?(index+1)+'. ':'')+item.label;b.onclick=()=>choose(item);
     preview.append(b);
   }
   preview.scrollIntoView?.({block:'nearest'});
@@ -488,12 +520,18 @@ function review(manual=false,booking=null){
     if(!op||op.id!==owner)return;
     try{
       voice?.checkInput();
-      const prior=pendingBookings;
-      pendingBookings=null;
+      const prior=pendingChoices;
+      pendingChoices=null;
       if(prior&&Date.now()-prior.at<60000){
-        const i=window.VoiceIntents.choiceIndex(input.value,prior.list.map(r=>r.command));
+        const booking=prior.request.action==='unbook';
+        const i=booking?window.VoiceIntents.choiceIndex(input.value,prior.list.map(r=>r.command)):
+          window.VoiceIntents.playerReply(input.value,prior.request,prior.list,op.people.map(p=>p.n));
         if(i>=0){
-          if(!prior.scope||prior.scope!==voiceScope())return clear('예약이 바뀌었습니다. 다시 선택하세요.');
+          if(!prior.scope||prior.scope!==voiceScope())return clear('대진 또는 예약이 바뀌었습니다. 다시 선택하세요.');
+          if(!booking){
+            voice?.cancel();input.value=prior.list[i].line;
+            return review(false);
+          }
           input.value=prior.text;
           return review(false,prior.list[i]);
         }
@@ -504,7 +542,10 @@ function review(manual=false,booking=null){
         input.value=pendingCourt.num+'번 '+reply[1]+'팀 승';
       }
       pendingCourt=null;
-      const request=!voice?.draft?.()&&window.VoiceIntents?.operation?.(input.value,'team',op.people.map(p=>p.n));
+      const roster=op.people.map(p=>p.n);
+      const request=!voice?.draft?.()&&(voice?.operation?voice.operation(roster,()=>review(true)):
+        window.VoiceIntents?.operation?.(input.value,'team',roster));
+      if(request?.action==='clarify')return;
       if(request?.action==='winner')input.value=request.court+'코트 '+request.team+'팀 승';
       else if(request)return teamAction(request,op);
     }catch(e){return clear(e.message);}

@@ -503,6 +503,46 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
     }
     return found;
   }
+  // A typed nickname or typo is a question, not permission to change a
+  // participant. Only propose whole instructions that parse with a real name.
+  function operation(roster,retry){
+    const text=input.value;
+    const parse=line=>root.VoiceIntents?.operation?.(line,mode,roster);
+    let issue;
+    try{const exact=parse(text);if(exact)return exact;}catch(e){issue=e;}
+    const raw=compact(text);
+    if(raw.length<=80&&!/[?？\r\n#@:]|하지|아니|말고|나중|다음|취소|예약|지않|금지|말아|빼지|내일/.test(raw)&&
+       /교체|대신|바꿔|빼고|자리에|종료|끝|휴식|쉬게|상태|대기|조퇴|복귀|마무리/.test(raw)){
+      const names=roster.filter(n=>/^[가-힣]{3,4}$/.test(n));
+      const options=new Map();
+      for(const token of raw.matchAll(/(?=([가-힣]{2,4}))/g)){
+        const i=token.index;
+        if(i&&!/(?:대신에?|에서|빼고|자리에|코트|경기|게임|중인|선수|랑|하고|와|과|를|을|교체)$/.test(raw.slice(0,i)))continue;
+        if(names.some(n=>raw.startsWith(n,i)))continue;
+        for(const name of names){
+          const part=token[1].slice(0,name.length);
+          const short=name.length===3&&part.startsWith(name.slice(1))&&names.some(n=>n!==name&&n.slice(1)===name.slice(1));
+          const heard=short?name.slice(1):part;
+          if(roster.includes(heard)||!short&&!oneSound(heard,name)||roster.filter(n=>n===name).length!==1)continue;
+          const sentence=raw.slice(0,i)+name+raw.slice(i+heard.length);
+          try{
+            const cmd=parse(sentence);
+            if(!cmd?.names?.includes(name)||!['finish','status','swap'].includes(cmd.action))continue;
+            options.set(sentence,{line:heard+' → '+name,sentence,question:'선수 이름을 확인하세요.',resolvePlayer:true});
+          }catch{/* Another name or action is still ambiguous. */}
+        }
+      }
+      if(options.size){
+        const token=available();
+        if(!token||options.size>5)throw Error('성을 포함해 선수 이름을 다시 입력하세요.');
+        const rows=[...options.values()].map(o=>({...o,resolvePlayer:retry}));
+        offerChoices(rows,text,token,recent(token),true);
+        return {action:'clarify'};
+      }
+    }
+    if(issue)throw issue;
+    return null;
+  }
   function offerText(){
     const token=available(),text=input.value;
     if(!token||!text||pending||picking||spoken||refused||
@@ -614,7 +654,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
       stage((question?'제안':target?'선수':'지시')+' 선택 대기 · '+(route||'GPT 미전송'));
       tell((route||(typed?'입력':'입력'))+' · “'+text+'”\n'+(question||(target?'‘'+target+'’에 해당하는 선수를 선택하세요.':'맞는 내용을 선택하세요.')));
       picker.hidden=false;
-      for(const {line,sentence,target,expandName} of options){
+      for(const {line,sentence,target,expandName,resolvePlayer} of options){
         const choice=document.createElement('button');
         choice.type='button';choice.textContent=line;
         choice.onclick=()=>{
@@ -622,6 +662,10 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
           if(available()!==token||input.value!==text||task.previous!==recent(token).at(-1)){decline('경기 상태가 바뀌었습니다. 다시 입력하세요.');return;}
           if(numbered&&slots?.options!==options){decline('이전 선택이 만료됐어요. 다시 입력하세요.');return;}
           slots=null;dismissChoices();
+          if(resolvePlayer){
+            cancel();input.value=sentence;
+            return resolvePlayer();
+          }
           if(expandName){hear(sentence,[],token,false,true);return;}
           if(target){
             hear(sentence,[],token,true,typed);
@@ -674,7 +718,7 @@ function mount({dialog,input,mode,scope,names,reset,review,cloud,validate,onWrit
       return who.names[0];
     }
   }
-  return {cancel,forget,remember,correction,nextCommand,setWriting,translate,ask,route,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
+  return {cancel,forget,remember,correction,operation,nextCommand,setWriting,translate,ask,route,offerText,preservesInput,reveal,draft:()=>spoken?.draft,checkInput(){
     if(picking)throw Error('먼저 제안된 내용을 선택하세요.');
     if(pending)throw Error('GPT가 요청을 확인하고 있습니다.');
     if(spoken&&(input.value!==spoken.line||available()!==spoken.token))throw Error('대진 또는 선수 상태가 바뀌었습니다. 다시 입력하세요.');

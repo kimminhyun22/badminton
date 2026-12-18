@@ -309,11 +309,42 @@ function actionState(){
 }
 function choicesFor(request,state){
   const {action,court,names,rank,handoff}=request;
+  if(action==='swap'||action==='status'){
+    const players=session.players;
+    const active=state.active.filter(m=>!m.completedAt&&!m.cancelledAt);
+    const {out,incoming,match}=window.VoiceIntents.playerTarget(active,request,players);
+    const p=one(players,out),id=p.id;
+    if(!id||p.registrationCancelled||officialStatusBusy(p)||match&&officialTaskTargetBusy(match,'match'))
+      throw Error('선수 또는 경기 변경을 확인 중입니다. 현황을 확인하세요.');
+    const playing=p.locked||p.status==='playing';
+    if(!!match!==!!playing||p.currentMatchId&&!match)throw Error('선수 상태와 진행 경기가 다릅니다. 대진을 다시 확인하세요.');
+    const revision=officialStatusRevision(p),status=p.status;
+    if(action==='status'){
+      if(officialStatusSendingId)throw Error('다른 선수의 상태를 처리 중입니다.');
+      if(request.state==='wait'&&playing)throw Error(p.afterMatchStatus?'경기 후 상태가 이미 지정됐습니다. 경기 종료 후 대기로 변경하세요.':'경기 중입니다. 경기가 끝나면 대기로 돌아갑니다.');
+      if(playing&&request.state&&p.afterMatchStatus===request.state)throw Error('이미 경기 후 같은 상태로 예약되어 있습니다.');
+      const labels={rest:'휴식',wait:'대기 복귀',done:'운동 종료'};
+      const choices=officialPlayerStatusChoices(p,state.actor).filter(k=>labels[k]&&(!request.state||k===request.state)&&(!playing||k!==p.afterMatchStatus));
+      if(!choices.length)throw Error(out+' 님은 이미 해당 상태이거나 지금 변경할 수 없습니다.');
+      return choices.map(k=>({id,type:action,out,state:k,playing:!!playing,status,revision,
+        label:out+' · '+(playing?match.court+'코트 경기 후 ':'')+labels[k]}));
+    }
+    if(!match)throw Error(out+' 님은 진행 중인 경기에 없습니다. 대기 대진은 순위를 지정하세요.');
+    const pool=officialActiveReplaceCandidates(match);
+    const list=[...pool.waiting,...pool.others].filter(c=>(!incoming||c.name===incoming)&&
+      players.filter(r=>r.name===c.name).length===1&&players.some(r=>String(r.id)===String(c.id)&&r.name===c.name&&!r.registrationCancelled&&!officialStatusBusy(r)));
+    if(!list.length)throw Error('교체할 수 있는 선수가 없습니다. 출전·휴식 상태를 확인하세요.');
+    return list.map(c=>({id,type:action,out,incoming:c.name,matchId:match.id,status,revision,candidate:c,
+      label:c.name+' · '+c.meta}));
+  }
   if(action==='finish'){
     if(handoff&&(!session.capabilities.officialAutoHandoffV1||session.event.finishMode||
       !state.next.some(q=>!q.restPass&&officialQueueReadyForHandoff(q))))
       throw Error('바로 입장할 다음 대진을 확인할 수 없어 경기를 종료하지 않았습니다.');
-    const matches=state.active.filter(m=>!m.completedAt&&!m.cancelledAt&&(!court||Number(m.court)===court));
+    const active=state.active.filter(m=>!m.completedAt&&!m.cancelledAt);
+    const matches=names?.length
+      ?[window.VoiceIntents.finishMatch(active,names,court,session.players)]
+      :active.filter(m=>!court||Number(m.court)===court);
     if(!matches.length)throw Error((court?court+'코트에서 ':'')+'진행 중인 경기가 없습니다.');
     if(new Set(matches.map(m=>Number(m.court))).size!==matches.length)throw Error('코트 배정이 겹칩니다. 현재 대진을 확인하세요.');
     return matches.map(m=>({type:'finish',id:m.id,label:activeMatchLabel(m)}));
@@ -328,7 +359,7 @@ function choicesFor(request,state){
   if(!q)throw Error('현재 대기 순위를 확인하세요.');
   return [{type:action,id:queueIdentity(q),rank,held:!!q.restPass,target:q.targetCourt,label:rank+'순위 · '+teamNames(q)}];
 }
-let selection=null,bookingList=null,openBookings='';
+let selection=null,pendingChoices=null,openBookings='';
 function bookingStamp(){
   return JSON.stringify([(session.reservations||[]).map(r=>[r.id,r.team1,r.team2,r.mode]),
     eventNextList().map(q=>[q.reservationId,q.partnerReservationId,!!q.manualComposed])]);
@@ -341,6 +372,13 @@ async function runChoice(ticket,choice){
     if(selection!==ticket||input.value!==ticket.text||!id||
        JSON.stringify(choicesFor(ticket.request,state))!==ticket.signature)
       throw Error('선택한 경기 또는 예약이 바뀌었습니다. 다시 확인하세요.');
+    if(type==='status'||type==='swap'){
+      if(type==='swap'&&choice.candidate.swap){
+        const other=window.VoiceIntents.finishMatch(state.active,[choice.incoming],Number(choice.candidate.court),session.players);
+        if(other.id!==choice.candidate.matchId||officialTaskTargetBusy(other,'match'))throw Error('맞교환할 경기를 다시 확인하세요.');
+      }
+      return;
+    }
     const pending=officialRequests.some(r=>officialRequestPending(r)&&
       (type==='finish'?r.matchId===id:type==='pair'?r.reservationId===id:r.queueId===id));
     if(pending)throw Error('이미 처리 중입니다. 대진판을 확인하세요.');
@@ -373,7 +411,17 @@ async function runChoice(ticket,choice){
       check();
       sending=true;showBusy(true);voice?.forget();dialog.close();
     };
-    if(type==='finish')await sendOfficialCourtComplete(owner,id,undefined,start);
+    if(type==='swap'||type==='status'){
+      if(type==='status'&&!choice.playing&&choice.state!=='done'&&!confirm(label+' 처리할까요?'))return;
+      const correction=correctionFor(type==='swap'?'코트':choice.state==='rest'?'휴식':choice.state==='wait'?'복귀':'');
+      start();
+      if(type==='swap')await sendOfficialActiveReplace(owner,choice.matchId,id,choice.candidate,correction);
+      else{
+        officialStatusSendingId=String(id);
+        try{await sendOfficialPlayerStatus(owner,choice.state,id,correction);}
+        finally{officialStatusSendingId='';}
+      }
+    }else if(type==='finish')await sendOfficialCourtComplete(owner,id,undefined,start);
     else if(type==='pair')await sendOfficialPartnerCancel(owner,id,start);
     else if(type==='queue')await sendOfficialQueueDelete(owner,id,start);
     else if(type==='hold')await sendOfficialQueueHold(owner,id,start);
@@ -395,15 +443,17 @@ async function reviewAction(request){
   el('fieldError').textContent='';
   const choices=choicesFor(request,actionState());
   const ticket=selection={request,text:input.value,signature:JSON.stringify(choices)};
-  if(choices.length===1)return runChoice(ticket,choices[0]);
-  if(request.action==='unbook'){
-    bookingList={ticket,choices,at:Date.now()};
+  const player=request.action==='swap'||request.action==='status';
+  if(choices.length===1&&(!player||request.state||request.names.length===2))return runChoice(ticket,choices[0]);
+  if(request.action==='unbook'||player){
+    pendingChoices={ticket,choices,at:Date.now()};
     input.value=ticket.text='';
   }
-  preview.textContent=request.action==='finish'?'종료할 코트를 선택하세요.':'취소할 예약 한 건을 선택하세요.';
+  preview.textContent=request.action==='swap'?request.names[0]+' 님 대신 들어갈 선수를 입력하거나 선택하세요.':
+    request.action==='status'?'변경할 상태를 입력하거나 선택하세요.':request.action==='finish'?'종료할 코트를 선택하세요.':'취소할 예약 한 건을 선택하세요.';
   for(const [index,choice] of choices.entries()){
     const button=document.createElement('button');
-    button.type='button';button.textContent=(request.action==='unbook'?(index+1)+'. ':'')+choice.label;
+    button.type='button';button.textContent=(request.action==='unbook'||player?(index+1)+'. ':'')+choice.label;
     button.onclick=()=>runChoice(ticket,choice);
     preview.append(button);
   }
@@ -424,7 +474,7 @@ function openDesk(focus){
   if(busy)return;
   voice?.forget();voice?.cancel();
   const state=officialTaskState();if(!state)return;
-  bookingList=null;fromLink=linkedDesk=false;owner=state.actor.id;opening=lineup();openBookings=bookingStamp();openedScope=window.clubCheckin?.scope;input.value='';
+  pendingChoices=null;fromLink=linkedDesk=false;owner=state.actor.id;opening=lineup();openBookings=bookingStamp();openedScope=window.clubCheckin?.scope;input.value='';
   el('fieldError').textContent=window.clubCheckin?.gameDate?window.clubCheckin.gameDate+' · '+session.arrivalClub+' · 이 게임에 적용합니다.':'';if(!dialog.open)dialog.showModal();
   dialog.querySelectorAll('details').forEach(node=>node.open=false);
   dialog.scrollTop=0;
@@ -452,8 +502,9 @@ input.addEventListener('keydown',e=>{
     else if(e.isComposing)el('fieldError').textContent='입력을 마친 뒤 전송하세요.';
   }
 });
-el('fieldForm').onsubmit=async e=>{
-  e.preventDefault();if(busy||!dialog.open)return;
+el('fieldForm').onsubmit=e=>{e.preventDefault();return submitField();};
+async function submitField(){
+  if(busy||!dialog.open)return;
   if(voice?.listening()){voice.reveal();return;}
   input.blur();
   try{
@@ -461,17 +512,25 @@ el('fieldForm').onsubmit=async e=>{
     if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
     voice?.checkInput();
     if(!fromLink&&!voice?.draft?.()){
-      const prior=bookingList;
-      bookingList=null;
+      const prior=pendingChoices;
+      pendingChoices=null;
       if(prior&&Date.now()-prior.at<60000){
-        const i=window.VoiceIntents.choiceIndex(input.value,prior.choices);
+        const i=prior.ticket.request.action==='unbook'?window.VoiceIntents.choiceIndex(input.value,prior.choices):
+          window.VoiceIntents.playerReply(input.value,prior.ticket.request,prior.choices,session.players.map(p=>p.name));
         if(i>=0){
           selection=prior.ticket;selection.text=input.value;
           return await runChoice(selection,prior.choices[i]);
         }
       }
-      const request=window.VoiceIntents?.operation?.(input.value,'daily',session.players.map(p=>p.name));
-      if(request)return await reviewAction(request);
+      const roster=session.players.map(p=>p.name);
+      const request=voice?.operation?voice.operation(roster,submitField):
+        window.VoiceIntents?.operation?.(input.value,'daily',roster);
+      if(request?.action==='clarify')return;
+      if(request?.action==='swap'&&!request.explicit&&request.names.length===2&&
+         !request.names.some(n=>officialTaskState()?.active.some(m=>[...m.t1,...m.t2].includes(n)))){
+        // Keep the queue picker when neither player is on court.
+        input.value=request.names.join(' 대신 ')+' 교체';
+      }else if(request)return await reviewAction(request);
     }
     if(!fromLink&&!isSampleMode()&&voice?.route?.())return;
     if(!fromLink&&voice?.offerText())return;
@@ -528,7 +587,7 @@ el('fieldForm').onsubmit=async e=>{
     voice?.forget();showBusy(true);dialog.close();await run();
   }catch(err){if(dialog.open){el('fieldError').textContent=err.message;el('fieldError').scrollIntoView?.({block:'nearest'});}else toast('현황에서 처리 결과를 확인하세요.');}
   finally{if(busy)showBusy(false);}
-};
+}
 window.fieldDeskConnection=v=>{connected=v;refresh();};
 window.fieldDeskRefresh=()=>{refresh();queueMicrotask(offer);};
 setInterval(refresh,3000);

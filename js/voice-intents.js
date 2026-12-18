@@ -181,26 +181,200 @@ function lateCover(text,names){
   if(names.some(n=>n&&[m[1],m[2]].some(q=>['이','가','은','는','을','를','로','님'].some(end=>plain(n)===q+end&&s.includes(q+end)))))return null;
   return {out:out[0],incoming:incoming[0]};
 }
+// Resolve complete names before removing spoken particles. If two parses fit
+// (e.g. a short name and a longer name ending in 이), neither is safe.
+function nameAliases(roster){
+  const aliases=new Map();
+  for(const name of roster){
+    if(typeof name!=='string')continue;
+    const k=plain(name);
+    if(!/^[가-힣a-z0-9]{2,20}$/.test(k))continue;
+    for(const a of /^[가-힣]{3}$/.test(k)?[k,k.slice(1)]:[k]){
+      aliases.set(a,aliases.has(a)?null:name);
+    }
+  }
+  return aliases;
+}
+function finishNames(subject,roster){
+  const aliases=nameAliases(roster);
+  const results=[];
+  const suffix=/^(?:선수님|선수|님)?(?:이네|네|이)?(?:팀|조|쪽)?(?:이|가|은|는|의|께서)?(?:지금|현재)?(?:(?:경기|게임|운동)?(?:진행중인?|진행하는|진행하고있는|중인|하는|하고있는|뛰는|뛰고있는|치는|치고있는|있는|들어간|참여중인|참가한|포함된))?(?:코트|대진|경기|게임)?(?:중인|중)?(?:에서|의|는|은)?$/;
+  function read(rest,chosen){
+    if(chosen.length===4)return;
+    for(let i=2;i<=Math.min(rest.length,20);i++){
+      const token=rest.slice(0,i);
+      if(!aliases.has(token))continue;
+      const tail=rest.slice(i),row=chosen.concat(aliases.get(token));
+      if(suffix.test(tail))results.push(row);
+      if(results.length>1)fail(identity);
+      const joint=tail.match(/^(?:님|선수님|선수)?(?:이랑|하고|랑|와|과|,|，|·|\/|대|vs)/);
+      if(joint)read(tail.slice(joint[0].length),row);
+      if(tail.length>=2)read(tail,row);
+    }
+  }
+  read(subject,[]);
+  if(!results.length)fail('진행 중인 선수 이름이나 코트 번호를 확인하세요.');
+  const hits=results[0];
+  if(hits.includes(null)||new Set(hits).size!==hits.length)fail(identity);
+  return hits;
+}
+// A name identifies a game, never the winning side. Recheck both the printed
+// names and (for free play) the actual player IDs when confirming a change.
+function finishMatch(matches,names,court,players){
+  let chosen;
+  for(const n of names){
+    const key=plain(n);
+    const found=matches.filter(m=>[...(m.t1||[]),...(m.t2||[])].some(x=>typeof x==='string'&&plain(x)===key));
+    if(!found.length)fail(n+' 님은 현재 진행 중인 경기에 없습니다.');
+    if(found.length!==1)fail('진행 경기가 겹칩니다. 코트 번호로 확인하세요.');
+    const m=found[0],slots=[...(m.t1||[]),...(m.t2||[])];
+    if(chosen&&chosen!==m)fail('서로 다른 코트의 선수입니다. 한 경기만 입력하세요.');
+    if(!Number.isSafeInteger(Number(m.court))||Number(m.court)<1||court&&Number(m.court)!==court)
+      fail('선수와 코트가 일치하지 않습니다. 진행 경기를 확인하세요.');
+    if(slots.length!==4||slots.some(x=>typeof x!=='string'||!plain(x))||new Set(slots.map(plain)).size!==4)fail(identity);
+    if(players){
+      const ids=[...(m.t1Ids||[]),...(m.t2Ids||[])];
+      const rows=players.filter(p=>p.name===n),id=rows[0]?.id;
+      if(!id||rows.length!==1||rows[0].status!=='playing'||rows[0].currentMatchId&&rows[0].currentMatchId!==m.id||
+         ids.length!==4||ids[slots.map(plain).indexOf(key)]!==id||!m.playerIds?.includes(id)||
+         matches.filter(g=>g.playerIds?.includes(id)).length!==1)fail('현재 출전 선수와 코트 배정을 다시 확인하세요.');
+    }
+    chosen=m;
+  }
+  if(!chosen||matches.filter(m=>Number(m.court)===Number(chosen.court)).length!==1)
+    fail('코트 배정이 겹칩니다. 현재 대진을 확인하세요.');
+  return chosen;
+}
+// A player can be named before a court or without a number. Do not
+// consume a queue rank, a future round, or only part of a longer request.
+function playerOperation(s,roster,place){
+  if(!/교체|바꾸|바꿔|변경|대신|대타|빼고|자리에|투입|상태|휴식|쉬|쉴|대기|출전|복귀|조퇴|운동|퇴장|귀가|오늘|종료|먼저|맞교환|교환|뛰게|참가중|참가가능|→|->/.test(s)||
+     /예약|대진재|순위|라운드|다음경기|다음게임|나중|하지마|말고|아니|그리고|지금말고/.test(s)||
+     /취소/.test(s)&&!/(?:휴식|쉬는거)취소(?:해줘|해주세요)?$/.test(s))return null;
+  const aliases=nameAliases(roster);
+  const keys=[...aliases.keys()].filter(k=>s.includes(k)).sort((a,b)=>b.length-a.length);
+  if(!keys.length)return null;
+  const found=[];
+  let line=s.replace(new RegExp(keys.join('|'),'g'),k=>{
+    found.push(keys.some(a=>a!==k&&k.startsWith(a)&&/^(이|가|을|를|은|는|님|선수|로)$/.test(k.slice(a.length)))?null:aliases.get(k));
+    return '@';
+  });
+  if(!found.length||found.length>2)return null;
+  const live='(?:진행중(?:인)?|진행하고있는|뛰고있는|치는|치고있는|하고있는|뛰는|있는|들어간)';
+  const game='(?:경기|게임|겜|시합|코트|대진)';
+  const where='(?:(?:지금|현재|이번)?(?:'+live+game+'|'+game+live+'|'+live+'|'+game+')(?:중인데|인데|중인|중|에서|에|의|는|은)?(?:선수)?)';
+  line=line.replace(/^(?:현재|지금)?(?:선수)?(?=@)/,'').replace(new RegExp('^'+where+'(?=@|'+place+')'),'');
+  const courtToken=line.match(new RegExp('^'+place+'|^@'+tag+place));
+  let court=0;
+  if(courtToken){
+    court=number(courtToken[1]||courtToken[2],99);
+    line=(courtToken[0].startsWith('@')?'@':'')+line.slice(courtToken[0].length);
+  }
+  line=line.replace(new RegExp('^'+where+'(?=@)'),'').replace(/^선수(?=@)/,'');
+  const explicit=!!court||/진행중|진행하고|경기중|게임중|경기에서|게임에서|코트|뛰는|뛰고|치고|치는|들어간/.test(s);
+  const request=(action,extra={})=>{
+    if(found.some(n=>!n||!/^[가-힣a-zA-Z0-9]{2,20}$/.test(n))||new Set(found).size!==found.length)fail(identity);
+    return {action,names:found,court,explicit,...extra};
+  };
+  const ask='(?:좀)?(?:해|해줘|해주세요|해주라|해줄래|해줄래요|시켜|시켜줘|시켜주세요|부탁해|부탁해요|줘|주세요|요)?';
+  const lead='@(?:님|선수님|선수)?(?:이가|이를|이는|이(?!번)|가|은|는|을|를|한테|께서)?(?:좀)?';
+  const change='(?:선수)?(?:교체|맞교환|교환|변경|바꿔|바꾸기|바꿔주기|대타|대체|투입|넣어|입장|뛰게|출전|들어가게|들어가|들어와)';
+  const sub=courtTerms(line).replace(new RegExp('^('+lead+')'+where+'(?=대신|자리에|빼고|교체|선수교체|바꿔|@)'),'$1');
+  if(found.length===2){
+    const directed='(?:교체(?:해줘|해주세요)?[,，]?|대신에?|빼고(?:대신)?|자리에|대타(?:로)?|에서|→|->)';
+    const both='(?:이랑|랑|와|과|하고|,|，|/|↔|·)?';
+    const next='@'+tag+'(?:으로|로)?(?:좀)?';
+    if(new RegExp('^'+lead+directed+next+'(?:'+change+')?'+ask+'$').test(sub)||
+       new RegExp('^'+lead+'@'+tag+'(?:으로|로)(?:'+change+')?'+ask+'$').test(sub))
+      return request('swap');
+    if(new RegExp('^(?:선수)?(?:교체|맞교환|교환)?'+lead+both+next+change+ask+'$').test(sub)||
+       new RegExp('^(?:선수)?(?:교체|맞교환|교환)'+lead+both+next+'$').test(sub))
+      return request('swap',{mutual:true});
+    return null;
+  }
+  if(new RegExp('^(?:'+lead+'(?:선수)?(?:교체|바꿔|대타|교체하기)|(?:선수)?교체'+lead+')'+ask+'$').test(sub))
+    return request('swap');
+  const after='(?:이번|지금|현재|진행중인)?(?:경기|게임|겜|판|시합)?(?:가|이)?(?:끝나고|끝나면|끝난후에?|마치고|종료후에?|후에?)';
+  const body=line.replace(new RegExp('^'+lead),'');
+  if(body===line)return null;
+  const delayed=body.match(new RegExp('^'+after));
+  const rest=delayed?body.slice(delayed[0].length):body.replace(new RegExp('^'+where+'(?=상태|휴식|잠깐|쉬게|조퇴|복귀|운동종료)'),'');
+  const stem=rest.replace(/^(?:지금|이제|일단)?(?:선수)?(?:상태(?:를|는|변경)?)?(?:잠깐|잠시|좀)?/,'');
+  const is=word=>new RegExp('^(?:'+word+')(?:상태)?(?:으로|로)?(?:좀)?(?:변경|바꿔|바꾸기|처리|전환|설정|돌려|넣어|보내|등록)?'+ask+'$').test(stem);
+  if(is('휴식(?:중)?|쉬는중|쉬게|쉴게|쉴래|쉰대|쉬는걸로|쉬도록|쉬어|쉬기|쉬어야해|쉬고싶대|휴식하고싶대|쉬고싶어'))return request('status',{state:'rest',after:!!delayed});
+  if(is('(?:다시)?(?:대기(?:중)?|복귀|출전가능|대기복귀|운동복귀|경기복귀|뛰게|참가중|참가가능)|휴식(?:해제|취소|끝|종료|풀어)|쉬는거취소|대기명단'))return request('status',{state:'wait',after:!!delayed});
+  if(is('조퇴|귀가|퇴장|먼저(?:갈게|갔어|간대)|(?:오늘)?운동(?:을|이|은)?(?:종료|끝(?:났어|났어요|났습니다)?|마감)|오늘(?:은)?(?:여기까지|종료|끝)')||
+    (delayed||rest.includes('상태')||/^종료로(?:변경|바꿔|전환)/.test(stem))&&is('종료|끝'))return request('status',{state:'done',after:!!delayed});
+  if(new RegExp('^(?:선수)?상태(?:를)?(?:좀)?(?:바꿔|변경|바꾸기|전환|설정)'+ask+'$').test(rest))
+    return request('status',{state:''});
+  return null;
+}
+// Bind mutual wording only when a single direction is clear. Never silently
+// reverse a directed instruction or pick between two different games.
+function playerTarget(active,request,players){
+  let [out,incoming]=request.names;
+  const present=n=>active.some(m=>[...m.t1,...m.t2].includes(n));
+  if(request.mutual&&incoming&&!present(out)&&present(incoming))[out,incoming]=[incoming,out];
+  const match=request.explicit||request.after||present(out)?finishMatch(active,[out],request.court,players):null;
+  return {out,incoming,match};
+}
+function playerReply(text,request,items,roster){
+  if(!text||/[?？\r\n@#]|말고|아니/.test(text)||/취소/.test(text)&&!/^휴식취소$/.test(plain(text)))return -1;
+  const line=plain(text).replace(/[.!。]+$/,'');
+  if(request.action==='status'){
+    if([...nameAliases(roster).keys()].some(n=>line.includes(n)))return -1;
+    const action=operation(request.names[0]+' 상태를 '+line,'daily',roster);
+    if(action?.action==='status'&&action.state){
+      const i=items.findIndex(row=>row.state===action.state);
+      if(i<0)fail('현재 선택할 수 없는 상태입니다. 선수 상태를 확인하세요.');
+      return i;
+    }
+  }else if(request.action==='swap'){
+    const keys=nameAliases(roster);
+    const aliases=[...keys.keys()].filter(k=>line.startsWith(k)&&/^(?:님|선수)?(?:으로|로)?(?:교체|넣어)?(?:해줘|줘|해주세요)?$/.test(line.slice(k.length)));
+    if(aliases.length>1)fail(identity);
+    const alias=aliases[0];
+    if(keys.has(alias)){
+      const name=keys.get(alias);
+      if(!name)fail(identity);
+      if(items.filter(row=>row.incoming===name).length>1)fail('교체할 경기를 번호로 골라 주세요.');
+      const i=items.findIndex(row=>row.incoming===name);
+      if(i<0)fail('현재 교체할 수 없는 선수입니다. 출전 상태를 확인하세요.');
+      return i;
+    }
+  }
+  return choiceIndex(text,items.map(()=>({names:[]})));
+}
 // Shared by both desks. Resolve words only. The caller must still bind the
 // target to the visible game, check authority and get explicit confirmation.
 function operation(text,mode,names=[]){
-  if(typeof text!=='string'||text.length>180||/[\r\n#@/:]/.test(text))return null;
+  if(typeof text!=='string'||text.length>180||/[\r\n#@:]/.test(text))return null;
   const s=plain(text).replace(/[.!。]+$/,'').replace(/^(?:저기요|부탁인데|지금|자,)/,'')
     .replace(/^(?:방금|아까|기존에)?예약(?:해둔|했던|한|해놓은)(?:거|것|걸|내용|게임|대진)(?:를|을)?(?=좀?취소)/,'예약')
     .replace(/^첫번째코트/,'1코트').replace(/^두번째코트/,'2코트')
     .replace(/^(?:일|한|첫)번(째)?코트/,'1코트')
     .replace(/^(?:코트)([1-9]\d?)(?:번)?(?=경기|게임|종료|완료|끝)/,'$1코트');
   if(!s)return null;
-  if(/(?:어떻게|언제|누가|누구|뭐야|알려|어느|가능|확인해)|[?？]|(?:됐|했|끝났|맞)(?:니|나|나요|어봐|는지|냐|을까)$/.test(s))return null;
+  if(/(?:어떻게|언제|누가|누구|뭐야|알려|어느|가능(?!으로|상태)|확인해)|[?？]|(?:됐|했|끝났|맞)(?:니|나|나요|어봐|는지|냐|을까)$/.test(s))return null;
   const finish='(?:경기|게임|겜|시합)?(?:을|를)?(?:좀)?(?:종료(?:처리|됐어|됐어요)?|완료(?:처리)?|마무리|끝(?:났(?:어|어요|습니다|다|음)|내|내줘|내주세요)?)(?:해|해줘|해주세요|해주라|해줄래|해줄래요|시켜줘|부탁해|부탁해요|요)?';
   const place='(?:제)?'+target+'(?:번(?:째)?)?코트(?:의|에서|는|은|에)?';
   if(mode==='team'){
     const won=s.match(new RegExp('^'+place+'(?:경기|게임)?(?:종료[,，]?)?(청|홍)(?:팀)?(?:이|가)?(?:승리?|이겼어|이겼어요|이김)(?:으로|로)?(?:종료|끝|처리)?(?:해줘|해주세요)?$'));
     if(won)return {action:'winner',court:number(won[1],99),team:won[2]};
   }
-  const end=s.match(new RegExp('^(?:지금|현재|진행중인)?(?:'+place+')?'+finish+'(하고다음(?:대진|경기|게임)(?:을|를)?(?:바로)?(?:입장|시작|투입|넣어)(?:해)?(?:줘|주세요)?)?$'));
+  const handoff='(하고다음(?:대진|경기|게임)(?:을|를)?(?:바로)?(?:입장|시작|투입|넣어)(?:해)?(?:줘|주세요)?)?';
+  const end=s.match(new RegExp('^(?:지금|현재|진행중인)?(?:'+place+')?'+finish+handoff+'$'));
   if(end&&!end[1]&&!/^(?:현재|진행중인)?(?:경기|게임|겜|시합)/.test(s))fail('종료할 코트를 알려 주세요. 예) 2코트 종료');
   if(end)return {action:'finish',court:end[1]?number(end[1],99):0,handoff:!!end[2]};
+  const player=playerOperation(s,names,place);
+  if(player)return player;
+  const named=s.match(new RegExp('^(?:지금|현재)?(?:진행중인?(?:경기|게임|코트|겜)?(?:에서|중)?(?:선수)?)?(?:'+place+')?(.+?)'+finish+handoff+'$'));
+  if(named&&!/휴식|대기|예약|보류|지각|등록|교체|승리|이겼|입장대기|마감|일시정지/.test(named[2])){
+    const subject=named[2];
+    if(/말고|아니|취소|빼고|제외|하지|다음|나중|전체|전부|모든/.test(subject))fail(single);
+    const who=finishNames(subject,names);
+    return {action:'finish',names:who,court:named[1]?number(named[1],99):0,handoff:!!named[3]};
+  }
   const cancel=s.match(/^(.*?)(?:예약(?:한대진|건|신청)?|파트너접수|파트너신청)(?:을|를|좀)?(?:좀)?(?:취소|해제|삭제|풀어|지워)(?:해|해줘|해주세요|해줄래|해줄래요|부탁해|부탁해요|줘|주세요|요)?$/);
   if(cancel){
     let what=cancel[1].replace(/^(?:기존에?잡(?:아둔|은|아놓은)|기존의?|기존에한|아까잡(?:은|아둔)|아까한|아까|지금있는|앞서한|방금한|방금|그|이)(?=$)/,'');
@@ -258,7 +432,7 @@ function choiceIndex(text,rows){
   if(hits.length>1)fail('해당 선수가 속한 예약이 여러 건입니다. 목록 번호로 골라 주세요.');
   return hits[0]??-1;
 }
-const api={interpret,number,lateCover,operation,choiceIndex};
+const api={interpret,number,lateCover,operation,choiceIndex,finishMatch,playerTarget,playerReply};
 if(typeof module==='object'&&module.exports)module.exports=api;
 else root.VoiceIntents=api;
 })(typeof window==='undefined'?globalThis:window);
