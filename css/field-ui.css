@@ -287,3 +287,108 @@
   #teamDeskEntry #teamDeskOpen strong {min-width:0;text-align:center}
   #teamDeskEntry #teamDeskOpen strong small {color:#ffdfb8}
 }
+
+/* The member and officer links share these names, whether rendered as text or controls. */
+@media screen {
+  body:is(.km-live-page,.km-checkin-page) {
+    --court-name:clamp(22px,6.7vw,30px);
+    --court-action:19px;
+    --court-label:16px;
+    --court-detail:14px;
+  }
+  body.km-live-page .live-board :is(.current-panel,.next-panel) .live-player,
+  body.km-checkin-page #eventPanel :is(.event-active-player,.event-next-player) {
+    box-sizing:border-box; width:100%; min-width:0; max-width:100%; height:auto;
+    font-size:var(--court-name)!important; font-weight:800!important; line-height:1.2!important;
+    letter-spacing:-.035em!important; white-space:normal!important; overflow:visible; text-overflow:clip;
+    word-break:keep-all; overflow-wrap:anywhere; text-align:center; padding:2px 1px;
+  }
+  /* Keep the full tap target even when the text only occupies part of it. */
+  body.km-live-page .live-board .live-player.swap {
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+  }
+  body.km-live-page .live-board .live-player .ready-badge {font-size:var(--court-detail);white-space:nowrap}
+  body.km-live-page .live-board :is(.current-panel,.next-panel) .live-court {
+    font-size:clamp(23px,5.8vw,40px)!important;
+  }
+  body.km-live-page .live-board :is(.live-team-label,.live-type),
+  body.km-live-page .current-panel .current-badge {font-size:var(--court-label)!important}
+  body.km-live-page .live-board .live-vs {font-size:var(--court-detail)!important;color:var(--ui-muted)!important}
+  body.km-live-page .live-board :is(.section-kicker,.next-title),
+  body.km-checkin-page #eventPanel .event-section-title {
+    color:var(--ui-ink)!important; font-size:clamp(21px,2.6vw,30px)!important; font-weight:750;
+  }
+  body.km-live-page .live-board .result-entry button,
+  body.km-checkin-page #eventPanel :is(.event-official-complete,.event-official-enter) {
+    font-size:var(--court-action)!important;
+  }
+  body.km-checkin-page #eventPanel :is(.event-active-pair,.event-next-pair) {
+    grid-template-columns:minmax(0,1fr); padding-inline:0; gap:2px;
+  }
+  body.km-checkin-page #eventPanel :is(.event-active-line,.event-next-line) {
+    grid-template-columns:minmax(0,1fr) 26px minmax(0,1fr); gap:3px;
+  }
+  body.km-checkin-page #eventPanel :is(.event-active-vs,.event-next-line em) {
+    width:26px; font-size:13px; letter-spacing:0; text-transform:uppercase;
+  }
+  body.km-checkin-page #eventPanel .event-court-badge b {font-size:clamp(27px,4.1vw,46px)}
+  body.km-checkin-page #eventPanel :is(.event-official-cancel,.event-official-active-yield,.event-chip),
+  body.km-live-page :is(.team-official-overview-stat span,.team-official-quality summary,.score-name) {
+    font-size:var(--court-label)!important;
+  }
+  body.km-checkin-page #eventPanel :is(.event-official-active-yield small,.event-court-badge span,.event-court-drain-badge,.event-title span),
+  body.km-live-page :is(.team-official-pace-top>span small,.team-official-pace-sub,.score-compact-head small,.score-summary span) {
+    font-size:var(--court-detail)!important;
+  }
+  body.km-live-page .team-official-pace-top {column-gap:8px;row-gap:3px}
+  body.km-live-page .team-official-pace-top :is(span,em) b {font-size:var(--court-label)}
+  body.km-live-page .team-official-pace-top>em {flex-basis:auto;min-width:min-content}
+  body.km-live-page .team-quick b,body.km-checkin-page #officialQuickMenu b {
+    font-size:clamp(17px,4.7vw,22px);
+  }
+  body.km-live-page .team-quick small,body.km-checkin-page #officialQuickMenu small {
+    font-size:var(--court-detail); color:#51515b; text-wrap:balance;
+  }
+  body.km-live-page .score-compact-head small {color:var(--ui-muted)}
+  body.km-live-page :is(.score-compact-head b,.score-summary b),
+  body.km-checkin-page #eventPanel :is(.event-active-meta em,#officialLongWaitNotice strong) {font-size:var(--court-label)}
+  body.km-checkin-page #officialLongWaitNotice :is(p,small) {font-size:var(--court-detail)}
+  body.km-live-page .score-summary {flex-wrap:wrap;row-gap:3px}
+  body.km-live-page #liveViewerSearch,body.km-live-page .viewer-name-card b {font-size:var(--court-action)}
+  body.km-live-page .viewer-name-card :is(b,span) {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  body.km-live-page .viewer-name-card span {font-size:var(--court-detail)}
+  body.km-live-page #teamDeskEntry #teamDeskOpen strong,body.km-member-page.km-checkin-page #officialQuickMenu #fieldCommand,
+  body:is(.km-checkin-page,.km-live-page) .pa-main button.pa-main-open {font-size:var(--court-action)}
+}
+@media screen and (max-width:699px) {
+  body.km-live-page .live-board :is(.current-grid,.next-list) {grid-template-columns:minmax(0,1fr)!important}
+}
+@media screen and (max-width:600px) {
+  body.km-checkin-page #officialQuickMenu button[data-official-tool] {justify-content:flex-start}
+}
+@media screen and (max-width:360px) {
+  body.km-checkin-page #eventPanel .event-row.event-active {padding-inline:6px}
+  body.km-checkin-page #eventPanel .event-row-main {column-gap:4px}
+  body.km-checkin-page #eventPanel .event-court-badge {min-width:44px;padding-inline:2px}
+  body.km-checkin-page #officialQuickMenu small {font-size:13px}
+}
+@media screen and (min-width:700px) and (min-height:600px) {
+  body:is(.km-live-page,.km-checkin-page) {
+    --court-name:clamp(34px,4.3vw,52px);
+    --court-action:22px;
+    --court-label:18px;
+    --court-detail:16px;
+  }
+  body.km-live-page .live-board :is(.current-grid,.next-list) {row-gap:10px!important}
+  body.km-live-page .live-board .live-match {padding:6px 9px!important}
+  body.km-live-page .live-board .live-match-top {margin-bottom:3px!important}
+  body.km-live-page .live-board .live-versus {gap:6px}
+  body.km-live-page .live-board :is(.current-panel,.next-panel) .live-player {padding-block:0;line-height:1.16!important}
+  body.km-live-page .live-board .live-team-label {margin-bottom:1px;padding-block:1px!important;line-height:1.2}
+  body.km-live-page .live-board .result-entry {margin-top:5px!important;padding-top:5px!important}
+  body.km-checkin-page .wrap:has(#eventPanel) {max-width:min(96vw,1320px)}
+  body.km-checkin-page #eventPanel .event-list {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start;
+  }
+  body.km-checkin-page #eventPanel .event-row-main {column-gap:6px}
+}
