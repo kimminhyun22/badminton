@@ -118,6 +118,7 @@ const content=document.getElementById('content');
 function showLiveUnavailable(reason){
   _latestLiveData=null;
   window._lastLiveData=null;
+  _syncPinnedScore(null);
   _syncTeamSwapPicker(null);
   closeTeamSubstitutePanel();
   closeTeamResultPanel();
@@ -702,6 +703,41 @@ function _liveProgressText(d,totalR,doneR){
   const round=Number(d&&d.currentRound)||0;
   if(total)return (round?'R'+round+' · ':'')+done+'/'+total+'경기';
   return doneR+'/'+totalR+'라운드';
+}
+
+// Use the existing app bar so the five-court view keeps its full height.
+function _syncPinnedScore(d){
+  const bar=document.querySelector('.km-member-appbar-inner');
+  if(!bar)return;
+  let line=bar.querySelector('.pinned-score');
+  bar.querySelector('.pinned-result')?.remove();
+  if(!d){line?.remove();return;}
+  const undo=content.querySelector('.live-board .result-undo');
+  if(undo){
+    const pinned=undo.cloneNode(true);
+    pinned.classList.add('pinned-result');
+    bar.prepend(pinned);
+  }
+  if(!line){
+    line=document.createElement('div');
+    line.className='pinned-score';
+    line.setAttribute('aria-live','polite');
+    bar.querySelector('.km-member-state')?.before(line);
+  }
+  const blue=Number(d.blueWins)||0,red=Number(d.whiteWins)||0;
+  const key=blue+'-'+red;
+  if(line.dataset.score!==key){
+    line.dataset.score=key;
+    line.innerHTML='<span>청 <b>'+blue+'</b></span><i>:</i><span><b>'+red+'</b> 홍</span>';
+  }
+}
+
+// Keep undo in reach when the current round scrolls out of view, without covering a bracket row.
+function _syncPinnedUndo(){
+  const pinned=document.querySelector('.km-member-appbar-inner')?.querySelector('.pinned-result');
+  if(!pinned)return;
+  const undo=content.querySelector('.live-board .result-undo');
+  pinned.classList.toggle('shown',!!undo&&undo.getBoundingClientRect().top<pinned.parentElement.getBoundingClientRect().bottom);
 }
 
 function buildLiveScore(d,totalR,doneR){
@@ -1324,7 +1360,7 @@ function _officialJumpHtml(d){
   // 되돌리기와 마무리는 해당하는 시점에만 바로가기 아래에 표시합니다.
   const acts=[];
   const last=_lastOfficialAction(d);
-  if(last){
+  if(last&&!_isWinAction(last)){
     acts.push('<button type="button" class="act" onclick="undoTeamOfficialAction()" title="'
       +esc(last.label)+'">'+icon('M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2')+' 되돌리기</button>');
   }
@@ -1770,21 +1806,80 @@ function _lastOfficialAction(d){
   const last=Array.isArray(log)?log[log.length-1]:null;
   return last&&last.label?last:null;
 }
+// Only result changes have a one-tap undo. Roster and court edits keep confirmation.
+function _isWinAction(last){
+  return last?.type==='result'&&last.undo?.type==='team-official-result';
+}
+function _resultUndoHtml(d){
+  const last=_lastOfficialAction(d);
+  if(!_isWinAction(last)||!_canFixResult(d)||!_usesFixedTeams(d))return '';
+  const num=Number(last.undo.matchNum),m=_matchByNum(d,num);
+  if(!m||m.voided||String(m.win||'')!==String(last.undo.expectedWin||''))return '';
+  const action=m.win?_resultSideLabel(d,m.win):'결과 삭제';
+  return '<button type="button" class="result-undo" onclick="undoTeamResult(this)"'
+    +' data-result-at="'+Number(last.at)+'" data-result-label="'+esc(last.label)+'"'
+    +' aria-label="'+num+'번 경기 '+esc(action)+' 되돌리기">'
+    +'<span>'+num+'번 '+esc(action)+'</span><b>↶ 되돌리기</b></button>';
+}
+async function undoTeamResult(button){
+  const last=_lastOfficialAction(window._lastLiveData);
+  const valid=()=>{
+    const d=window._lastLiveData, current=_lastOfficialAction(d);
+    return _isWinAction(current)&&current.at===last.at&&current.label===last.label&&current.by===last.by
+      &&Number(button.dataset.resultAt)===Number(current.at)&&button.dataset.resultLabel===current.label
+      &&_canFixResult(d)&&_usesFixedTeams(d);
+  };
+  if(_undoPending||_pendingResults.size||!last||!valid())return;
+  _undoPending=true;
+  _syncResultButtons();
+  try{
+    await _sendTeamOfficialCommand('tundo',{type:'team-official-undo',expectedLabel:String(last.label)},'',valid);
+  }finally{
+    _undoPending=false;
+    _syncResultButtons();
+  }
+}
 async function undoTeamOfficialAction(){
   const d=window._lastLiveData;
   const last=_lastOfficialAction(d);
-  if(!last)return alert('되돌릴 조작이 없습니다.');
+  if(!last||_isWinAction(last))return;
   if(!confirm(`마지막 조작을 되돌립니다.\n\n「${last.label}」\n\n되돌릴까요?`))return;
   await _sendTeamOfficialCommand('tundo', {type:'team-official-undo', expectedLabel:String(last.label)},
     `되돌렸습니다 — ${last.label}`);
 }
 
+// A score can remove a card and move another court under the same fingertip.
+const _pendingResults=new Set();
+let _undoPending=false,_lastScoreTap=null;
+function _syncResultButtons(){
+  for(const row of document.querySelectorAll('[data-result-num]')){
+    const busy=_pendingResults.has(Number(row.dataset.resultNum));
+    if(busy)row.setAttribute('aria-busy','true');else row.removeAttribute('aria-busy');
+    for(const button of row.querySelectorAll('button'))button.disabled=busy||_undoPending;
+  }
+  for(const button of document.querySelectorAll('.result-undo')){
+    button.disabled=_undoPending||_pendingResults.size>0;
+  }
+}
+// The second tap can land on a player name, not just a new win button.
+function _guardSecondScoreTap(event){
+  if(!event.detail)return;
+  const prev=_lastScoreTap;
+  const now={at:performance.now(),x:event.clientX,y:event.clientY};
+  if(prev&&now.at-prev.at<450&&Math.hypot(prev.x-now.x,prev.y-now.y)<32){
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
+  if(event.target.closest('[data-result-num] button,.result-undo'))_lastScoreTap=now;
+}
 /* 같은 팀을 다시 누르면 지웁니다 — 상태는 누르는 순간의 데이터에서 읽습니다
    (버튼 HTML 에 박아 두면 화면이 갱신되기 전 옛 값으로 보낼 수 있습니다). */
 async function toggleTeamWin(matchNum,side){
   const d=window._lastLiveData;
   const m=_matchByNum(d,matchNum);
   if(!m)return alert('경기를 다시 확인해주세요.');
+  if(!['t1','t2'].includes(side)||m.voided)return;
   const cur=String(m.win||'');
   return submitTeamResult(Number(matchNum), cur===side?'':side, cur);
 }
@@ -1795,20 +1890,18 @@ async function submitTeamResult(matchNum,win,expectedWin){
   const viewer=_viewerInfo(d);
   if(!match||!viewer)return alert('경기를 다시 확인해주세요.');
   if(!_canFixResult(d))return alert('단장·부단장·클럽 임원만 승패를 정정할 수 있어요.');
-  const blueLabel=liveTeamLabel(d,'blue'), redLabel=liveTeamLabel(d,'red');
-  const to=win==='t1'?blueLabel+' 승':win==='t2'?redLabel+' 승':'결과 없음';
-  const where=`${match.round}라운드 ${match.court}코트 ${matchNum}번 경기`;
-  const ask=!win
-    ? `${where}의\n승패를 지울까요?`
-    : String(expectedWin||'')
-      ? `${where}를\n「${to}」 로 바꿀까요?`
-      : `${where}\n승자를 「${to}」 로 입력할까요?`;
-  if(!confirm(ask))return;
+  const num=Number(matchNum);
+  if(_undoPending||_pendingResults.has(num)||match.voided||!_usesFixedTeams(d))return;
+  if(String(match.win||'')!==String(expectedWin||''))return alert('다른 임원이 결과를 바꿨습니다. 경기 결과를 다시 확인해 주세요.');
   if(!liveId||(!globalThis.VaultPlay&&!window.firebase?.functions))return alert('연결을 확인해주세요.');
+  _pendingResults.add(num);
+  _syncResultButtons();
   try{
     const callable=globalThis.VaultPlay?.submitTeam||firebase.functions().httpsCallable('submitTeamOfficialRequest');
     const grantToken=await ensureTeamOfficialGrant(d);
     if(!grantToken)return alert(_teamGrantFailMessage());
+    const latest=window._lastLiveData;
+    if(!latest||_teamGrantName!==viewer.n||_viewerInfo(latest)?.n!==viewer.n||!_canFixResult(latest))return;
     const res=await callable({liveId,grantToken,command:{
       type:'team-official-result',
       operationId:'tres_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7),
@@ -1822,12 +1915,12 @@ async function submitTeamResult(matchNum,win,expectedWin){
     const data=res&&res.data;
     if(data&&data.ok){
       closeTeamResultPanel();
-      alert(String(expectedWin||'')
-        ? `${matchNum}번 경기를 「${to}」 로 바꿨습니다.`
-        : `${matchNum}번 경기 승자를 「${to}」 로 입력했습니다.`);
     }else alert((data&&data.reason)||'승패를 정정하지 못했습니다.');
   }catch(err){
-    alert('승패 정정을 보내지 못했습니다. 잠시 후 다시 시도해주세요.');
+    alert('승패 저장을 확인하지 못했습니다. 현재 점수와 경기 결과를 확인해 주세요.');
+  }finally{
+    _pendingResults.delete(num);
+    _syncResultButtons();
   }
 }
 
@@ -2383,7 +2476,7 @@ function buildResultInputControls(m,d,opts){
        재촉할 이유가 없습니다. 버튼 두 개면 무엇을 하는 자리인지 압니다.
        설명은 **모르면 못 알아채는 것**에만 답니다 — 다시 눌러 지우는 규칙. */
     const label=win?'다시 누르면 지워집니다':'';
-    return '<div class="result-entry'+(win?' decided':'')+'">'
+    return '<div class="result-entry'+(win?' decided':'')+'" data-result-num="'+num+'">'
       +(label?'<div class="result-entry-label">'+label+'</div>':'')
       +btn('t1')+btn('t2')
     +'</div>';
@@ -2660,14 +2753,14 @@ function buildBracketRow(m,d){
   const result=m.voided
     ? '<span class="bracket-result void">미실시</span>'
     : canFix
-      ? '<span class="bracket-pick">'
-          +'<button type="button" class="blue'+(win==='t1'?' on':'')+'" aria-label="'+num+'번 청 승"'
+      ? '<span class="bracket-pick" data-result-num="'+num+'">'
+          +'<button type="button" class="blue'+(win==='t1'?' on':'')+'" aria-label="'+num+'번 청 승" aria-pressed="'+(win==='t1')+'"'
           +' onclick="toggleTeamWin('+num+',\'t1\')">청</button>'
-          +'<button type="button" class="red'+(win==='t2'?' on':'')+'" aria-label="'+num+'번 홍 승"'
+          +'<button type="button" class="red'+(win==='t2'?' on':'')+'" aria-label="'+num+'번 홍 승" aria-pressed="'+(win==='t2')+'"'
           +' onclick="toggleTeamWin('+num+',\'t2\')">홍</button>'
         +'</span>'
       : '<span class="bracket-result'+(win?' done':'')+'">'+(win?(win==='t1'?'청':'홍'):'·')+'</span>';
-  return '<div class="bracket-row'+(win?' decided':'')+(m.voided?' void':'')+'">'
+  return '<div class="bracket-row'+(win?' decided':'')+(m.voided?' void':'')+'" data-game="'+num+'">'
     +'<span class="bracket-court">'+(Number(m.court)||'-')+'</span>'
     +_bracketSideHtml(m.t1,d,m,'t1',win)
     +_bracketSideHtml(m.t2,d,m,'t2',win)
@@ -2752,6 +2845,7 @@ function buildCurrentPanel(curRound, curMatches, d){
     +'<div class="current-head">'
       +'<div><div class="section-kicker">지금 볼 경기</div><div class="current-round">ROUND '+curRound+'</div></div>'
       +'<span class="current-badge">'+badge+'</span>'
+      +_resultUndoHtml(d)
     +'</div>';
   if((curMatches||[]).length){
     html+='<div class="current-grid">';
@@ -2812,8 +2906,11 @@ function _ensureScrollTopButton(){
   const sync=()=>{
     const y=window.scrollY||document.documentElement.scrollTop||0;
     btn.classList.toggle('show',y>420);
+    _syncPinnedUndo();
   };
+  document.addEventListener('click',_guardSecondScoreTap,true);
   window.addEventListener('scroll',sync,{passive:true});
+  window.addEventListener('resize',sync,{passive:true});
   sync();
 }
 
@@ -2849,6 +2946,7 @@ function render(d){
      문턱은 여기 하나뿐입니다 — 고른 다음에는 곧장 대진표로 들어갑니다. */
   const identityGate=buildViewerIdentity(d);
   if(!_viewerInfo(d) && identityGate){
+    _syncPinnedScore(null);
     if(content)content.innerHTML='<div class="live-board">'+identityGate+'</div>';
     return;
   }
@@ -2888,7 +2986,7 @@ function render(d){
     : '<div class="round-progress-strip" id="scoreBoard"><b>경기 '+doneR+'/'+totalR+'라운드</b><span>'
       +(d.pointSystem?esc(d.pointSystem)+'점 경기':'진행 현황')+'</span></div>';
   const matchPanels=allDone
-    ? buildFinale(matches,d)
+    ? _resultUndoHtml(d)+buildFinale(matches,d)
     : buildCurrentPanel(curRound,curDisplay,d)+buildNextPanel(nextMatches,d);
   const roster=buildTeamRosterCard(d);
   // 임원에게는 뒷풀이가 세 번 나왔습니다 — 타일, 이 스포트라이트, 명단 요약.
@@ -2922,7 +3020,17 @@ function render(d){
   html+='</div></details>';
   html+='</div>';
 
+  // Results collapse cards above the full bracket. Keep the row under the operator's finger.
+  const anchor=content.querySelector('#fullBracket[open] .bracket-row[data-game]');
+  const y=anchor?.getBoundingClientRect().top;
   content.innerHTML=html;
+  _syncPinnedScore(_usesFixedTeams(d)?d:null);
+  _syncResultButtons();
+  if(y!=null&&y<innerHeight/2){
+    const row=content.querySelector('#fullBracket[open] .bracket-row[data-game]');
+    if(row)window.scrollBy({top:row.getBoundingClientRect().top-y,behavior:'instant'});
+  }
+  _syncPinnedUndo();
 }
 
 

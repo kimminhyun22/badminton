@@ -392,3 +392,69 @@
   }
   body.km-checkin-page #eventPanel .event-row-main {column-gap:6px}
 }
+
+/* Team results stay visible while the operator scrolls through the courts. */
+@media screen {
+  .km-live-page .pinned-score {display:none}
+  body.km-live-page #scoreBoard .score-row {
+    display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+    gap:clamp(6px,1.4vw,18px); align-items:center;
+  }
+  body.km-live-page #scoreBoard .score-team {
+    text-align:center; padding:6px; border-radius:16px;
+  }
+  #scoreBoard .score-team.blue {background:var(--ui-blue-soft);--team-ink:var(--ui-blue)}
+  #scoreBoard .score-team.red {background:var(--ui-red-soft);--team-ink:var(--ui-red)}
+  body.km-live-page #scoreBoard .score-num {
+    font-size:clamp(52px,9vw,108px)!important; font-weight:800; line-height:1.04;
+    font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+  }
+  body.km-live-page #scoreBoard .score-name {
+    color:var(--team-ink)!important; font-size:clamp(19px,2.55vw,32px)!important;
+    word-break:keep-all; overflow-wrap:anywhere; line-height:1.25;
+  }
+  body.km-live-page #scoreBoard .score-vs {
+    font-size:clamp(15px,1.8vw,24px); padding:0; border:0; background:none; color:var(--ui-muted);
+  }
+  body.km-live-page .current-head {gap:6px; flex-wrap:wrap}
+  body.km-live-page .current-head .current-badge {margin-right:auto}
+  body.km-live-page :is(.live-board,.km-member-appbar) .result-undo {
+    display:inline-flex; align-items:center; justify-content:center; gap:10px; min-height:48px;
+    align-self:center; padding:6px 14px; border:1.5px solid var(--accent); border-radius:14px;
+    background:#fff6ec; color:#8a3500; cursor:pointer; font:700 18px/1.25 var(--field-font);
+    word-break:keep-all; touch-action:manipulation;
+  }
+  .km-live-page .result-undo span {font-size:.86em; font-weight:650; color:#713c1d}
+  .km-live-page .result-undo b {white-space:nowrap}
+  .km-live-page .result-undo:disabled,.km-live-page [data-result-num][aria-busy] button {opacity:.6}
+  .km-live-page [data-result-num][aria-busy] {outline:2px solid var(--accent);border-radius:12px}
+  .km-live-page #fullBracket,.km-live-page #fullBracket .bracket-row {scroll-margin-top:76px}
+  body.km-live-page .km-member-appbar-inner:has(.pinned-score) {padding-block:max(4px,env(safe-area-inset-top,0px)) 4px}
+  body.km-live-page .km-member-appbar .result-undo.pinned-result {
+    display:none; min-height:44px; padding:4px 9px; gap:8px; font-size:clamp(16px,2.2vw,20px);
+  }
+  body.km-live-page:has(#content #scoreBoard.score-hero) .km-member-appbar .pinned-result.shown {display:inline-flex}
+  body.km-live-page:has(#content #scoreBoard.score-hero) .pinned-result.shown ~ .km-member-brand {display:none}
+}
+@media screen and (max-width:620px) {
+  body.km-live-page .current-head:has(.result-undo) .current-badge {display:none}
+  body.km-live-page .current-head .result-undo {flex-direction:column;gap:2px;min-width:136px;padding:5px 10px}
+}
+@media screen and (min-width:700px) {
+  body.km-live-page #scoreBoard .score-team {display:flex; align-items:center; justify-content:center; gap:3vw}
+  body.km-live-page #scoreBoard .score-team.red {flex-direction:row-reverse}
+  body.km-live-page #scoreBoard .score-num {flex:none}
+  body.km-live-page #scoreBoard :is(.score-summary b,.score-compact-head b) {font-size:22px}
+  body.km-live-page .live-board .result-undo {min-height:54px;font-size:22px;gap:14px}
+  body.km-live-page .km-member-appbar-inner:has(.pinned-score) {max-width:100%}
+  body.km-live-page #fullBracket :is(.bracket-court,.bracket-name,.bracket-pick button) {font-size:clamp(18px,1.9vw,25px)}
+  body.km-live-page #fullBracket .bracket-pick {gap:8px}
+  body.km-live-page #fullBracket .bracket-pick button {min-width:54px;min-height:50px}
+  body.km-live-page:has(#content #scoreBoard.score-hero) .pinned-score {
+    display:flex; align-items:center; gap:14px; font:750 clamp(21px,2.2vw,28px)/1.05 var(--field-font);
+  }
+  .pinned-score span {display:inline-flex;align-items:center;gap:10px;color:var(--ui-blue)}
+  .pinned-score span:last-child {color:var(--ui-red)}
+  .pinned-score b {font-size:clamp(36px,4.2vw,48px);font-weight:800}
+  .pinned-score i {color:var(--ui-muted);font-style:normal}
+}
