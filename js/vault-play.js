@@ -64,6 +64,9 @@
   note.setAttribute('role','status');
   const button=add(head,'button');
   button.type='button';button.hidden=true;
+  const share=add(head,'button','공유·회수');
+  share.type='button';share.hidden=true;
+  share.onclick=()=>{if(owner&&canOperate())location.assign('vault.html?share='+encodeURIComponent(gameId));};
   if(team)content.replaceChildren();
   else{
     document.querySelector('.hero').remove();
@@ -87,6 +90,7 @@
     KokMemberLink.ready();
   }
   function clear(){
+    share.hidden=true;
     epoch++;readId++;reading=busy=choosing=false;
     revision=-1;expires=start=0;
     page.actor=null;page.scope=page.gameDate='';
@@ -192,6 +196,7 @@
     }
     document.body.classList.remove('vault-locked');
     title.textContent=s.title||data.clubName;
+    share.hidden=!owner;
     notice(owner?'관리자':a.name+' · 이 경기 임원',owner?'로그아웃':'임원 나가기',leave,false);
     remember();
     if(changed||data.receipt)page.render();

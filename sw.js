@@ -1,5 +1,5 @@
 // network-first 서비스워커: PWA(홈 화면 설치본)도 항상 최신 코드를 받도록 함
-const CACHE = 'badminton-v1.10.854';
+const CACHE = 'badminton-v1.10.854-field62';
 const APP_RELEASE = CACHE.match(/^badminton-v(\d+\.\d+\.\d+)/)[1];
 const FILES = [
   '/badminton/',
@@ -139,7 +139,7 @@ self.addEventListener('fetch', e => {
      url.pathname === '/badminton/functions/team-expand.js' ||
      url.pathname === '/badminton/functions/team-reserve.js' ||
      url.pathname === '/badminton/functions/team-desk-guard.js' ||
-     /^\/badminton\/js\/(live-view|team-pins|team-constraints|team-rotation|team-desk|field-desk|court-result|voice-publisher|voice-desk|voice-model|voice-intents|court-call|club-board|club-staff|board-app|board-source|club-skill-batch|club-skill-notice|team-event-ui)\.js$/.test(url.pathname));
+     /^\/badminton\/js\/(minton-vault|vault-play|vault-board|live-view|team-pins|team-constraints|team-rotation|team-desk|field-desk|court-result|voice-publisher|voice-desk|voice-model|voice-intents|court-call|club-board|club-staff|board-app|board-source|club-skill-batch|club-skill-notice|team-event-ui)\.js$/.test(url.pathname));
   const networkRequest = revalidate ? new Request(e.request, { cache: 'no-cache' }) : e.request;
   e.respondWith(
     fetch(networkRequest)

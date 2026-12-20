@@ -80,11 +80,11 @@
     if(home||new URLSearchParams(location.search).has('sample'))return null;
     if(mode==='team'){
       if(!currentMatches.length||!currentSettings?.teamMode||isTeamSampleMode())return null;
-      if(typeof _liveOn!=='undefined'&&_liveOn)return {legacy:true};
+      if(_liveOn||_liveId||_teamParticipantSourceRsvpId)return {legacy:true};
       return project(mode,_buildLiveState(),sourceClub(currentParticipants,rosters.clubs),_rsvpMemberId);
     }
     if(!_dailyPlayers.length)return null;
-    if(_dailyCheckinId&&!_dailyCheckinExpired())return {legacy:true};
+    if(_dailyCheckinId)return {legacy:true};
     const s=_dailyCheckinPayload(),club=_dailyOfficialArrivalRoster();
     const chosen=club&&(_dailySessionClubName===club.name||sourceClub(s.players,rosters.clubs)===club);
     return project(mode,s,chosen?club:null,_rsvpMemberId);
@@ -113,6 +113,125 @@
   let epoch=0,client,loading,busy=false,shown='',expiry;
   const visible=()=>home||panel.open;
   function note(text='',error=false){status.textContent=text;status.className=error?'error':'ok';}
+  // The preparation screen keeps only an idempotency key and a pointer.
+  // Once saved, all play and invitations use the same server room.
+  const params=new URLSearchParams(location.search);
+  const importing=!!home&&params.get('from')==='chat';
+  let deepShare=home?params.get('share'):'',intent='',saveTask=null;
+  const sample=()=>params.has('sample')||mode==='team'&&isTeamSampleMode();
+  function marker(){
+    if(!entry||sample())return null;
+    const team=mode==='team';
+    if(team?(!currentMatches.length||!currentSettings?.teamMode||_liveOn||_liveId||_teamParticipantSourceRsvpId):
+      (!_dailyOperationStarted||!_dailyOperationStartedAt||_dailyCheckinId))return null;
+    const m=team?currentSettings.vault:_dailyVault;
+    if(!m||!team&&m.at!==_dailyOperationStartedAt||!/^[a-f0-9]{32}$/.test(m.key)||
+      m.gameId&&(!gameOk(m.gameId)||m.gameId[0]!== (team?'P':'N')))return null;
+    return m;
+  }
+  function prepare(at){
+    if(!entry||sample())return;
+    const m={at:at||Date.now(),key:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')};
+    if(mode==='team')currentSettings.vault=m;
+    else if(!_dailyCheckinId)_dailyVault=m;
+  }
+  function started(at){
+    if(mode!=='daily'||_dailyCheckinId||_dailyFinishMode||sample())return;
+    prepare(at);
+    queueMicrotask(()=>{if(marker()?.at===at)created();});
+  }
+  function persist(){
+    try{
+      if(mode==='team'){if(_teamAssignmentBusy)scheduleSave();else saveState();}
+      else dailySave({preserveServerQueue:true});
+    }catch{ /* Device storage failure must not cancel the cloud save. */ }
+  }
+  function open(){
+    if(entry&&!panel.open)panel.showModal();
+  }
+  function created(){
+    if(!marker())return;
+    intent='';open();persist();load();
+  }
+  function route(to){
+    const m=marker();
+    if(!m)return false;
+    if(to==='operate'&&gameOk(m.gameId)){
+      location.assign(href(m.gameId,false));return true;
+    }
+    intent=to;open();load();return true;
+  }
+  function offlineChoice(m){
+    if(!m||m.sent||m.gameId)return;
+    button(body,'이 기기에서만 계속',()=>{
+      if(busy||marker()!==m)return;
+      if(mode==='team')delete currentSettings.vault;
+      else _dailyVault=null;
+      persist();panel.close();
+    },'quiet');
+  }
+  function defaultTitle(draft){
+    return cleanTitle([draft.session.arrivalClub,modeTitle(draft.mode),day().slice(5).replace('-','.')].filter(Boolean).join(' '));
+  }
+  function importForm(){
+    const box=el(body,'section');
+    el(box,'h3','대화에서 만든 대진');
+    el(box,'p','대진 파일을 선택하면 위 계정의 내 경기에 저장합니다.');
+    const file=el(box,'input');
+    file.type='file';file.accept='.json,application/json';
+    file.setAttribute('aria-label','새 대진 파일');file.id='vaultDrawFile';
+    file.onchange=()=>run(async current=>{
+      const input=file.files[0];file.value='';
+      if(!input||input.size>8*1024*1024)throw Error('file');
+      const draft=JSON.parse(await input.text());
+      const {format,mode,session,officials}=draft,title=cleanTitle(draft.title);
+      if(format!=='minton-draw-v1'||!['team','daily'].includes(mode)||!title||!session||
+        !Array.isArray(officials)||draft.title!==title||session.gameId||session.serverSessionId)throw Error('format');
+      const key=await saveId({mode,title,session});
+      if(!current())return;
+      const saved=await client.call({action:'save',mode,title,session,officials,saveId:key});
+      if(!current())return;
+      if(!gameOk(saved?.gameId))throw Error('save');
+      await load('내 경기에 저장했습니다.',saved.gameId);
+    });
+  }
+  async function sync(m,serial,uid){
+    const current=()=>marker()===m&&client.auth.currentUser?.uid===uid&&serial===epoch&&visible();
+    if(!current())return;
+    if(!m.gameId){
+      const draft=localGame();
+      if(!draft||draft.legacy||!current())throw Error('draft');
+      const title=m.title||defaultTitle(draft);
+      // Bind uncertain retries to the same principal. Do not transfer a draft on account change.
+      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(m.key+uid));
+      const principal=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+      if(!current())return;
+      if(m.account&&m.account!==principal)throw {code:'permission-denied'};
+      const wasSent=!!m.sent;
+      m.title=title;m.account=principal;m.sent=true;persist();
+      note('내 경기에 자동 저장 중…');
+      if(!saveTask||saveTask.key!==m.key){
+        const task={key:m.key};
+        task.promise=client.call({action:'save',...draft,title,saveId:m.key})
+          .finally(()=>{if(saveTask===task)saveTask=null;});
+        saveTask=task;
+      }
+      let saved;
+      try{saved=await saveTask.promise;}
+      catch(e){
+        if(current()&&!wasSent&&['permission-denied','unauthenticated','invalid-argument'].includes(String(e.code).split('/').pop())){
+          delete m.sent;delete m.account;persist();
+        }
+        throw e;
+      }
+      if(!gameOk(saved?.gameId))throw Error('save');
+      if(marker()===m){m.gameId=saved.gameId;persist();}
+    }
+    return current()?m.gameId:null;
+  }
+  if(entry)globalThis.MintonVault={prepare,started,created,marker,owns:()=>!!marker(),
+    creating:()=>!!marker()&&visible(),
+    operate:()=>route('operate'),share:()=>route('share')};
   function reset(){
     epoch++;clearTimeout(expiry);busy=false;shown='';refresh.disabled=false;
     account.replaceChildren();body.replaceChildren();note();
@@ -160,7 +279,8 @@
     }finally{if(epoch===serial)lock(false);}
   }
   async function load(success='',highlight=''){
-    reset();const serial=epoch;
+    reset();const serial=epoch,m=marker();
+    delete panel.dataset.saved;
     note('내 경기 확인 중…');
     try{
       if(!client)await (loading??=connect().finally(()=>{loading=null;}));
@@ -168,27 +288,55 @@
       const {auth,api,call}=client;
       shown=auth.currentUser?.uid||'';
       if(!shown){
-        note('');
+        note(m?'로그인하면 이번 대진을 자동 저장합니다.':'');
         el(body,'p','개인 기기에서 명부를 저장한 Google 계정으로 로그인하세요. 공용 패드는 대진판 전용 링크로 여세요.');
         button(body,'Google로 로그인',()=>run(async()=>{
           const provider=new api.GoogleAuthProvider();
           provider.setCustomParameters({prompt:'select_account'});
           await api.signInWithPopup(auth,provider);
         }),'primary');
+        offlineChoice(m);
         return;
       }
       el(account,'p',auth.currentUser.email||'로그인됨','grow');
       button(account,'로그아웃',()=>run(()=>api.signOut(auth)),'quiet');
+      if(m){
+        lock(true);
+        highlight=await sync(m,serial,shown);
+        if(serial!==epoch||!visible()||!highlight||marker()!==m)return;
+        success='내 경기 저장 완료 · ‘운영’에서 이어 가세요.';
+      }
       const result=await call({action:'list'});
       if(serial!==epoch||!visible()||shown!==auth.currentUser?.uid)return;
       const games=array(result.games);
       note(highlight&&!games.some(g=>g.gameId===highlight)?'저장된 경기를 아직 확인하지 못했습니다. 새로고침해 주세요.':success);
+      const found=games.find(g=>g.gameId===highlight);
+      if(m&&!found)throw {code:'not-found'};
+      if(found)panel.dataset.saved=highlight;
+      lock(false);
+      const target=deepShare||intent==='share'&&highlight;
+      intent='';
+      if(target){
+        const game=games.find(g=>g.gameId===target&&g.expiresAt>Date.now());
+        if(deepShare){deepShare='';history.replaceState(null,'',location.pathname);}
+        if(game&&gameOk(game.gameId))return access(game);
+        note('공유할 경기를 찾지 못했습니다. 계정과 운영 기간을 확인하세요.',true);
+      }
       renderList(games,highlight);
-    }catch(e){if(serial===epoch)note(message(e),true);}
+    }catch(e){
+      if(serial!==epoch)return;
+      lock(false);note(message(e),true);
+      if(m){
+        button(body,'다시 확인',()=>load(),'primary');
+        offlineChoice(m);
+        link(body,'전체 목록','vault.html','quiet');
+      }
+    }
   }
   function renderList(games,savedId){
     body.replaceChildren();clearTimeout(expiry);
     if(home){
+      if(importing&&!savedId)importForm();
       const row=el(body,'section',null,'line');
       link(row,'팀전 준비','./team.html','grow');
       link(row,'자유운동 준비','./index.html','grow');
@@ -197,14 +345,14 @@
       let draft;
       try{draft=localGame();}catch{el(box,'p','현재 경기 정보를 열 수 없습니다. 대진을 확인해 주세요.');}
       if(draft?.legacy)el(box,'p','이미 공유한 경기는 기존 링크로 운영하세요. 중복 저장을 막았습니다.');
-      else if(draft){
+      else if(draft&&(mode==='team'||_dailyOperationStarted)){
         const n=draft.mode==='team'?draft.session.matches.length+'경기':draft.session.players.length+'명';
         const label=[draft.session.arrivalClub,modeTitle(mode),n].filter(Boolean).join(' · ');
         el(box,'h3',label);
         el(box,'p','여기서 저장한 뒤 아래의 ‘운영’에서 이어 가세요. 변경 사항은 자동 저장됩니다.');
         button(box,'현재 '+modeTitle(mode)+' 저장',()=>saveForm(box,draft),'accent');
       }else{
-        el(box,'p',mode==='team'?'청홍전 대진을 만든 뒤 여기서 저장하세요.':'선수를 등록한 뒤 여기서 저장하세요.');
+        el(box,'p',mode==='team'?'청홍전 대진을 만들면 여기에 자동 저장됩니다.':'자유운동을 시작하면 여기에 자동 저장됩니다.');
       }
       if(mode==='team'&&typeof getSlots==='function'&&getSlots().length&&!draft?.legacy){
         button(box,'기기 저장본 불러오기',()=>{panel.close();openLoadSlotModal();},'quiet');
@@ -215,6 +363,7 @@
     for(const g of games){
       if(!gameOk(g.gameId))continue;
       const box=el(body,'section'),row=el(box,'div',null,'line'),expired=g.expiresAt<=Date.now();
+      if(g.gameId===savedId)box.className='links';
       el(row,'h3',g.title,'grow');
       if(expired||!g.title.includes(modeTitle(g.mode)))el(row,'span',expired?'보관 중':modeTitle(g.mode),'tag');
       el(box,'p',[g.count?g.count+'명':'',g.completed?g.completed+'경기 완료':'',when(g.updatedAt)+' 저장'].filter(Boolean).join(' · '));
@@ -229,7 +378,7 @@
     box.replaceChildren();
     const label=el(box,'label','경기 이름'),input=el(label,'input');
     input.maxLength=48;
-    input.value=cleanTitle([draft.session.arrivalClub,modeTitle(mode),day().slice(5).replace('-','.')].filter(Boolean).join(' '));
+    input.value=defaultTitle(draft);
     el(box,'p','새 비공개 경기를 만듭니다. 30일 동안 운영할 수 있어요. 임원에게는 직접 공유할 때만 권한이 생깁니다.');
     const row=el(box,'div',null,'line');
     button(row,'저장하고 목록 보기',()=>run(async current=>{
@@ -244,6 +393,11 @@
       const result=await client.call({action:'save',...fresh,title,saveId:key});
       if(!current())return;
       if(!gameOk(result?.gameId))throw Error('save');
+      if(mode==='team'||_dailyOperationStarted){
+        prepare(mode==='daily'?_dailyOperationStartedAt:undefined);
+        const m=marker();
+        if(m){m.gameId=result.gameId;persist();}
+      }
       await load('저장했습니다. ‘운영’에서 이어 가세요.',result.gameId);
     }),'primary grow');
     button(row,'취소',()=>load(),'quiet');
@@ -258,8 +412,9 @@
     note(notice);body.replaceChildren();
     const row=el(body,'div',null,'line');
     el(row,'h3',game.title,'grow');
+    link(row,'운영',href(game.gameId,false),'primary');
     button(row,'경기 목록',()=>load(),'quiet');
-    el(body,'p','링크는 최대 48시간 유효합니다. 임원 한 분에게만 해당 링크를 보내세요. 재발급하면 이전 링크는 바로 만료됩니다.');
+    el(body,'p','대진판은 조회용입니다. 운영 링크는 해당 임원에게만 보내세요. 최대 48시간 유효하며 재발급하면 이전 링크는 만료됩니다.');
     const output=el(body,'div');
     for(const p of [{memberId:'@board',name:'공용 패드',enabled:shares.boardEnabled,expiresAt:shares.boardExpiresAt},...array(shares.officials)]){
       const box=el(body,'section',null,'line person'),board=p.memberId==='@board';
@@ -291,13 +446,14 @@
   function linkOptions(box,name,url){
     const area=el(box,'div',null,'links');
     el(area,'h3',name+' 전용 링크');
+    el(area,'p',typeof navigator.share==='function'?'공유 메뉴에서 카카오톡을 선택하세요.':'링크를 복사해 카카오톡으로 보내세요.');
     const row=el(area,'div',null,'line');
-    if(navigator.share)button(row,'공유',async()=>{
+    if(typeof navigator.share==='function')button(row,'카톡 등으로 공유',async()=>{
       try{await navigator.share({title:'민턴LIVE',text:name+' 전용',url});}
       catch(e){if(e.name!=='AbortError'&&area.isConnected)note('링크를 복사해 전달하세요.');}
     },'primary grow');
     button(row,'링크 복사',async()=>{
-      try{await navigator.clipboard.writeText(url);if(area.isConnected)note('링크를 복사했습니다.');}
+      try{await navigator.clipboard.writeText(url);if(area.isConnected)note('링크를 복사했습니다. 카톡에 붙여 넣으세요.');}
       catch{
         if(!area.isConnected)return;
         const field=area.querySelector('input')||el(area,'input');
@@ -309,7 +465,8 @@
   }
   if(entry){
     entry.onclick=()=>{panel.showModal();load();};
-    panel.onclose=reset;
+    panel.onclose=()=>{if(!panel.open){intent='';reset();}};
+    window.addEventListener('online',()=>{const m=marker();if(m&&!m.gameId&&visible()&&!busy)load();});
   }
   window.addEventListener('pagehide',reset);
   window.addEventListener('pageshow',e=>{if(e.persisted&&visible())load();});

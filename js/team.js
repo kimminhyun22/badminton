@@ -1279,6 +1279,7 @@ function balanceTeams(all, seedBlue=[], seedWhite=[]){
 /* ═══ GENERATE ═══ */
 function generate(opts={}){
   if(_teamBlockFullReassignment())return false;
+  if(generate.busy||globalThis.MintonVault?.creating?.())return false;
   if(_teamAssignmentBusy&&!opts.cooperative)return false;
   if(globalThis.KokAutoSkill&&!opts.cooperative&&!opts.ratingsReady&&!opts.preserveCandidate&&_directPlayers.length>=4&&!isTeamSampleMode())
     return _teamGenerateWhenReady(opts);
@@ -1359,6 +1360,7 @@ function generate(opts={}){
   }
 
   if(!opts.skipUndoSnapshot)_captureUndoSnapshot('대진표 생성 전');
+  generate.busy=true;
   document.getElementById('loadingOverlay').classList.add('on');
   return new Promise(resolve=>setTimeout(async()=>{
     let generated=false;
@@ -1497,7 +1499,9 @@ function generate(opts={}){
       matches.sort((a,b)=>a.round-b.round||a.court-b.court);
       matches.forEach((m,i)=>m.matchNumber=i+1);
       if(opts.checkCurrent)opts.checkCurrent();
+      const preserveLive=!!(_liveOn||_liveId||_teamParticipantSourceRsvpId);
       currentMatches=matches;currentParticipants=participants;currentSettings=settings;
+      if(!preserveLive&&settings.teamMode)globalThis.MintonVault?.prepare?.();
       if(settings.teamMode&&globalThis.KokAutoSkill)_teamCommitRatings(participants);
       _teamResetLocalLiveState(_liveId||_teamStoredLiveId());
       _lockedBeforeRound=null; // 새 대진 생성 시 잠금 해제
@@ -1545,6 +1549,7 @@ function generate(opts={}){
       else{hideWarn();}
       scheduleSave();
       generated=true;
+      if(!preserveLive&&settings.teamMode)globalThis.MintonVault?.created?.();
       // A later publication error must not roll back an already committed local
       // bracket after one of the existing publication calls has begun.
       try{rsvpPushSession();rsvpPushEventState();}
@@ -1558,7 +1563,7 @@ function generate(opts={}){
         }
       },100);
     }catch(e){showErr('생성 오류: '+e.message);console.error(e);}
-    finally{document.getElementById('loadingOverlay').classList.remove('on');resolve(generated);}
+    finally{generate.busy=false;document.getElementById('loadingOverlay').classList.remove('on');resolve(generated);}
   },50));
 }
 
@@ -3842,6 +3847,7 @@ function fisherYates(arr){for(let i=arr.length-1;i>0;i--){const j=Math.floor(Mat
 const winOverride={};
 const liveWinAt={};
 function clickWin(idx,side){
+  if(globalThis.MintonVault?.operate?.())return;
   const prev=winOverride[idx];
   // 같은 버튼 다시 누르면 취소
   winOverride[idx]=(prev===side)?null:side;
@@ -4685,6 +4691,7 @@ function _bindLiveAdminListener(){
 
 /* 실시간 중계 시작 */
 async function startLiveBroadcast(){
+  if(globalThis.MintonVault?.operate?.())return;
   if(!currentMatches.length){ alert('대진표를 먼저 생성하세요.'); return; }
   const dups=_duplicateNames(currentParticipants);
   if(dups.length&&!confirm('동명이인이 있습니다.\n\n'+dups.join(', ')+'\n\n늦음/뒷풀이 표시가 같은 이름으로 합쳐질 수 있어요.\n가능하면 이름 뒤에 A/B 같은 구분자를 붙이는 것을 권장합니다.\n\n그래도 중계를 시작할까요?')) return;
@@ -7569,6 +7576,7 @@ function _syncChangeModalTeamPolicy(){
 }
 
 function openRoundChange(r){
+  if(globalThis.MintonVault?.operate?.())return;
   if(!currentMatches.length){alert('먼저 대진표를 생성해주세요.');return;}
   // 잠긴 라운드는 변경 불가
   if(_lockedBeforeRound!=null && r<_lockedBeforeRound){
@@ -7591,6 +7599,7 @@ function openRoundChange(r){
 }
 
 function openChangeModal(){
+  if(globalThis.MintonVault?.operate?.())return;
   if(!currentMatches.length){alert('먼저 대진표를 생성해주세요.');return;}
   _cpFromRound=null;
   _cpExcluded=new Set();
@@ -7784,6 +7793,7 @@ function _buildHistoryFromMatches(completedMatches){
 /* ═══ 간편 재배정 (선수 변동 없이 현재 구성으로 다시 섞기) ═══ */
 /* 특정 라운드부터 재배정 (선수 변경 없이, r 이전 유지) */
 function reshuffleFromRound(r){
+  if(globalThis.MintonVault?.operate?.())return;
   if(!currentMatches.length){alert('먼저 대진표를 생성해주세요.');return;}
   if(_lockedBeforeRound!=null && r<_lockedBeforeRound){alertRoundLocked(r);return;}
   // 잠금 라운드 업데이트 → 이후 reshuffleMatches() 반복 시 동일 서명으로 점수 누적 비교
@@ -7991,6 +8001,7 @@ function _teamSyncAssignmentAfterExclusion(participants,excludedNames){
 }
 
 function executeChangeModal(options={}){
+  if(globalThis.MintonVault?.operate?.())return;
   const onComplete=typeof options?.onComplete==='function'?options.onComplete:null;
   const onError=typeof options?.onError==='function'?options.onError:null;
   if(currentSettings?.teamMode&&_cpNewPlayers.length){
@@ -8481,6 +8492,7 @@ function grantTeamTemporaryOperator(){
 }
 
 function openTeamOperatorDialog(){
+  if(globalThis.MintonVault?.share?.())return;
   if(_teamFinishedAt||!_directPlayers.length)return;
   renderTeamTemporaryOperatorPanel();
   const dialog=document.getElementById('teamOperatorDialog');
@@ -9194,6 +9206,7 @@ function _rsvpActivateEventId(id,{restoreMeta=true,resetMissingMeta=false}={}){
   return changed;
 }
 function _rsvpEnsureCurrentEventLink({silent=true,createIfMissing=false}={}){
+  if(globalThis.MintonVault?.owns?.())return false;
   if(!currentMatches.length)return false;
   let ownerId=_currentBracketRsvpId();
   if(!ownerId&&createIfMissing){
@@ -9231,6 +9244,7 @@ function _rsvpEventPayload(){
   };
 }
 async function rsvpPushEventState(){
+  if(globalThis.MintonVault?.owns?.())return null;
   if(currentMatches.length){
     _rsvpEnsureCurrentEventLink({silent:true});
     if(!_currentBracketRsvpId()||_rsvpId!==_currentBracketRsvpId())return null;
@@ -9655,6 +9669,7 @@ async function _rsvpClearActiveLinkData(){
   _rsvpApplyAutoTitle(true);
 }
 function rsvpPushSession(){
+  if(globalThis.MintonVault?.owns?.())return null;
   if(currentMatches.length){
     _rsvpEnsureCurrentEventLink({silent:true});
     if(!_currentBracketRsvpId()||_rsvpId!==_currentBracketRsvpId())return;
@@ -9686,6 +9701,7 @@ function rsvpSyncRosterChange(){
   _rsvpSyncTimer=setTimeout(()=>rsvpPushSession(),250);
 }
 async function rsvpPublishSession(silent){
+  if(globalThis.MintonVault?.owns?.())return null;
   if(currentMatches.length)_rsvpEnsureCurrentEventLink({silent:true,createIfMissing:true});
   const members=_rsvpSessionMembers();
   if(!members.length){
@@ -9708,6 +9724,7 @@ async function rsvpPublishSession(silent){
 }
 let _teamShareActive=false;
 async function rsvpShareLink(channel){
+  if(globalThis.MintonVault?.share?.())return;
   if(_teamShareActive)return false;
   _teamShareActive=true;
   try{return await rsvpCopyShareText(false,channel);}
@@ -9778,6 +9795,7 @@ function _teamDirectShareUrl(){
   return _liveUrl();
 }
 function _teamShareSnapshot(){
+  if(globalThis.MintonVault?.owns?.())return null;
   if(_teamDirectShareUrl())return null;
   if(currentMatches.length)_rsvpEnsureCurrentEventLink({silent:true,createIfMissing:true});
   if(!_rsvpSessionMembers().length||!_fbInit())return null;
@@ -9821,6 +9839,7 @@ function _teamWarmShareLink(){
   Promise.resolve().then(()=>_teamPrepareShareLink()).catch(()=>{});
 }
 async function rsvpCopyShareText(auto,channel){
+  if(globalThis.MintonVault?.share?.())return;
   channel=String(channel||'');
   // 밴드 창을 제스처 안에서 먼저 연다 — 아래 await(게시) 뒤에는 팝업 차단에 걸린다
   const popup=channel==='band'?_teamOpenSharePopup():null;

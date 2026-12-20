@@ -341,6 +341,7 @@ let _dailySeq=1;
 let _dailyAutoAssign=false;
 let _dailyOperationStarted=false;
 let _dailyOperationStartedAt=0;
+let _dailyVault=null;
 let _dailyFinishMode=false;
 let _dailyFinishStartedAt=0;
 let _dailyPaused=false;
@@ -424,7 +425,10 @@ function _dailyNow(){return Date.now();}
 function _dailyMarkOperationStarted(operationAt){
   const at=Number(operationAt)||_dailyNow();
   _dailyOperationStarted=true;
-  if(!_dailyOperationStartedAt)_dailyOperationStartedAt=at;
+  if(!_dailyOperationStartedAt){
+    _dailyOperationStartedAt=at;
+    globalThis.MintonVault?.started?.(at);
+  }
   return _dailyOperationStartedAt;
 }
 function _dailyMarkLiveAddition(player,options){
@@ -485,6 +489,7 @@ function _dailyServerHeadPending(){
   return !!(_dailyCheckinIdentityPending||_dailyServerSyncBusy||_dailyServerSyncQueued||serverAhead||sameRevisionMismatch);
 }
 function _dailyBlockServerSync(options){
+  if(!options?.silent&&!options?.syncReplay&&globalThis.MintonVault?.operate?.())return true;
   if(!_dailyCheckinId||options?.syncReplay||!_dailyServerHeadPending())return false;
   _dailyScheduleServerReconcile();
   if(!options?.silent)alert(`임원 처리 내용을 맞추는 중입니다.\n잠시 후 ${options?.action||'처리'}해 주세요.`);
@@ -2614,6 +2619,7 @@ function dailySave(options){
       autoAssign:_dailyAutoAssign,
       operationStarted:_dailyOperationStarted,
       operationStartedAt:_dailyOperationStartedAt,
+      vault:globalThis.MintonVault?.marker?.()||null,
       rolloverAt:_dailyRolloverAt,
       finishMode:_dailyFinishMode,
       finishStartedAt:_dailyFinishStartedAt,
@@ -2807,6 +2813,7 @@ function dailyLoad(){
     _dailyAutoAssign=false;
     _dailyOperationStarted=s.operationStarted!=null?!!s.operationStarted:!!((_dailyMatches||[]).length||(_dailyQueue||[]).length);
     _dailyOperationStartedAt=Math.max(0,Number(s.operationStartedAt||0));
+    _dailyVault=s.vault||null;
     _dailyRolloverAt=Math.max(0,Number(s.rolloverAt||0));
     if(_dailyOperationStarted&&!_dailyOperationStartedAt){
       _dailyOperationStartedAt=Math.max(0,_dailyFirstMatchStartedAt()||Number(s.savedAt||0));
@@ -3756,6 +3763,7 @@ function dailyRenderPairBooking(){
     <button type="button" class="daily-mini-btn" data-reservation="${esc(r.id)}" onclick="dailyDeleteReservation(this.dataset.reservation)">예약 취소</button></div>`).join('');
 }
 function dailyTogglePairBooking(){
+  if(globalThis.MintonVault?.operate?.())return;
   const panel=document.getElementById('dailyPairBooking');
   panel.hidden=!panel.hidden;
   document.getElementById('dailyPairBookingToggle').setAttribute('aria-expanded',String(!panel.hidden));
@@ -4405,6 +4413,7 @@ async function _dailySyncPauseState(paused,pausedAt,changedAt,reason){
   return result;
 }
 async function dailyTogglePause(){
+  if(globalThis.MintonVault?.operate?.())return;
   if(_dailyPauseSyncBusy)return;
   if(!_dailyOperationStarted){
     alert('대진 게시 후 진행을 일시 정지할 수 있습니다.');
@@ -5491,6 +5500,7 @@ function dailyCreateActiveMatch(){
   if(modal)modal.classList.remove('hidden');
 }
 function dailyBeginLiveTransition(){
+  if(globalThis.MintonVault?.operate?.())return;
   if(!_dailyStartedPoolCount()){
     alert('먼저 현장에서 확인한 선수를 참가 등록하세요.');
     dailyOpenFold('dailySetupDetails','dailySetupDetails');
@@ -6563,6 +6573,7 @@ function dailyCompleteMatch(id,winnerSide,options){
   return true;
 }
 async function dailyCancelMatch(id){
+  if(globalThis.MintonVault?.operate?.())return;
   if(_dailyCheckinId&&(_dailyCheckinIdentityPending||_dailyServerSyncBusy||_dailyServerHeadPending())){
     alert('회원 화면과 최신 운영 상태를 맞추는 중입니다. 잠시 후 경기 취소를 다시 눌러 주세요.');
     dailyResumeCheckin().catch(()=>{});
@@ -7101,6 +7112,7 @@ async function _dailySendAdminCommand(command,options){
 // 운영자가 직접 누르는 투입만 서버 명령으로 보냅니다. 재생(replay)과 자동 투입은
 // 서버가 이미 정한 결과를 관리자 원본에 옮기는 일이라 그대로 로컬에서 처리합니다.
 async function dailyOperatorStartQueueItem(queueId,options){
+  if(globalThis.MintonVault?.operate?.())return;
   options=options||{};
   const idx=_dailyQueue.findIndex(q=>q.id===queueId);
   const q=idx>=0?_dailyQueue[idx]:null;
@@ -7133,6 +7145,7 @@ async function dailyOperatorStartQueueItem(queueId,options){
 // 운영자가 누르는 종료만 서버 명령으로 보냅니다. 재생·자동 경로는 아래 로컬 함수를 씁니다.
 // 승자는 싣지 않습니다 — 민턴LIVE는 승패 입력이 대진 계산에 들어가지 않습니다(2026-08-03 확정).
 async function dailyOperatorCompleteMatch(id,event){
+  if(globalThis.MintonVault?.operate?.())return;
   const m=_dailyMatches.find(x=>x.id===id);
   if(!m||m.completedAt||m.cancelledAt||_dailyPaused)return false;
   if(!dailyFinishGuard){alert('화면을 새로고침한 뒤 경기 종료를 눌러 주세요.');return false;}
@@ -7161,6 +7174,7 @@ async function dailyOperatorCompleteMatch(id,event){
   }
 }
 async function dailySetTemporaryOfficial(playerId,enabled){
+  if(globalThis.MintonVault?.operate?.())return;
   if(_dailyTemporaryOfficialBusy)return false;
   const player=_dailyPlayer(playerId);
   if(!player){alert('선택한 회원을 찾지 못했습니다.');return false;}
@@ -8694,6 +8708,7 @@ function dailyPushCheckinSession(){
   return publishing;
 }
 async function dailyPublishCheckinSession(silent){
+  if(globalThis.MintonVault?.owns?.())return null;
   _dailyPublishKeptUrl='';
   if(!_dailyPlayers.length){
     if(!silent)alert('먼저 민턴LIVE 명단을 추가하거나 명부를 가져오세요.');
@@ -8865,6 +8880,7 @@ async function _dailyCopyToClipboard(text){
   }
 }
 async function dailyShareCheckinLink(channel){
+  if(globalThis.MintonVault?.share?.())return;
   channel=String(channel||'');
   // 링크가 생기면 이 명단은 '오늘 운동'이 되어 다른 날로 이어지지 않는다(준비본 보관 조건
   // !_dailyCheckinId). 사전 등록 중에 눌렀다면 한 번 묻는다 (UX 감사 2026-09-02).
@@ -8952,6 +8968,7 @@ function _dailyFlashNote(message){
   _dailyFlashNote._t=setTimeout(()=>el.classList.remove('on'),2200);
 }
 async function dailyShareOfficialLink(){
+  if(globalThis.MintonVault?.share?.())return;
   _dailyVoteDeadlineAt='';
   const id=await dailyPublishCheckinSession(false);
   const stale=!id&&!!_dailyPublishKeptUrl;
