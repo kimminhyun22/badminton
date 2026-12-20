@@ -17,7 +17,11 @@ const files = [
   'checkin.html',
   'rsvp.html',
   'skill-review.html',
+  'board.html',
+  'vault.html',
+  'vault-board.html',
   'manifest.json',
+  'board.webmanifest',
   'js/daily.js',
   'js/team.js',
   'js/live-view.js',
@@ -55,7 +59,9 @@ for(const rel of ['js/daily.js','js/team.js','js/live-view.js']){
 }
 
 update('sw.js', text => text.replace(/badminton-v\d+\.\d+\.\d+/g, 'badminton-v' + next));
-update('manifest.json', text => text.replace(/([?&]v=)\d+\.\d+\.\d+/g, '$1' + next));
+for(const rel of ['manifest.json','board.webmanifest']){
+  update(rel, text => text.replace(/([?&]v=)\d+\.\d+\.\d+/g, '$1' + next));
+}
 update('README.md', text => text.replace(/현재 버전: `[^`]+`/g, '현재 버전: `' + next + '`'));
 
 console.log('version set to v' + next);

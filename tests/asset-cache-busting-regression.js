@@ -15,7 +15,8 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const PAGES = ['index.html', 'team.html', 'checkin.html', 'view.html', 'rsvp.html'];
+const PAGES = ['index.html', 'team.html', 'checkin.html', 'view.html', 'rsvp.html',
+  'board.html', 'vault.html', 'vault-board.html', 'skill-review.html'];
 
 // 기준 버전은 index.html 의 meta 에서 읽습니다.
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -27,12 +28,12 @@ PAGES.forEach(page=>{
   const html = fs.readFileSync(path.join(root, page), 'utf8');
 
   // 1) 로컬 js·css 참조에 버전이 빠진 것이 없어야 합니다.
-  const missing = [...html.matchAll(/(?:src|href)="((?:js|css)\/[^"?]+)"/g)].map(m=>m[1]);
+  const missing = [...html.matchAll(/(?:src|href)="((?:\.\/)?(?:js|css|functions)\/[^"?]+)"/g)].map(m=>m[1]);
   assert.deepStrictEqual(missing, [],
     `${page} 의 다음 참조에 ?v= 가 없습니다(배포해도 옛 파일이 남습니다): ${missing.join(', ')}`);
 
   // 2) 붙어 있는 버전은 현재 버전과 같아야 합니다.
-  [...html.matchAll(/(?:src|href)="((?:js|css)\/[^"?]+)\?v=([^"]+)"/g)].forEach(m=>{
+  [...html.matchAll(/(?:src|href)="((?:\.\/)?(?:js|css|functions)\/[^"?]+)\?v=([^"]+)"/g)].forEach(m=>{
     checked++;
     assert.strictEqual(m[2], version,
       `${page} 의 ${m[1]} 버전이 ${m[2]} 입니다. 현재 버전 ${version} 과 달라 갱신이 안 됩니다.`);
@@ -66,7 +67,14 @@ function checkOfficerCache(code){
     [origin+'/badminton/js/club-checkin.js?v=1.2.3','no-cache'],
     [origin+'/badminton/js/roster-cloud.js?v=1.2.3','no-cache'],
     [origin+'/badminton/js/daily.js?v=1.2.3','default'],
-    [origin+'/badminton/js/daily.js?v=1.10.853','no-cache'],
+    ...['1.10.821','1.10.853',version].flatMap(v=>[
+      [origin+'/badminton/index.html?v='+v+'&from=app','no-store'],
+      [origin+'/badminton/js/daily.js?v='+v,'no-cache'],
+      [origin+'/badminton/js/team.js?v='+v,'no-cache']
+    ]),
+    [origin+'/badminton/manifest.json','no-cache'],
+    [origin+'/badminton/board.webmanifest','no-cache'],
+    ...['warmup','notice','finish','closing'].map(k=>[origin+'/badminton/audio/'+k+'.mp3','no-cache']),
     [origin+'/badminton/js/field-desk.js?v=1.10.853','no-cache'],
     [origin+'/badminton/js/court-call.js?v=1.10.853','no-cache'],
     ['https://other.example.test/badminton/js/club-games.js','default']
