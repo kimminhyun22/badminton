@@ -64,7 +64,7 @@
   note.setAttribute('role','status');
   const button=add(head,'button');
   button.type='button';button.hidden=true;
-  const share=add(head,'button','공유·회수');
+  const share=add(head,'button','공유');
   share.type='button';share.hidden=true;
   share.onclick=()=>{if(owner&&canOperate())location.assign('vault.html?share='+encodeURIComponent(gameId));};
   if(team)content.replaceChildren();

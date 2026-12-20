@@ -105,7 +105,8 @@
   if(home)home.replaceChildren();
   panel.setAttribute('aria-labelledby','vaultTitle');
   const heading=el(panel,'div',null,'line');
-  el(heading,'h2','내 경기','grow').id='vaultTitle';
+  const screenTitle=el(heading,'h2','내 경기','grow');
+  screenTitle.id='vaultTitle';
   const refresh=button(heading,'새로고침',()=>load(),'quiet');
   if(!home)button(heading,'닫기',()=>panel.close(),'quiet');
   const account=el(panel,'div',null,'line'),status=el(panel,'p'),body=el(panel,'div');
@@ -233,6 +234,7 @@
     creating:()=>!!marker()&&visible(),
     operate:()=>route('operate'),share:()=>route('share')};
   function reset(){
+    screenTitle.textContent='내 경기';
     epoch++;clearTimeout(expiry);busy=false;shown='';refresh.disabled=false;
     account.replaceChildren();body.replaceChildren();note();
   }
@@ -368,9 +370,13 @@
       if(expired||!g.title.includes(modeTitle(g.mode)))el(row,'span',expired?'보관 중':modeTitle(g.mode),'tag');
       el(box,'p',[g.count?g.count+'명':'',g.completed?g.completed+'경기 완료':'',when(g.updatedAt)+' 저장'].filter(Boolean).join(' · '));
       const actions=el(box,'div',null,'line');
-      if(!expired)link(actions,'운영',href(g.gameId,false),'primary grow');
-      link(actions,'대진판',href(g.gameId,true),'grow');
-      if(!expired)button(actions,'공유·회수',()=>access(g),'grow');
+      if(expired){
+        // Archived games remain readable by their owner, without new invitations.
+        link(actions,'기록 보기',href(g.gameId,true),'grow');
+        continue;
+      }
+      link(actions,'운영',href(g.gameId,false),'primary grow');
+      button(actions,'공유',()=>access(g),'grow');
     }
     panel.scrollTop=0;
   }
@@ -410,11 +416,14 @@
   }
   function showAccess(game,shares,notice=''){
     note(notice);body.replaceChildren();
+    screenTitle.textContent='공유';
     const row=el(body,'div',null,'line');
     el(row,'h3',game.title,'grow');
-    link(row,'운영',href(game.gameId,false),'primary');
     button(row,'경기 목록',()=>load(),'quiet');
-    el(body,'p','대진판은 조회용입니다. 운영 링크는 해당 임원에게만 보내세요. 최대 48시간 유효하며 재발급하면 이전 링크는 만료됩니다.');
+    const actions=el(body,'div',null,'line');
+    link(actions,'운영',href(game.gameId,false),'primary grow');
+    link(actions,'대진판 열기',href(game.gameId,true),'grow');
+    el(body,'p','운영 링크는 해당 임원에게만 보내세요. 링크는 최대 48시간 유효하며 재발급하면 이전 링크는 만료됩니다.');
     const output=el(body,'div');
     for(const p of [{memberId:'@board',name:'공용 패드',enabled:shares.boardEnabled,expiresAt:shares.boardExpiresAt},...array(shares.officials)]){
       const box=el(body,'section',null,'line person'),board=p.memberId==='@board';
