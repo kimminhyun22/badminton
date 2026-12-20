@@ -833,8 +833,14 @@ function _dailyRemoveReservationQueue(id){
     return false;
   });
 }
-function _dailyCancelReservationsForPlayer(playerId,reason,actor){
-  const removed=_dailyReservations.filter(r=>_dailyReservationIds(r).includes(playerId));
+function _dailyCancelReservationsForPlayer(playerId,reason,actor,nextStatus){
+  const affected=_dailyReservations.filter(r=>_dailyReservationIds(r).includes(playerId));
+  // 잠시 쉬면 대기표에서만 빼고, 복귀 시 남은 횟수만 다시 편성한다.
+  const removed=affected.filter(r=>{
+    if(nextStatus!=='rest'||r.mode!=='pair'||!(r.pairGames>1))return true;
+    _dailyRemoveReservationQueue(r.id);
+    return false;
+  });
   if(!removed.length)return false;
   removed.forEach(r=>_dailyMarkReservationCancelled(r,reason,actor));
   const ids=new Set(removed.map(r=>r.id));
@@ -847,10 +853,13 @@ function _dailyCancelReservationsForPlayer(playerId,reason,actor){
 function _dailyReservationNames(ids){
   return ids.map(id=>_dailyPlayer(id)).filter(Boolean).map(_dailyNameText);
 }
+function _dailyPairInPlay(r){
+  return r.mode==='pair'&&r.pairGames>1&&_dailyActiveMatches().some(m=>_dailyQueueHasReservation(m,r.id));
+}
 function _dailyReservationLabel(r){
   const a=_dailyReservationNames(r.team1||[]);
   const b=_dailyReservationNames(r.team2||[]);
-  if(r.mode==='pair')return `${a.join('·')} 같은 편`;
+  if(r.mode==='pair')return `${a.join('·')} 같은 편`+(r.pairGames>1?` · ${r.remainingGames}게임 남음`:'');
   return `${a.join('·')} vs ${b.join('·')}`;
 }
 function _dailyReservationSelectOptions(current,optional){
@@ -903,7 +912,7 @@ function _dailyReservationMatchFromTeams(r,t1,t2){
   };
 }
 function _dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey,twoFree){
-  if(!r||ahead.some(q=>_dailyQueueHasReservation(q,r.id)))return null;
+  if(!r||_dailyPairInPlay(r)||ahead.some(q=>_dailyQueueHasReservation(q,r.id)))return null;
   const team1=(r.team1||[]).map(_dailyPlayer).filter(Boolean);
   if(team1.length!==2||team1[0].id===team1[1].id)return null;
   if(team1.some(p=>excludeIds.has(p.id)||!DAILY_STATUS[p.status]?.eligible||p.currentMatchId||p.registrationCancelled))return null;
@@ -962,7 +971,7 @@ function _dailyReservationToQueueItem(r,excludeIds,ahead,avoidKey,twoFree){
       });
     }
     for(const other of others){
-      if(!other.id||other.id===r.id||other.mode==='match'||ahead.some(q=>_dailyQueueHasReservation(q,other.id)))continue;
+      if(!other.id||other.id===r.id||other.mode==='match'||_dailyPairInPlay(other)||ahead.some(q=>_dailyQueueHasReservation(q,other.id)))continue;
       const ids=_dailyReservationIds(other);
       if(ids.length!==2||new Set([...ids,...team1.map(p=>p.id)]).size!==4)continue;
       const opponents=ids.map(id=>available.find(p=>p.id===id));
@@ -985,7 +994,7 @@ function _dailyBuildReservationQueueItem(excludeIds,onlyId,ahead=_dailyQueue,avo
   return null;
 }
 function _dailyTryApplyReservationToExistingQueue(r){
-  if(!r||!r.id||_dailyQueue.some(q=>_dailyQueueHasReservation(q,r.id)))return false;
+  if(!r||!r.id||_dailyPairInPlay(r)||_dailyQueue.some(q=>_dailyQueueHasReservation(q,r.id)))return false;
   const ids=_dailyReservationIds(r);
   if(!ids.length)return false;
   const locs=ids.map(_dailyQueuedPlayerLocation);
@@ -1055,6 +1064,7 @@ function _dailyApplyReservationsToExistingQueue(){
   return changed;
 }
 function _dailyReservationStatus(r){
+  if(_dailyPairInPlay(r))return {cls:'waiting-player',text:'경기 중',detail:'같은 편으로 경기를 마치면 1게임 차감됩니다.',ready:false};
   _dailyTryApplyReservationToExistingQueue(r);
   const qIdx=_dailyQueue.findIndex(q=>_dailyQueueHasReservation(q,r.id));
   if(qIdx>=0){
@@ -3399,7 +3409,7 @@ function _dailySetAfterMatchStatus(p,status,operationAt){
   const clearing=p.afterMatchStatus===nextStatus;
   p.afterMatchStatus=clearing?null:nextStatus;
   if(!clearing){
-    _dailyCancelReservationsForPlayer(p.id,`${p.name}님의 경기 후 ${_dailyCheckinStatusLabel(nextStatus)} 예정으로 게임신청이 자동 취소됐습니다.`,'after-match-status');
+    _dailyCancelReservationsForPlayer(p.id,`${p.name}님의 경기 후 ${_dailyCheckinStatusLabel(nextStatus)} 예정으로 게임신청이 자동 취소됐습니다.`,'after-match-status',nextStatus);
   }
   p.lastStatusAt=Number(operationAt)||_dailyNow();
   _dailyNext=null;
@@ -3555,7 +3565,7 @@ async function dailySetStatus(id,status){
   }
   const nextLabel=_dailyCheckinStatusLabel(nextStatus);
   if(!DAILY_STATUS[nextStatus]?.eligible){
-    _dailyCancelReservationsForPlayer(id,`${p.name}님이 ${nextLabel} 상태로 바뀌어 게임신청이 자동 취소됐습니다.`,'admin-status-change');
+    _dailyCancelReservationsForPlayer(id,`${p.name}님이 ${nextLabel} 상태로 바뀌어 게임신청이 자동 취소됐습니다.`,'admin-status-change',nextStatus);
     if(_dailyIsQueued(id)){
       if(!_dailyTryReplaceQueuedPlayer(id,`${p.name}님이 ${nextLabel} 상태로 바뀌어 신청 대기표가 자동 조정됐습니다.`))_dailyRemoveQueuedPlayer(id,`${p.name}님이 ${nextLabel} 상태로 바뀌어 신청 대기표가 자동 취소됐습니다.`);
     }
@@ -3577,9 +3587,10 @@ function dailyCancelPair(){
   _dailyPairSelectId=null;
   dailyRender();
 }
-async function dailyConfirmPair(id){
+async function dailyConfirmPair(id,pairGames=1){
   if(_dailyBlockServerSync({action:'파트너 지정'}))return;
   if(_dailyBlockPaused({action:'파트너를 지정'}))return;
+  if(![1,2,3].includes(pairGames)||_dailyFinishMode)return false;
   const a=_dailyPlayer(_dailyPairSelectId);
   const b=_dailyPlayer(id);
   if(!a||!b||a.id===b.id){dailyCancelPair();return;}
@@ -3599,6 +3610,7 @@ async function dailyConfirmPair(id){
       type:'official-partner-reservation',
       playerIds:[a.id,b.id],
       playerNames:[a.name,b.name],
+      ...(pairGames>1?{pairGames}:{}),
       source:'system-admin-partner'
     },{action:'파트너 지정',tag:'partner'});
     dailyRender();
@@ -3611,12 +3623,17 @@ async function dailyConfirmPair(id){
     team2:[],
     note:'운영자 지정',
     createdAt:_dailyNow(),
+    ...(pairGames>1?{pairGames,remainingGames:pairGames,preserveOrder:true}:{}),
     source:'admin-pair'
   });
-  _dailyReleaseTemporaryQueueForReservationIds([a.id,b.id]);
+  if(pairGames>1)_dailyTryApplyReservationToExistingQueue(_dailyReservations[_dailyReservations.length-1]);
+  else _dailyReleaseTemporaryQueueForReservationIds([a.id,b.id]);
   _dailyPairSelectId=null;
   _dailyNext=null;
-  dailySave();dailyRender();dailyRecommend();
+  if(pairGames>1)dailyEnsureQueue();
+  dailySave();dailyRender();
+  if(pairGames===1)dailyRecommend();
+  return true;
 }
 async function dailyClearPair(id){
   if(_dailyBlockServerSync({action:'파트너 지정 해제'}))return;
@@ -3694,7 +3711,75 @@ async function dailyPromoteReservation(id){
   _dailyRefreshNextFromQueue();
   dailySave();dailyRender();
 }
+// 기존 다음 대진 한 곳에서만 접수한다. 실시간 갱신 중에도 선택·횟수를 보존한다.
+function dailyRenderPairBooking(){
+  const header=document.getElementById('dailyUrgentCard');
+  if(!header||!header.parentElement)return;
+  let button=document.getElementById('dailyPairBookingToggle');
+  if(!button){
+    header.insertAdjacentHTML('beforeend',`<button id="dailyPairBookingToggle" class="daily-mini-btn" type="button" aria-controls="dailyPairBooking" aria-expanded="false" onclick="dailyTogglePairBooking()">파트너 예약</button>`);
+    header.insertAdjacentHTML('afterend',`<div id="dailyPairBooking" class="card-body" hidden>
+      <form onsubmit="dailySubmitPairBooking(this);return false">
+        <div style="display:flex;gap:8px">
+          <select name="first" required aria-label="첫 번째 선수" style="flex:1;min-width:0;min-height:44px;font-size:16px"></select>
+          <select name="second" required aria-label="두 번째 선수" style="flex:1;min-width:0;min-height:44px;font-size:16px"></select>
+        </div>
+        <div class="daily-score-options">
+          <select name="games" aria-label="같은 편 경기 수" style="min-height:44px;font-size:16px"><option value="1">1게임</option><option value="2">2게임</option><option value="3">3게임</option></select>
+          <button type="submit" class="daily-mini-btn active">같은 편 예약</button>
+        </div>
+      </form><div id="dailyPairBookingList" aria-live="polite"></div>
+    </div>`);
+    button=document.getElementById('dailyPairBookingToggle');
+  }
+  const panel=document.getElementById('dailyPairBooking');
+  const rows=_dailyReservations.filter(r=>r.mode==='pair');
+  button.hidden=!!_dailyTeamMode||(!_dailyOperationStarted&&!_dailyCheckinId)||(_dailyFinishMode&&!rows.length);
+  button.textContent='파트너 예약'+(rows.length?` · ${rows.length}`:'');
+  if(button.hidden){panel.hidden=true;button.setAttribute('aria-expanded','false');}
+  if(panel.hidden)return;
+  const form=panel.querySelector('form');
+  form.hidden=!!_dailyFinishMode;
+  const players=_dailyPlayers.filter(p=>['wait','rest'].includes(p.status)&&!p.currentMatchId&&!p.registrationCancelled&&!_dailyReservationOfPlayer(p.id))
+    .sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+  const options=players.map(p=>`<option value="${esc(p.id)}">${esc(_dailyNameText(p))}${p.status==='rest'?' · 휴식':''}</option>`).join('');
+  for(const [key,label] of [['first','선수 1'],['second','선수 2']]){
+    const select=form.elements[key];
+    if(select.dataset.options===options)continue;
+    const selected=select.value;
+    select.innerHTML=`<option value="">${label}</option>`+options;
+    select.dataset.options=options;
+    if(players.some(p=>p.id===selected))select.value=selected;
+  }
+  document.getElementById('dailyPairBookingList').innerHTML=rows.map(r=>`<div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;gap:6px">
+    <span>${esc(_dailyReservationLabel(r))}<br><small>${esc(_dailyReservationStatus(r).text)}</small></span>
+    <button type="button" class="daily-mini-btn" data-reservation="${esc(r.id)}" onclick="dailyDeleteReservation(this.dataset.reservation)">예약 취소</button></div>`).join('');
+}
+function dailyTogglePairBooking(){
+  const panel=document.getElementById('dailyPairBooking');
+  panel.hidden=!panel.hidden;
+  document.getElementById('dailyPairBookingToggle').setAttribute('aria-expanded',String(!panel.hidden));
+  dailyRenderPairBooking();
+}
+async function dailySubmitPairBooking(form){
+  const {first,second,games}=form.elements;
+  const submit=form.querySelector('button[type=submit]');
+  if(submit.disabled)return;
+  if(!first.value||!second.value||first.value===second.value){alert('서로 다른 선수 두 명을 선택해 주세요.');return;}
+  const error=_dailyReservationRequestError({mode:'pair',team1:[first.value,second.value]},{official:true});
+  if(error){alert(error);return;}
+  submit.disabled=true;
+  _dailyPairSelectId=first.value;
+  try{
+    if(await dailyConfirmPair(second.value,Number(games.value)))form.reset();
+  }finally{
+    _dailyPairSelectId=null;
+    submit.disabled=false;
+    dailyRenderPairBooking();
+  }
+}
 function dailyRenderReservations(){
+  dailyRenderPairBooking();
   _dailyReservationPlayerSelects();
   const box=document.getElementById('dailyReservationBox');
   if(!box)return;
@@ -5919,7 +6004,8 @@ function dailyStartQueueItem(queueId,options){
   });
   _dailyMarkFourCacheDirty();
   if(q.reservationId){
-    _dailyReservations=_dailyReservations.filter(r=>r.id!==q.reservationId&&r.id!==q.partnerReservationId);
+    // 다회 예약은 경기 종료 시 실제 두 선수가 같은 편이었을 때만 차감한다.
+    _dailyReservations=_dailyReservations.filter(r=>(r.mode==='pair'&&r.pairGames>1)||(r.id!==q.reservationId&&r.id!==q.partnerReservationId));
   }
   if(options.syncReplay){
     // 서버가 확정한 연속 투입을 모두 재생한 뒤 queueSync를 받습니다.
@@ -6369,7 +6455,7 @@ function _dailyCompleteUndoGuard(){
     players:_dailyPlayers.map(p=>[p.id,p.status,p.currentMatchId||'',p.afterMatchStatus||'',p.games||0,Number(p.fairExpected||0),p.lastStatusAt||0]),
     matches:_dailyMatches.map(m=>[m.id,m.court,m.completedAt||0,m.cancelledAt||0,!!m.officialEntryPending,m.officialEntryQueueId||'',...(m.team1||[]),...(m.team2||[])]),
     queue:_dailyQueue.map(q=>[q.id,q.reservationId||'',q.yieldedAt||0,..._dailyQueueIds(q)]),
-    reservations:_dailyReservations.map(r=>[r.id,r.mode||'',...(r.team1||[]),...(r.team2||[])])
+    reservations:_dailyReservations.map(r=>[r.id,r.mode||'',...(r.pairGames>1?[r.pairGames,r.remainingGames]:[]),...(r.team1||[]),...(r.team2||[])])
   });
 }
 function _dailyCaptureCompleteUndo(token,source){
@@ -6441,6 +6527,16 @@ function dailyCompleteMatch(id,winnerSide,options){
   if(t2.length===2){_dailyInc(t2[0].partnerCount,t2[1].name);_dailyInc(t2[1].partnerCount,t2[0].name);}
   t1.forEach(a=>t2.forEach(b=>{_dailyInc(a.opponentCount,b.name);_dailyInc(b.opponentCount,a.name);}));
   m.completedAt=operationAt;
+  if(m.reservationId||m.partnerReservationId){
+    _dailyReservations=_dailyReservations.filter(r=>{
+      if(r.mode!=='pair'||!(r.pairGames>1)||!_dailyQueueHasReservation(m,r.id))return true;
+      if(r.team1?.length!==2||![m.team1,m.team2].some(team=>r.team1.every(id=>team.includes(id))))return true;
+      r.remainingGames-=1;
+      if(!r.remainingGames)return false;
+      r.label=_dailyReservationLabel(r);
+      return true;
+    });
+  }
   if(options.awaitOfficialEntry&&freedCourt){
     m.officialEntryPending=true;
     m.officialEntryCourt=freedCourt;
@@ -6513,7 +6609,7 @@ function _dailyApplyMatchCancel(m,operationAt,restoredReservations){
   });
   // 새 신청이 있으면 취소한 경기의 신청으로 덮어쓰지 않습니다.
   for(const row of restoredReservations||[m.autoHandoffReservation,m.autoHandoffPartnerReservation]){
-    if(!row?.id||_dailyReservations.some(r=>r.id===row.id))continue;
+    if(!row?.id||(row.mode==='pair'&&row.pairGames>1)||_dailyReservations.some(r=>r.id===row.id))continue;
     const ids=_dailyReservationIds(row);
     if(ids.some(id=>!['wait','rest'].includes(_dailyPlayer(id)?.status))||_dailyReservationPlayerConflict(ids))continue;
     _dailyReservations.push(JSON.parse(JSON.stringify(row)));
@@ -8281,6 +8377,7 @@ function _dailyCheckinPayload(){
       return {
         id:r.id,
         mode:r.mode==='match'?'match':'pair',
+        ...(r.mode==='pair'&&r.pairGames>1?{pairGames:r.pairGames,remainingGames:r.remainingGames}:{}),
         team1:[...(r.team1||[])],
         team2:[...(r.team2||[])],
         label:_dailyReservationLabel(r),
@@ -9214,6 +9311,7 @@ function _dailyRegisterReservationRequest(req,options){
     note:req.note||`회원 신청: ${req.playerName||'이름 없음'}`,
     createdAt:req.createdAt||_dailyNow(),
     source:isMember?'member-request':isOfficial?'club-official-request':'admin-request',
+    ...(isOfficial&&req.mode==='pair'&&[2,3].includes(req.pairGames)?{pairGames:req.pairGames,remainingGames:req.pairGames}:{}),
     preserveOrder,
     requestKey:req.key||''
   };
@@ -9752,7 +9850,7 @@ function _dailyApplyOfficialStatus(req){
   if(p.status==='playing'||p.currentMatchId)return _dailySetAfterMatchStatus(p,nextStatus,operationAt);
   const nextLabel=_dailyCheckinStatusLabel(nextStatus);
   if(!DAILY_STATUS[nextStatus]?.eligible){
-    _dailyCancelReservationsForPlayer(p.id,`${p.name}님을 ${nextLabel} 상태로 바꿔 게임신청이 자동 취소됐습니다.`,'official-status-change');
+    _dailyCancelReservationsForPlayer(p.id,`${p.name}님을 ${nextLabel} 상태로 바꿔 게임신청이 자동 취소됐습니다.`,'official-status-change',nextStatus);
     if(_dailyIsQueued(p.id)&&!_dailyTryReplaceQueuedPlayer(p.id,`${p.name}님을 ${nextLabel} 상태로 바꿔 대기표가 자동 조정됐습니다.`)){
       _dailyRemoveQueuedPlayer(p.id,`${p.name}님을 ${nextLabel} 상태로 바꿔 대기표가 자동 취소됐습니다.`);
     }
@@ -10503,7 +10601,7 @@ function dailyProcessCheckinRequests(){
       const nextStatus=_dailyNormalizeStatus(req.status);
       const nextLabel=_dailyCheckinStatusLabel(nextStatus);
       if(!DAILY_STATUS[nextStatus]?.eligible){
-        if(_dailyCancelReservationsForPlayer(p.id,`${p.name}님이 ${nextLabel} 상태로 바꿔 게임신청이 자동 취소됐습니다.`,'member-status-change'))changed=true;
+        if(_dailyCancelReservationsForPlayer(p.id,`${p.name}님이 ${nextLabel} 상태로 바꿔 게임신청이 자동 취소됐습니다.`,'member-status-change',nextStatus))changed=true;
       }
       if(_dailyIsQueued(p.id)&&!DAILY_STATUS[nextStatus]?.eligible){
         const msg=`${p.name}님이 ${nextLabel} 상태로 바꿔 대기표가 자동 조정됐습니다.`;

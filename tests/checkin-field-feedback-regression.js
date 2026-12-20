@@ -45,7 +45,8 @@ assert(!checkin.includes("ageGroup:'40대',"),
 // ③ 2명 예약 자동 매칭
 assert(checkin.includes('function submitOfficialComposePair()'),
   '대진 짜기에서 2명 예약 제출 함수가 있어야 합니다.');
-assert(/submitOfficialComposePair[\s\S]{0,300}sendOfficialPartnerReservation\(ctx\.actorId,aId,bId\)/.test(checkin),
+const pairSubmit=checkin.slice(checkin.indexOf('async function submitOfficialComposePair(){'),checkin.indexOf('async function _officialComposeToggle('));
+assert(pairSubmit.includes('const count=ctx.pairGames||1;')&&pairSubmit.includes('await sendOfficialPartnerReservation(ctx.actorId,aId,bId,undefined,count)'),
   '2명 예약은 기존 파트너 접수 명령을 재사용해야 합니다(새 서버 명령 금지).');
 /* 2026-09-03: 예약 버튼을 목록 맨 위가 아니라 시트 하단 고정줄로 옮겼습니다 — 아래쪽 이름을
    누른 임원이 버튼을 보려고 스크롤해야 했고, 4명일 때는 확인창이 바로 떠 경험이 갈렸습니다.

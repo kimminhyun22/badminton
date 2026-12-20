@@ -1142,6 +1142,8 @@
       if(unit&&!unit.direct&&!controls.active())button.disabled=true;
     },receiver:()=>!!unit,passive:()=>!!unit&&!unit.direct};
   }
+  const kakaoPlayer=/KAKAOTALK/i.test(globalThis.navigator?.userAgent||'');
+  const soundHint='소리가 안 나면 미디어 음량 확인 · 카톡 ⋯ → 기본 브라우저로 열기';
   function create(button,status){
     let remotePanel,available=new Set(),active=null,preferred='',first='';
     let listener,waiting,localKey;
@@ -1160,7 +1162,11 @@
       if(item.source){item.source.onended=null;if(cancel||item.error)try{item.source.stop();}catch{}}
       if(item.ctx)item.ctx.close().catch(()=>{});
       if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
-      if(item.player){item.player.onended=item.player.onerror=null;item.player.pause();if(item.url)URL.revokeObjectURL(item.url);}
+      if(item.player){
+        const player=item.player;
+        player.onended=player.onerror=player.onplaying=player.ontimeupdate=player.onpause=player.onvolumechange=null;
+        player.pause();if(item.url)URL.revokeObjectURL(item.url);
+      }
       if(item.pa){
         music.closing(false);pa.set('',item.error);
         button.disabled=!canCall;
@@ -1173,7 +1179,7 @@
       button.setAttribute('aria-pressed','false');
       button.className='court-call';
       item.remote?.signal(item.error?'error':cancel?'stopped':'ended');
-      listener?.(item.error?'재생 실패 · 소리 설정을 확인하세요':'');
+      listener?.(item.error?(item.pa?item.error:'재생 실패 · 소리 설정을 확인하세요'):'');
     }
     function begin(item){
       active=item;listener?.();
@@ -1182,31 +1188,33 @@
       button.disabled=false;
       button.setAttribute('aria-pressed','true');
       music?.setDuck(true);
-      // External audio mixing remains under OS control.
+      // Request the media route for an announcement. Do not change output
+      // volume, unmute audio, or take over an existing recording session.
       try{
-        const session=navigator.audioSession;
-        if(session&&['auto','ambient','playback'].includes(session.type)){
+        const session=globalThis.navigator?.audioSession;
+        if(session&&['auto','ambient','transient'].includes(session.type)){
           item.before=session.type;
-          session.type='transient';
-          if(session.type==='transient'){item.mode=session.type;item.session=session;}
+          session.type='playback';
+          if(session.type==='playback'){item.mode=session.type;item.session=session;}
         }
       }catch{}
     }
     function playPA(kind,job){
       stop();
-      const item={pa:kind,ctx:job?.shared?null:job?.ctx,remote:job?.remote},closing=kind==='closing';
+      const item={pa:kind,starting:!job,ctx:job?.shared?null:job?.ctx,remote:job?.remote},closing=kind==='closing';
       begin(item);
-      pa.set(kind);
+      pa.set(kind,item.starting?'방송 준비 중…':'');
       const done=()=>stop(item,false);
       const fail=()=>{
         if(active!==item)return;
-        item.error='방송을 다시 눌러 주세요';stop(item);
+        item.error='방송이 재생되지 않았어요. 미디어 음량과 출력 기기를 확인하세요.';stop(item);
       };
       try{
         // Each asset contains one chime and one spoken pass. Stop always
         // cancels the entire announcement, including the single music tail.
         item.timer=window.setTimeout(fail,closing?90000:30000);
         if(job){
+          if(job.ctx.state!=='running')return fail();
           const src=item.source=job.ctx.createBufferSource();
           src.buffer=job.buffer;src.connect(job.ctx.destination);src.onended=done;
           src.start();
@@ -1214,8 +1222,31 @@
           item.remote?.signal('playing');
         }else{
           const player=item.player=new window.Audio('./audio/'+kind+'.mp3');
-          player.onended=done;player.onerror=fail;
-          if(closing)player.onplaying=()=>{if(active===item)music.closing(true);};
+          // A webview can resolve play() before playback actually starts.
+          // Require both playing and a moving media clock. Never auto-replay.
+          let playing=false,position=0;
+          const watch=()=>{
+            clearTimeout(item.pending);
+            item.pending=window.setTimeout(fail,6000);
+          };
+          const silent=()=>player.muted||player.volume===0;
+          const progress=()=>{
+            if(active!==item||!playing)return;
+            if(silent())return fail();
+            if(player.paused||!(player.currentTime>position))return;
+            position=player.currentTime;watch();
+            if(!item.starting)return;
+            item.starting=false;
+            if(closing)music.closing(true);
+            pa.set(kind,kakaoPlayer?soundHint:'');listener?.();
+          };
+          player.onplaying=()=>{playing=true;progress();};
+          player.ontimeupdate=progress;
+          player.onvolumechange=()=>{if(silent())fail();};
+          player.onpause=()=>{if(!player.ended)fail();};
+          player.onended=()=>item.starting?fail():done();
+          player.onerror=fail;
+          watch();
           player.play()?.catch(fail);
         }
       }catch{fail();}
@@ -1428,7 +1459,7 @@
       play:devicePlay,stop:stopDevice,armed:pa.armed,
       listen:fn=>{listener=fn;},
       status:()=>waiting?(whichCourt(waiting.lead)?whichCourt(waiting.lead)+'코트 준비 중…':'호명 준비 중…'):
-        active?.court?active.court+'코트 '+(active.pendingCourt?'준비 중…':'호명 중'):active?'이 기기에서 재생 중':'',
+        active?.starting?'방송 준비 중…':active?.court?active.court+'코트 '+(active.pendingCourt?'준비 중…':'호명 중'):active?'이 기기에서 재생 중':'',
       ready:choice=>!!choice&&speechRows(choice).every(music.exact),
       clear(){listener=null;localKey=null;stopDevice();pa.reset();music.forget();announced.clear();},
       update(c){
@@ -1636,6 +1667,9 @@
       if(!c.ended)add(items,'finish','마감 10분 전',symbol('M12 2a10 10 0 1 0 .1 0 M12 6v6l4 2'),'경기 마무리');
       add(items,armed?'disarm':c.ended?'closing':'arm',armed?'예약 취소':c.ended?'종료 안내':'종료 방송 예약',
         symbol('M5 22V4q4-3 8-1t7 0v11q-4 2-8 0t-7 1'),target?.armed?'종료 방송':'정리 후 음악');
+      if(here&&linked&&kakaoPlayer){
+        const hint=document.createElement('small');hint.textContent=soundHint;grid.append(hint);
+      }
     }
     function show(noteText=''){
       const c=current();if(!c||document.hidden)return;

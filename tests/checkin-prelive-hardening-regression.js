@@ -24,7 +24,7 @@ assert(panelBlock.indexOf('officialPanel.innerHTML=officialHtml') > panelBlock.i
   '저장은 innerHTML 교체보다 먼저여야 합니다.');
 
 // ② 2명 예약: 성공했을 때만 픽커를 닫는다 (거절 시 고른 두 명 유지)
-assert(/const ok=await sendOfficialPartnerReservation\(ctx\.actorId,aId,bId\);\s*if\(ok\)closeOfficialReplacePicker\(\)/.test(src),
+assert(/const ok=await sendOfficialPartnerReservation\(ctx\.actorId,aId,bId,undefined,count\);\s*if\(ok&&_officialReplaceCtx===ctx\)closeOfficialReplacePicker\(\)/.test(src),
   '2명 예약은 성공 반환 후에만 픽커를 닫아야 합니다.');
 assert(src.includes('return !!ok;   // 호출부(2명 예약 픽커)가 성공 여부로 닫을지 결정한다'),
   'sendOfficialPartnerReservation 이 성공 여부를 반환해야 합니다.');

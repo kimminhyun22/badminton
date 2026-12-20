@@ -2508,6 +2508,19 @@ summary:focus-visible{
   font-size:max(12px,.78rem);font-weight:800;color:var(--mut);
   text-align:center;line-height:1.35;word-break:keep-all;
 }
+#replacePicker .rp-games{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;flex-basis:100%;min-width:0;
+}
+#replacePicker .rp-games button{
+  width:100%;min-width:0;min-height:var(--tool-touch,44px);margin:0;padding:4px;
+  border:1px solid var(--ui-line,var(--line));border-radius:12px;background:var(--ui-paper,#fff);
+  color:var(--ui-muted,#486051);font:inherit;font-weight:700;font-size:var(--tool-action,16px);cursor:pointer;
+}
+#replacePicker .rp-games button[aria-pressed="true"]{
+  border:2px solid var(--ui-green,var(--blue));background:#e9f5ec;color:#144b38;font-weight:900;
+}
+#replacePicker .rp-games button:disabled{opacity:.6;}
+#replacePicker .rp-state small{display:block;margin-top:3px;font:inherit;overflow-wrap:anywhere;}
 .replace-picker-foot .rp-go{
   width:100%;min-height:52px;border-radius:14px;border:1.5px solid var(--blue);
   background:var(--blue);color:#fff;font:inherit;font-size:max(13px,.92rem);font-weight:900;cursor:pointer;
@@ -3136,7 +3149,7 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
 <form id="fieldForm">
   <div class="official-task-head"><h2>AI 지시</h2><button type="button" class="desk-help" aria-label="지시 도움말" aria-expanded="false" aria-controls="dailyInfo">?</button><button type="button" aria-label="닫기" onclick="this.closest('dialog').close()">×</button></div>
   <div class="desk-scroll">
-    <div class="desk-info" id="dailyInfo" hidden><p>2코트 종료 · 기존 예약 취소<br>2순위 한 칸 앞으로 · 1순위 보류<br>청마루 청가람 예약 · 청마루 휴식<br>청마루 도착 · 청마루 복귀<br>청마루 청가람 대 홍가람 홍나래 예약<br>2코트 청마루 대신 청가람 교체<br>1순위 청마루 대신 청가람 교체<br>1순위 대기 대진 다시 짜기 · 지금 누가 가장 적게 뛰었어?</p><p class="voice-disclosure">간단한 지시는 기기에서 처리합니다. 복잡한 예약·재조정과 경기 질문은 선수 이름을 번호로 바꿔 관련 대진과 최근 제안을 GPT에 보냅니다. 임원이 고쳐서 적용한 표현은 같은 명부의 다음 모임에서 참고합니다.</p></div>
+    <div class="desk-info" id="dailyInfo" hidden><p>2코트 종료 · 기존 예약 취소<br>2순위 한 칸 앞으로 · 1순위 보류<br>청마루 청가람 예약 · 청마루 휴식<br>청마루 청가람 3게임 예약<br>청마루 도착 · 청마루 복귀<br>청마루 청가람 대 홍가람 홍나래 예약<br>2코트 청마루 대신 청가람 교체<br>1순위 청마루 대신 청가람 교체<br>1순위 대기 대진 다시 짜기 · 지금 누가 가장 적게 뛰었어?</p><p class="voice-disclosure">간단한 지시는 기기에서 처리합니다. 복잡한 예약·재조정과 경기 질문은 선수 이름을 번호로 바꿔 관련 대진과 최근 제안을 GPT에 보냅니다. 임원이 고쳐서 적용한 표현은 같은 명부의 다음 모임에서 참고합니다.</p></div>
     <div class="voice-area"><p data-voice-status role="status" aria-live="polite"></p><div data-voice-choices hidden></div></div>
     <p id="fieldPlan" aria-live="polite" hidden></p>
     <p id="fieldError" role="alert"></p>
@@ -6062,6 +6075,14 @@ function officialCallableError(error){
   if(error?.code==='functions/failed-precondition')return '경기 상태가 이미 바뀌었습니다. 현재 화면을 확인한 뒤 다시 처리해 주세요.';
   return '서버 즉시 처리 연결에 실패했습니다. 네트워크를 확인한 뒤 다시 눌러 주세요.';
 }
+// 구버전 서버가 다회 예약 필드를 무시해 단건만 반영했을 수 있다. 재전송하지 않는다.
+function officialPairReceiptWarning(req,receipt){
+  if(req.type!=='official-partner-reservation'||!(req.pairGames>1))return '';
+  const result=receipt?.serverResult;
+  if(result?.pairGames===req.pairGames&&Number.isInteger(result.remainingGames)
+    &&result.remainingGames>0&&result.remainingGames<=req.pairGames)return '';
+  return '서버 버전 차이로 예약 횟수를 확인할 수 없습니다. 다시 누르지 말고 예약 목록을 확인하세요.';
+}
 async function pushOfficialRequest(req,successText,voiceCorrection){
   if(eventFlowPaused()&&officialFlowOperationType(req?.type)){
     toast('현재 진행이 일시 정지되어 있습니다. 재개 후 다시 처리해 주세요.');
@@ -6124,6 +6145,8 @@ async function pushOfficialRequest(req,successText,voiceCorrection){
       if(req.type==='official-queue-regenerate'&&receipt.serverResult?.queueRegenerate?.unchanged){
         toast('새로 짠 대진이 같아 기존 대진과 순서를 유지했습니다.');
       }else if(req.type==='official-partner-reservation'){
+        const warning=officialPairReceiptWarning(req,receipt);
+        if(warning){toast(warning);return true;}
         toast(receipt.serverResult?.queueApplied
           ? `${successText} · 현재 대진 순서에서 반영됨`
           : `${successText} · 대진 반영 대기`);
@@ -6131,6 +6154,10 @@ async function pushOfficialRequest(req,successText,voiceCorrection){
         toast(`${successText} · 바로 반영됨`);
       }
       return true;
+    }
+    if(req.type==='official-partner-reservation'&&req.pairGames>1){
+      toast('여러 게임 예약은 서버 연결이 필요합니다. 임원 연결을 확인하세요.');
+      return false;
     }
     const ref=db.ref(checkinPath()+'/requests/'+req.operationId);
     await ref.set(req);
@@ -6190,7 +6217,8 @@ async function sendOfficialTemporaryRevoke(actorId,playerId){
   if(ok&&isSampleMode())player.isTemporaryOfficial=false;
   if(ok)render();
 }
-async function sendOfficialPartnerReservation(actorId,firstId,secondId,voiceCorrection){
+async function sendOfficialPartnerReservation(actorId,firstId,secondId,voiceCorrection,pairGames=1){
+  if(![1,2,3].includes(pairGames))return toast('같은 편 예약은 1~3게임을 선택해 주세요.');
   const actor=officialActor(actorId);
   // 두 id 가 오면 운영 현황 명단에서 두 명을 눌러 고른 경우입니다.
   const aId=firstId||document.getElementById('officialPartnerA_'+actorId)?.value||'';
@@ -6204,21 +6232,23 @@ async function sendOfficialPartnerReservation(actorId,firstId,secondId,voiceCorr
   if([a,b].some(p=>['invited','planned','done'].includes(p.status)))return toast('현재 운동 중인 선수만 접수할 수 있습니다.');
   if(officialPartnerGap([a,b])>=3)return toast('두 선수의 실력 차가 커 공정한 자동 대진으로 편성하기 어렵습니다.');
   if(officialRequests.some(r=>r.type==='official-partner-reservation'&&officialRequestPending(r)))return toast('앞선 파트너 접수를 확인 중입니다.');
-  const conflict=officialPartnerReservations().find(r=>(r.team1||[]).some(id=>id===a.id||id===b.id));
-  if(conflict)return toast('이미 파트너 접수에 포함된 선수가 있습니다.');
+  const conflict=(session.reservations||[]).some(r=>[...(r?.team1||[]),...(r?.team2||[])].some(id=>id===a.id||id===b.id));
+  if(conflict)return toast('이미 예약에 포함된 선수가 있습니다.');
   const now=Date.now();
   const ok=await pushOfficialRequest({
     type:'official-partner-reservation',
     actorPlayerId:actor.id,actorPlayerName:actor.name,
     playerIds:[a.id,b.id],playerNames:[a.name,b.name],
+    ...(pairGames>1?{pairGames}:{}),
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-support'
-  },`${a.name} · ${b.name} 파트너 접수`,voiceCorrection);
+  },`${a.name} · ${b.name} ${pairGames>1?`같은 편 ${pairGames}게임 예약`:'파트너 접수'}`,voiceCorrection);
   if(ok){
     if(isSampleMode()){
       session.reservations=session.reservations||[];
-      session.reservations.push({id:'sample_pair_'+now,mode:'pair',team1:[a.id,b.id],team2:[],label:`${a.name}·${b.name} 같은 편`,statusText:'대진 반영 대기'});
+      session.reservations.push({id:'sample_pair_'+now,mode:'pair',team1:[a.id,b.id],team2:[],
+        ...(pairGames>1?{pairGames,remainingGames:pairGames}:{}),label:`${a.name}·${b.name} 같은 편`,statusText:'대진 반영 대기'});
     }
     render();
   }
@@ -6228,7 +6258,11 @@ async function sendOfficialPartnerCancel(actorId,reservationId,beforeSend){
   const actor=officialActor(actorId);
   const reservation=(session?.reservations||[]).find(r=>r.id===reservationId&&r.mode!=='match');
   if(!actor||!reservation)return toast('취소할 파트너 접수를 다시 확인해 주세요.');
-  if(!confirm(`${reservation.label||'이 파트너 접수'}를 취소할까요?`))return;
+  if(officialRequests.some(r=>r.type==='official-partner-cancel'&&r.reservationId===reservationId&&officialRequestPending(r)))
+    return toast('이미 예약 취소를 확인 중입니다.');
+  const progress=officialPairProgress(reservation);
+  const note=progress?`\n${progress} · 진행 중인 경기는 유지됩니다.`:'';
+  if(!confirm(`${officialPairLabel(reservation)} 예약을 취소할까요?${note}`))return;
   beforeSend?.();
   const now=Date.now();
   const ok=await pushOfficialRequest({
@@ -6243,6 +6277,7 @@ async function sendOfficialPartnerCancel(actorId,reservationId,beforeSend){
   if(ok){
     if(isSampleMode())session.reservations=(session.reservations||[]).filter(r=>r.id!==reservation.id);
     render();
+    if(_officialReplaceCtx?.kind==='compose'&&_officialReplaceCtx.actorId===actorId)closeOfficialReplacePicker();
   }
 }
 async function sendOfficialArrival(actorId,candidateKey,voiceCorrection){
@@ -6925,29 +6960,53 @@ function _officialComposeFootRender(){
     foot.innerHTML=`<div class="rp-state">${n}/4명 선택 · ${4-n}명 더 고르면 대진을 확인합니다.</div>${n?'<button type="button" class="rp-clear" onclick="clearOfficialComposePicks()">선택 지우기</button>':''}`;
     return;
   }
+  const count=ctx.pairGames||1;
+  const busy=!!ctx.pairSending;
+  const games=n===2?`<div class="rp-games" role="group" aria-label="같은 편 예약 횟수">
+    ${[1,2,3].map(k=>`<button type="button" aria-pressed="${count===k}" ${busy?'disabled':''} onclick="setOfficialPairGames(${k})">${k}게임</button>`).join('')}
+  </div>`:'';
   const state=n===0
     ? '같은 편으로 뛸 두 명을 먼저 고르세요'
     : n===1
       ? `${names[0]} — 한 명 더 고르면 두 명 예약`
       : n===2
-        ? `${names.join(' · ')} — 상대 두 명은 자동으로 채웁니다`
+        ? `${names.join(' · ')} 같은 편 · 상대 자동 매칭`
         : `${names.join(' · ')} — 한 명 더 고르면 대진이 만들어집니다`;
   foot.classList.remove('hidden');
-  foot.innerHTML=`<div class="rp-state">${esc(state)}</div>
-    <button type="button" class="rp-go" ${n===2?'':'disabled'} onclick="submitOfficialComposePair()">${n===2?'두 명만 예약':`${n}/4 선택`}</button>
-    ${n?`<button type="button" class="rp-clear" onclick="clearOfficialComposePicks()">선택 지우기</button>`:''}`;
+  foot.innerHTML=`<div class="rp-state">${esc(state)}${n===2&&count>1?'<small>경기 완료 시 1회씩 차감 · 연속 출전은 보장되지 않아요.</small>':''}</div>
+    ${games}
+    <button type="button" class="rp-go" ${n===2?'':'disabled'} ${busy?'disabled':''} onclick="submitOfficialComposePair()">${busy?'예약 중…':n===2?(count===1?'두 명만 예약':`같은 편 ${count}게임 예약`):`${n}/4 선택`}</button>
+    ${n?`<button type="button" class="rp-clear" ${busy?'disabled':''} onclick="clearOfficialComposePicks()">선택 지우기</button>`:''}`;
+}
+function setOfficialPairGames(count){
+  const ctx=_officialReplaceCtx;
+  if(ctx?.kind!=='compose'||ctx.picked.length!==2||ctx.pairSending||![1,2,3].includes(count))return;
+  ctx.pairGames=count;
+  _officialComposeFootRender();
+  document.querySelector('#replacePickerFoot .rp-games [aria-pressed="true"]')?.focus({preventScroll:true});
 }
 function clearOfficialComposePicks(){
   const ctx=_officialReplaceCtx;
   if(!ctx||!['compose','court'].includes(ctx.kind))return;
+  if(ctx.pairSending)return;
+  ctx.pairGames=1;
   ctx.picked=[];
   _officialComposeRender();
 }
-/* 상대를 기다리는 2명 예약 — 대진으로 아직 안 묶인 것만. 취소할 자리를 화면에 둔다.
-   (기존 officialPartnerToolsHtml 은 정의만 있고 호출부가 없어 취소가 불가능했다.) */
+// 다회 예약은 다음 대진에 묶여도 잔여 횟수와 취소 버튼을 유지한다.
+function officialPairLabel(r){
+  const label=String(r.label||'같은 편');
+  return r.pairGames>1?label.replace(/\s*·\s*\d+게임 남음$/,''):label;
+}
+function officialPairProgress(r){
+  if(!(r?.pairGames>1))return '';
+  if(!Number.isInteger(r.remainingGames))return '남은 횟수 확인 필요';
+  const active=(session.event?.active||[]).some(m=>m?.reservationId===r.id||m?.partnerReservationId===r.id);
+  return `${r.pairGames}게임 중 ${r.remainingGames}게임 남음${active?' (진행 중 포함)':''}`;
+}
 function officialPendingPairs(){
   const linked=new Set(eventNextList().flatMap(q=>[q.reservationId,q.partnerReservationId]).filter(Boolean).map(String));
-  return officialPartnerReservations().filter(r=>r&&!linked.has(String(r.id)));
+  return officialPartnerReservations().filter(r=>r&&(r.pairGames>1?r.remainingGames!==0:!linked.has(String(r.id))));
 }
 function officialPendingPairsHtml(actorId,disabled){
   const rows=officialPendingPairs();
@@ -6958,8 +7017,8 @@ function officialPendingPairsHtml(actorId,disabled){
   return `<div class="event-pending-pairs">${rows.map(r=>{
     const busy=busyIds.has(String(r.id));
     return `<div class="event-pending-pair">
-      <span><b>${esc(r.label||'같은 편 예약')}</b><small>${esc(r.statusText||'상대 두 명을 찾는 중 — 채워지면 다음 대진에 올라갑니다')}</small></span>
-      <button type="button" data-official-action ${disabled||busy?'disabled':''} onclick="sendOfficialPartnerCancel('${esc(actorId)}','${esc(r.id)}')">${busy?'취소 중':'예약 취소'}</button>
+      <span><b>${esc(officialPairLabel(r))}</b><small>${esc(officialPairProgress(r)||r.statusText||'상대 두 명을 찾는 중 — 채워지면 다음 대진에 올라갑니다')}</small></span>
+      <button type="button" data-official-action ${disabled||busy?'disabled':''} onclick="sendOfficialPartnerCancel('${esc(actorId)}','${esc(r.id)}')">${busy?'취소 중':r.pairGames>1?'잔여 취소':'예약 취소'}</button>
     </div>`;
   }).join('')}</div>`;
 }
@@ -6968,16 +7027,29 @@ function officialPendingPairsHtml(actorId,disabled){
    같은 편 유지 + 상대 자동 + 우선 편성. (운영자 2026-08-16 실전 피드백) */
 async function submitOfficialComposePair(){
   const ctx=_officialReplaceCtx;
-  if(!ctx||!['compose','court'].includes(ctx.kind)||ctx.picked.length!==2)return;
+  if(ctx?.kind!=='compose'||ctx.picked.length!==2||ctx.pairSending)return;
   const [aId,bId]=ctx.picked;
-  // 성공했을 때만 닫는다 — 거절(실력차·중복 접수 등) 토스트가 뜨는 경우 픽커까지
-  // 닫혀 있으면 고른 두 명이 날아가 처음부터 다시 골라야 한다 (실전 전 감사 2026-08-16).
-  const ok=await sendOfficialPartnerReservation(ctx.actorId,aId,bId);
-  if(ok)closeOfficialReplacePicker();
+  const count=ctx.pairGames||1;
+  if(count>1){
+    const people=ctx.picked.map(id=>session.players.find(p=>p.id===id));
+    if(people.some((p,i)=>!p||!ctx.players.some(row=>row.id===ctx.picked[i]&&row.name===p.name)))
+      return toast('선수 정보가 바뀌었습니다. 다시 확인하세요.');
+    if(!confirm(`${people.map(p=>p.name).join(' · ')} 같은 편 ${count}게임을 예약할까요?\n상대는 자동 매칭하며, 경기를 마칠 때마다 1회씩 차감합니다. 연속 출전은 보장되지 않습니다.`))return;
+  }
+  ctx.pairSending=true;
+  _officialComposeFootRender();
+  try{
+    const ok=await sendOfficialPartnerReservation(ctx.actorId,aId,bId,undefined,count);
+    if(ok&&_officialReplaceCtx===ctx)closeOfficialReplacePicker();
+  }finally{
+    ctx.pairSending=false;
+    if(_officialReplaceCtx===ctx)_officialComposeFootRender();
+  }
 }
 async function _officialComposeToggle(id,voiceCorrection){
   const ctx=_officialReplaceCtx;
-  if(!ctx||!['compose','court'].includes(ctx.kind))return;
+  if(!ctx||!['compose','court'].includes(ctx.kind)||ctx.pairSending)return;
+  ctx.pairGames=1;
   const at=ctx.picked.indexOf(id);
   if(at>=0)ctx.picked.splice(at,1);
   else if(ctx.players.some(p=>p.id===id))ctx.picked.push(id);

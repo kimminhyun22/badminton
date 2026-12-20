@@ -1,6 +1,17 @@
 (function(){
 'use strict';
+// Counted bookings stay local. A one-game paraphrase must never discard a requested count.
+function countedPair(text){
+  const line=text.normalize('NFC').trim().replace(/[.!。]$/,'').replace(/(?:해 *줘|해 *주세요)$/,'').trim();
+  const m=line.match(/^([가-힣A-Za-z0-9]{2,22}) +([가-힣A-Za-z0-9]{2,20}) +(?:(?:같은 *편|고정 *파트너|파트너|고정) +)?(\d+|한|두|세|네) *(?:게임|경기|판|겜) *(?:같은 *편|고정 *파트너|파트너|고정)? *예약$/);
+  if(!m)return null;
+  const pairGames=({한:1,두:2,세:3,네:4})[m[3]]||Number(m[3]);
+  if(![1,2,3].includes(pairGames))throw Error('같은 편 예약은 1~3게임을 선택하세요.');
+  return {kind:'예약',names:m.slice(1,3),pairGames};
+}
 function parse(text){
+  const counted=countedPair(text);
+  if(counted)return counted;
   const line=text.normalize('NFC').trim().replace(/[.!。]$/,'').replace(/(?:해줘|해주세요|해 주세요)$/,'').trim();
   const name='([가-힣A-Za-z0-9]{2,20})';
   const match=pattern=>line.match(new RegExp('^'+pattern+'$'));
@@ -43,13 +54,27 @@ function plan(text,state,players,arrivals){
   }
   const arrival=['도착','지각 등록','참가 등록'].includes(kind);
   if(new Set(names).size!==names.length)throw Error('서로 다른 선수를 지정하세요.');
-  const people=names.map(n=>one(arrival?arrivals:players,n));
+  const people=names.map((n,i)=>{
+    if(!cmd.pairGames)return one(arrival?arrivals:players,n);
+    // Keep the full name first. Strip a particle only when no player has that name.
+    let matches=byName(players,n);
+    if(!i&&!matches.length){
+      const bare=['와','과','이랑','랑','하고'].filter(part=>n.endsWith(part)).map(part=>n.slice(0,-part.length));
+      matches=players.filter(p=>bare.some(name=>byName([p],name).length));
+    }
+    if(matches.length!==1)throw Error(n+' 님의 이름을 명단에서 확인하세요. 동명이인은 대진 예약에서 직접 고르세요.');
+    return matches[0];
+  });
   if(arrival){
     const same=players.filter(p=>p.name===names[0]),candidate=people[0];
     if(same.length>1||same.length&&(candidate.kind==='roster'||candidate.playerId!=null&&String(candidate.playerId)!==String(same[0].id)))throw Error('동명이인을 확인하세요.');
   }
   const ids=people.map(p=>p.id);
   const args={kind,ids,actor:state.actor.id,key:people[0].candidateKey};
+  if(cmd.pairGames){
+    if(new Set(ids).size!==2)throw Error('서로 다른 선수 두 명을 지정하세요.');
+    args.pairGames=cmd.pairGames;
+  }
   if(kind==='코트'||kind==='순위'){
     const m=kind==='코트'?state.active.find(m=>Number(m.court)===num):state.next[num-1];
     if(!m||![...(m.t1Ids||[]),...(m.t2Ids||[])].includes(ids[0]))throw Error('해당 대진의 교체 대상과 순서를 확인하세요.');
@@ -366,7 +391,8 @@ function bookings(state){
     const names=r.team1.map(id=>session.players.find(p=>p.id===id)?.name);
     if(!names.every(Boolean))continue;
     const index=state.next.findIndex(q=>q.reservationId===r.id||q.partnerReservationId===r.id);
-    rows.push({type:'pair',id:r.id,rank:index+1,names,label:names.join(' · ')+' 같은 편'+(index>=0?' · '+(index+1)+'순위':' · 상대 대기')});
+    const status=r.pairGames>1?officialPairProgress(r):index>=0?(index+1)+'순위':'상대 대기';
+    rows.push({type:'pair',id:r.id,rank:index+1,names,label:names.join(' · ')+' 같은 편 · '+status});
   }
   state.next.forEach((q,i)=>{
     if(q.partnerReservationId||pairs.some(r=>r.id===q.reservationId))return;
@@ -654,7 +680,7 @@ function choicesFor(request,state){
 }
 let selection=null,pendingChoices=null,openBookings='';
 function bookingStamp(){
-  return JSON.stringify([(session.reservations||[]).map(r=>[r.id,r.team1,r.team2,r.mode]),
+  return JSON.stringify([(session.reservations||[]).map(r=>[r.id,r.team1,r.team2,r.mode,r.pairGames,r.remainingGames]),
     eventNextList().map(q=>[q.reservationId,q.partnerReservationId,!!q.manualComposed])]);
 }
 async function runChoice(ticket,choice){
@@ -819,6 +845,7 @@ async function submitField(resolved=false){
     if(!online()||sessionExpired())throw Error('연결과 운동 상태를 확인하세요.');
     if(!validDesk(location,checkinId,window.clubCheckin)||openedScope!==window.clubCheckin?.scope)throw Error('게임 또는 권한이 바뀌었습니다. 오늘 게임에서 다시 확인하세요.');
     voice?.checkInput();
+    if(!resolved&&!fromLink&&countedPair(input.value))resolved=true;
     if(!resolved&&!fromLink&&!voice?.draft?.()){
       const prior=pendingChoices;
       pendingChoices=null;
@@ -886,11 +913,13 @@ async function submitField(resolved=false){
         ids.map(id=>session.players.find(p=>p.id===id)).map(p=>[p?.id,p?.name,p?.status])]);
       const before=stamp();
       const note=people.some(p=>p.status==='rest')?'휴식 선수가 복귀한 뒤':people.some(p=>p.status==='playing')?'현재 경기가 끝난 뒤':'상대가 정해지면';
-      if(!confirm(cmdNames()+' 같은 편으로 예약할까요?\n'+note+' 대진에 반영됩니다.'))return;
+      const count=cmd.pairGames||1;
+      const detail=count>1?'\n상대 자동 매칭 · 경기 완료 시 1회씩 차감합니다. 연속 출전은 보장되지 않습니다.':'';
+      if(!confirm(people.map(p=>p.name).join(' · ')+' 같은 편으로 '+(count>1?count+'게임 ':'')+'예약할까요?\n'+note+' 대진에 반영됩니다.'+detail))return;
       if(!fromLink)actionState();
       if(before!==stamp())throw Error('선수 또는 예약이 바뀌었습니다. 다시 확인하세요.');
       partnerCheck(ids);
-      run=()=>sendOfficialPartnerReservation(actor,...ids,voiceCorrection);
+      run=()=>sendOfficialPartnerReservation(actor,...ids,voiceCorrection,count);
     }else if(kind==='편성'){
       const pool=officialQueueCandidatePool([]);
       if(ids.some(id=>!pool.some(p=>p.id===id)))throw Error('예약 가능한 선수를 확인하세요.');

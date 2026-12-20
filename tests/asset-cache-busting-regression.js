@@ -66,6 +66,9 @@ function checkOfficerCache(code){
     [origin+'/badminton/js/club-checkin.js?v=1.2.3','no-cache'],
     [origin+'/badminton/js/roster-cloud.js?v=1.2.3','no-cache'],
     [origin+'/badminton/js/daily.js?v=1.2.3','default'],
+    [origin+'/badminton/js/daily.js?v=1.10.853','no-cache'],
+    [origin+'/badminton/js/field-desk.js?v=1.10.853','no-cache'],
+    [origin+'/badminton/js/court-call.js?v=1.10.853','no-cache'],
     ['https://other.example.test/badminton/js/club-games.js','default']
   ]){
     seen=null;

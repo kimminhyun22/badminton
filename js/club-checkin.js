@@ -351,6 +351,8 @@
       if(command.type==='official-queue-regenerate'&&receipt.serverResult?.queueRegenerate?.unchanged){
         toast('새로 짠 대진이 같아 기존 대진과 순서를 유지했습니다.');
       }else if(command.type==='official-partner-reservation'){
+        const warning=officialPairReceiptWarning(command,receipt);
+        if(warning){toast(warning);return true;}
         toast(successText+(receipt.serverResult?.queueApplied?' · 현재 대진 순서에서 반영됨':' · 대진 반영 대기'));
       }else toast(successText+' · 바로 반영됨');
       return true;
