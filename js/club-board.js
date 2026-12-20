@@ -147,7 +147,7 @@
       });
       if(!queue.length&&standalone?.soundCheck){
         nextHeading.textContent='호명 연습';
-        next.textContent='전체 호명을 누르면 각 코트를 두 번씩 부릅니다. 다시 들을 때는 코트 번호를 누르세요.';
+        next.textContent='코트별로 한 번씩 호명합니다. 다시 들으려면 코트 번호를 누르세요.';
       }else if(!queue.length)next.textContent=b.finishMode?'새로 배정할 경기가 없습니다.':'다음 대진을 기다리고 있습니다.';
     }
     updateStatus();

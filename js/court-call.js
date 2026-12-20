@@ -6,15 +6,10 @@
     return m&&!m.done&&!m.completed&&m.t1?.length===2&&m.t2?.length===2&&
       [...m.t1,...m.t2].every(n=>typeof n==='string'&&n.trim());
   }
-  function singleLine(m,rank,court=m.court){
+  function line(m,rank,court=m.court){
     if(!complete(m))return '';
     const place=court?court+'코트':rank+'번 대진 준비';
     return place+', '+m.t1.join('. ')+'.  '+m.t2.join('. ')+'.';
-  }
-  function line(m,rank,court){
-    const call=singleLine(m,rank,court);
-    if(!call)return '';
-    return call+'  '+call;
   }
   function recent(at){const age=Date.now()-Number(at);return age>=0&&age<120000;}
   function daily(state,available,all=false){
@@ -87,53 +82,6 @@
     }
     return {people,courts,phrases};
   }
-  // One normal pass, then a shorter repeat. Keep the original sample rate
-  // and vocal pitch. Cached takes live only as long as their source clips.
-  const repeatSpeed=1.15;
-  const repeats=new WeakMap();
-  function repeatPCM(wav){
-    if(repeats.has(wav))return repeats.get(wav);
-    const input=new Int16Array(wav.buffer,wav.byteOffset+44,(wav.length-44)/2);
-    // Waveform-similarity overlap-add at 14.7 kHz. Preserve the ends of
-    // names and align the waveform before crossfading each 30 ms hop.
-    const hop=441,overlap=210,radius=105;
-    if(input.length<4*hop)return wav.subarray(44);
-    const out=new Int16Array(Math.round(input.length/repeatSpeed));
-    out.set(input.subarray(0,hop+overlap));
-    for(let pos=hop;pos<out.length-overlap;pos+=hop){
-      const left=out.length-pos;
-      const end=left<=hop+overlap;
-      const count=end?left:hop+overlap;
-      const target=end?input.length-left:Math.round(pos*repeatSpeed);
-      let best=target;
-      if(!end){
-        let energy=0;
-        for(let j=0;j<overlap;j+=3)energy+=out[pos+j]**2;
-        if(energy>0){
-          let score=-Infinity;
-          const hi=Math.min(target+radius,input.length-count);
-          for(let start=target-radius;start<=hi;start++){
-            let dot=0,power=0;
-            for(let j=0;j<overlap;j+=3){
-              const x=input[start+j];
-              dot+=out[pos+j]*x;
-              power+=x*x;
-            }
-            const fit=2*dot/(energy+power)-.015*Math.abs(start-target)/radius;
-            if(fit>score){score=fit;best=start;}
-          }
-        }
-      }
-      for(let j=0;j<overlap;j++){
-        out[pos+j]=Math.round((out[pos+j]*(overlap-j)+input[best+j]*j)/overlap);
-      }
-      out.set(input.subarray(best+overlap,best+count),pos+overlap);
-      if(end)break;
-    }
-    const bytes=new Uint8Array(out.buffer);
-    repeats.set(wav,bytes);
-    return bytes;
-  }
   function mix(pack,m,ctx){
     if(!pack||!m)return;
     const rows=Array.isArray(m)?m:[m];
@@ -149,11 +97,12 @@
       const line=pack.phrases?.get(phraseKey(row));
       if(!line&&(!court||!names.every(Boolean)))return;
       court=line||court;
-      const group=(read,speed)=>line?[read(line)]:[
-        read(court),gap(.60/speed),read(names[0]),gap(.38/speed),read(names[1]),
-        gap(.75/speed),read(names[2]),gap(.38/speed),read(names[3])];
+      // Exactly one pass per court. Only a new tap may replay it.
       if(chunks.length)chunks.push(gap(1.25));
-      chunks.push(...group(w=>w.subarray(44),1),gap(1.1),...group(repeatPCM,repeatSpeed));
+      const pcm=wav=>wav.subarray(44);
+      if(line)chunks.push(pcm(line));
+      else chunks.push(pcm(court),gap(.60),pcm(names[0]),gap(.38),pcm(names[1]),
+        gap(.75),pcm(names[2]),gap(.38),pcm(names[3]));
     }
     if(!court)return;
     chunks.push(gap(.30));
@@ -752,7 +701,7 @@
     const extras=[['notice','전체 공지 · 중앙으로'],['finish','운동 마감 · 10분 전']].map(([kind,label])=>
       tool(label,()=>{open(false);command(kind);}));
     const title=document.createElement('strong');
-    title.textContent='안내방송 · 기본 2회';
+    title.textContent='안내방송';
     title.style.cssText='font:650 15px/1.4 system-ui;color:#f5f5f7;padding:5px 4px 7px;text-align:center';
     const license=document.createElement('a');
     license.href='./audio/voice-license.txt';license.target='_blank';license.rel='noopener noreferrer';
@@ -1254,7 +1203,7 @@
         item.error='방송을 다시 눌러 주세요';stop(item);
       };
       try{
-        // Each asset contains one chime and two spoken passes. Stop always
+        // Each asset contains one chime and one spoken pass. Stop always
         // cancels the entire announcement, including the single music tail.
         item.timer=window.setTimeout(fail,closing?90000:30000);
         if(job){
@@ -1311,7 +1260,7 @@
       if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
       const item={phrase,id,remote,children:choice.series?.map(key)};
       try{
-        const passes=clip?[]:(choice.series||[choice]).map(c=>singleLine(c.m,c.rank,c.place));
+        const passes=clip?[]:(choice.series||[choice]).map(c=>c.phrase);
         const voice=clip?{}:new window.SpeechSynthesisUtterance(passes[0]);
         voice.lang='ko-KR';voice.rate=.76;
         if(!clip&&synth.getVoices){
@@ -1333,20 +1282,20 @@
         voice.onend=()=>stop(item,false);
         voice.onerror=()=>{if(item===active){if(!replay)announced.delete(id);item.error=true;stop(item,false);if(!remote)fail();}};
         // System speech is a fallback. End the session only after the
-        // last court's second pass, and never resume a stopped announcement.
+        // last court, and never resume a stopped announcement.
         const speakPass=(index=0)=>{
           if(active!==item)return;
           if(remote&&!remote.fresh())return stop(item);
-          const part=index?new window.SpeechSynthesisUtterance(passes[index>>1]):voice;
+          const part=index?new window.SpeechSynthesisUtterance(passes[index]):voice;
           if(index){
             part.lang=voice.lang;part.voice=voice.voice||null;
-            part.rate=voice.rate*(index%2?repeatSpeed:1);
+            part.rate=voice.rate;
             part.onerror=voice.onerror;
           }
           part.onend=()=>{
             if(active!==item)return;
-            if(index+1===passes.length*2)return stop(item,false);
-            item.pending=setTimeout(()=>speakPass(index+1),index%2?1250:1100);
+            if(index+1===passes.length)return stop(item,false);
+            item.pending=setTimeout(()=>speakPass(index+1),1250);
           };
           item.speaking=true;
           try{synth.speak(part);}catch{voice.onerror();}
@@ -1362,7 +1311,7 @@
             source.buffer=buffer;source.connect(ctx.destination);source.onended=done;source.start(when);
           };
           // A cold round uses one unlocked context and one chime. Each
-          // single-court buffer already includes both reads and .30s tail.
+          // single-court buffer includes one take and a .30s tail.
           const fresh=()=>active===item&&!document.hidden&&music.local()&&
             item.children.every(id=>available.has(id));
           const playCourt=async(i,buffer,when=0)=>{
@@ -1659,7 +1608,7 @@
       const partial=lead&&here?(whichCourt(lead)+'코트'+(here.ready(lead)?'부터 바로 호명':' 준비 중')):'호명 준비 중';
       status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
         here?('이 기기에서 재생'+(!c.choice?'':ready?' · 호명 준비 완료':' · '+partial)):
-        !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커 · 기본 2회'):
+        !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const stamp=JSON.stringify([!!linked,!!armed,!!c.ended,cueKey(c.choice),c.courts.map(cueKey)]);
       if(stamp===menuKey)return;
