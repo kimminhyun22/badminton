@@ -8630,6 +8630,7 @@ async function _dailyWarmCourt(identity,payload){
 }
 
 async function _dailyPushCheckinSessionOnce(){
+  if(typeof dailyStopCheckinLink==='function'&&dailyStopCheckinLink.pending)return false;
   if(!_dailyCheckinId||!_fbDb||_dailyCheckinIdentityPending)return false;
   if(_dailyCheckinExpired()){
     _dailyExpireCheckinLink(true);
@@ -8644,6 +8645,7 @@ async function _dailyPushCheckinSessionOnce(){
   const pushIdentity=_dailyIdentitySnapshot();
   try{
     const result=await _dailyWriteCheckinPayload(path);
+    if(typeof dailyStopCheckinLink==='function'&&dailyStopCheckinLink.pending)return false;
     if(result?.identityStale||!_dailyIdentityCurrent(result?.identity))return false;
     if(result?.committed){
       _fbDb.ref(path).update({kind:'dailyCheckin',updatedAt:_dailyNow()}).catch(()=>{});
@@ -8661,6 +8663,8 @@ async function _dailyPushCheckinSessionOnce(){
   }
 }
 function dailyPushCheckinSession(){
+  // A completion refresh can return during link removal. Never queue another write.
+  if(typeof dailyStopCheckinLink==='function'&&dailyStopCheckinLink.pending)return Promise.resolve(false);
   if(!_dailyCheckinId)return Promise.resolve(false);
   if(!_fbDb||_dailyCheckinIdentityPending){
     _dailyCheckinNeedsPublish=true;
