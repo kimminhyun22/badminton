@@ -6660,9 +6660,11 @@ function _officialReplaceSheetShow(subText,groups,title){
       .filter(([,items])=>items.length)
       .map(([label,items])=>`<div class="replace-picker-group">${esc(label)}</div>${items.map(row).join('')}`)
       .join('');
-    list.scrollTop=0;
   }
   document.getElementById('replacePicker')?.classList.remove('hidden');
+  // A hidden picker retains the previous scroll offset, including the
+  // registration list's. Reset after it participates in layout.
+  if(list)list.scrollTop=0;
   // 시트는 display:none 인 채로 채워진다 — 그때 잰 값은 모두 0 이라 첫 열기에서만 어긋날 수 있다.
   // 보인 다음 프레임에 다시 재서, 「두 번 탭해야 제대로 보인다」를 없앤다(2026-09-03 제보).
   requestAnimationFrame(()=>{try{autoFitNames();}catch(e){}});
