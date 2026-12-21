@@ -5148,7 +5148,16 @@ async function dailyEditQueuePlayer(queueId,side,pos,newId){
   globalThis.DailyLineupHistory?.local.record(_dailyNow(),'next',q,idx+1,_dailyPlayer(before[side][pos]),_dailyPlayer(newId),false,_dailyPlayer);
   dailySave();dailyRender();
 }
-function _dailyChooseReplacement(name,candidates){
+function _dailyChooseReplacement(name,candidates,match,outId){
+  const recommend=globalThis.KokMatchCourtRecommendation?.substitutes;
+  let pick;
+  if(match&&recommend){
+    const session={players:_dailyPlayers,reservations:_dailyReservations,
+      event:{teamMode:_dailyTeamMode,operationStartedAt:_dailyOperationStartedAt,active:_dailyActiveMatches(),next:_dailyQueue}};
+    const choices=candidates.map(c=>({id:c.player.id,swap:c.swap,queued:!!_dailyQueuedPlayerLocation(c.player.id)}));
+    [pick]=recommend(session,match,outId,choices,_dailyNow());
+    if(pick)candidates=[...candidates].sort((a,b)=>Number(b.player.id===pick.id)-Number(a.player.id===pick.id));
+  }
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog');
     dialog.className='daily-replacement-picker';
@@ -5163,6 +5172,12 @@ function _dailyChooseReplacement(name,candidates){
     candidates.forEach(candidate=>{
       const button=document.createElement('button');button.type='button';
       button.textContent=candidate.label;button.dataset.name=candidate.name;
+      if(pick&&candidate.player.id===pick.id){
+        button.className='player-pick';
+        const mark=document.createElement('strong');
+        mark.textContent='추천 · '+pick.reason;
+        button.prepend(mark);
+      }
       button.onclick=()=>{result=candidate;dialog.close();};list.append(button);
     });
     search.oninput=()=>{for(const button of list.children)button.hidden=!button.dataset.name.includes(search.value.trim());};
@@ -5189,7 +5204,7 @@ async function dailyPickQueueReplacement(queueId,side,pos){
     return;
   }
   const current=_dailyPlayer(currentId);
-  const chosen=await _dailyChooseReplacement(current?.name||'선수',candidates.map(p=>({player:p,name:p.name,label:`${p.name}${p.isGuest?'(G)':''} · ${_dailyGenderLabel(p.gender)} · ${p.grade||'C'} · ${p.games||0}게임`})));
+  const chosen=await _dailyChooseReplacement(current?.name||'선수',candidates.map(p=>({player:p,name:p.name,label:`${p.name}${p.isGuest?'(G)':''} · ${_dailyGenderLabel(p.gender)} · ${p.grade||'C'} · ${p.games||0}게임`})),q,currentId);
   if(!chosen)return;
   const latest=_dailyQueue.find(item=>item.id===queueId);
   if(!latest||latest[side]?.[pos]!==currentId||!_dailyQueueReplacementCandidates(latest,currentId).some(p=>p.id===chosen.player.id))return alert('대진이 변경되었습니다. 다시 선택해 주세요.');
@@ -5236,7 +5251,7 @@ async function dailyPickActiveReplacement(matchId,side,pos){
   const candidates=[...waiting,...playing];
   if(!candidates.length){alert('교체 가능한 선수가 없습니다.');return;}
   const before=JSON.stringify([m.startedAt,m.team1,m.team2]);
-  const chosen=await _dailyChooseReplacement(current?.name||'선수',candidates);
+  const chosen=await _dailyChooseReplacement(current?.name||'선수',candidates,m,currentId);
   if(!chosen)return;
   const latest=_dailyMatches.find(x=>x.id===matchId&&!x.completedAt&&!x.cancelledAt);
   if(!latest||JSON.stringify([latest.startedAt,latest.team1,latest.team2])!==before)return alert('대진이 변경되었습니다. 다시 선택해 주세요.');

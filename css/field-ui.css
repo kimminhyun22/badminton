@@ -458,3 +458,10 @@
   .pinned-score b {font-size:clamp(36px,4.2vw,48px);font-weight:800}
   .pinned-score i {color:var(--ui-muted);font-style:normal}
 }
+
+.daily-replacement-picker .daily-replacement-options button.player-pick {
+  border:1.5px solid #ff882a; border-radius:14px; background:#fff7ee; color:#242124; line-height:1.4;
+}
+.daily-replacement-picker .player-pick strong {
+  display:block; color:#944008; font-size:clamp(15px,1.8vw,18px); margin-bottom:4px;
+}
