@@ -1152,7 +1152,7 @@
     const announced=new Set();
     // IDs disambiguate two consecutive games with identical names and court.
     const key=c=>c.series?JSON.stringify(c.series.map(key)):JSON.stringify([c.m?.round,c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
-    let caption=button.textContent||'다음 호명',canCall=false;
+    let caption=button.textContent||'호명 대기',canCall=false;
     const pa=music&&sessionPA(music.bar,playPA,()=>stop(),music.local);
     function stop(item=active,cancel=true){
       if(!item||item!==active)return;
@@ -1520,6 +1520,21 @@
   const whichCourt=c=>Number(c.place??c.m.court)||0;
   const cueKey=c=>c&&JSON.stringify((c.series||[c]).map(x=>
     [x.m.round,whichCourt(x),x.rank,x.m.t1,x.m.t2]));
+  // Use the same dispatch list for the visible scope and the actual call.
+  function callScope(choice,board){
+    const rows=choice?.series||(choice?[choice]:[]);
+    if(!rows.length)return {label:'호명 대기'};
+    const round=Number(rows[0].m.round);
+    const prefix=round?round+'라운드 ':'';
+    const ids=rows.map(whichCourt);
+    if(!ids[0])return {label:'대기 '+rows[0].rank+'번 호명'};
+    const courts=ids.join('·')+'코트';
+    const scheduled=[...(board?.active||[]),...(board?.next||[])].filter(m=>Number(m.round)===round);
+    const full=!!round&&ids.length>1&&ids.length===Number(board?.courts)&&
+      new Set(ids).size===ids.length&&scheduled.length===ids.length&&
+      scheduled.every(m=>ids.includes(Number(m.court))&&!m.done&&!m.completed);
+    return {full,courts,label:prefix+(full?'전체':courts)+' 호명'};
+  }
   function mainSender(read){
     if(typeof HTMLDialogElement==='undefined'||!document.body?.append)return;
     const dock=document.createElement('div'),sheet=document.createElement('dialog');
@@ -1641,24 +1656,47 @@
         here?('이 기기에서 재생'+(!c.choice?'':ready?' · 호명 준비 완료':' · '+partial)):
         !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
-      const stamp=JSON.stringify([!!linked,!!armed,!!c.ended,cueKey(c.choice),c.courts.map(cueKey)]);
+      const scope=callScope(c.choice,c.board);
+      const stamp=JSON.stringify([!!linked,!!armed,!!c.ended,scope.label,cueKey(c.choice),c.courts.map(cueKey)]);
       if(stamp===menuKey)return;
       menuKey=stamp;
       grid.replaceChildren();
-      const add=(parent,kind,title,icon,sub,choice,disabled=false)=>{
+      const add=(parent,kind,title,icon,sub,choice,display=title)=>{
         const b=document.createElement('button'),text=document.createElement('span');
-        b.type='button';b.dataset.pa=kind;b.disabled=!linked||disabled;
-        b.innerHTML=icon;text.textContent=title;
+        b.type='button';b.dataset.pa=kind;b.disabled=!linked;
+        b.innerHTML=icon;text.textContent=display;
+        if(display!==title)b.setAttribute('aria-label',sub==='입장 대기'?title+' · '+sub:title);
         if(sub){const s=document.createElement('small');s.textContent=sub;text.append(s);}
         b.append(text);parent.append(b);
         b.onclick=()=>here?playHere(kind,title,choice):send(kind,title,choice);
+        return b;
       };
       if(!c.ended){
-        add(grid,'call',c.team?'전체 호명':'다음 호명',sound,'',c.choice,!c.choice);
-        const courts=document.createElement('div');courts.className='pa-courts';
-        for(const row of c.courts)add(courts,'court',whichCourt(row)+'코트',sound,'',row);
-        grid.append(courts);
-        if(!c.choice){const info=document.createElement('small');info.textContent='지금 호명할 다음 대진이 없습니다';grid.append(info);}
+        const rows=c.choice?.series||(c.choice?[c.choice]:[]);
+        const single=rows.length===1&&rows[0];
+        if(scope.full)add(grid,'call',scope.label,sound,scope.courts,c.choice).className='pa-all';
+        // A single assigned match has one numbered button, never a second default action.
+        const byCourt=new Map(c.courts.map(row=>[whichCourt(row),row]));
+        if(single&&whichCourt(single))byCourt.set(whichCourt(single),single);
+        byCourt.delete(0);
+        if(byCourt.size){
+          const label=document.createElement('h3');label.textContent='코트별 호명';grid.append(label);
+          const courts=document.createElement('div');courts.className='pa-courts';
+          for(const [id,row] of [...byCourt].sort(([a],[b])=>a-b)){
+            const detail=row.m.round?row.m.round+'라운드':row.place?'입장 대기':'';
+            const primary=row===single;
+            add(courts,primary?'call':'court',callScope(row).label,'',detail,primary?c.choice:row,id+'코트');
+          }
+          grid.append(courts);
+        }
+        if(rows.length>1&&!scope.full){
+          add(grid,'call',scope.label,sound,'',c.choice).className='pa-specific';
+        }else if(single&&!whichCourt(single)){
+          const names=[single.m.t1,single.m.t2].map(side=>side.join(' · ')).join(' / ');
+          add(grid,'call',scope.label,sound,names,c.choice).className='pa-specific';
+        }else if(!rows.length&&!byCourt.size){
+          const info=document.createElement('small');info.textContent='호명할 경기가 없습니다';grid.append(info);
+        }
       }
       const heading=document.createElement('h3');heading.textContent='안내방송';grid.append(heading);
       const items=document.createElement('div');items.className='pa-notices';grid.append(items);
@@ -1823,6 +1861,6 @@
     });
     return sync;
   }
-  globalThis.CourtCall={create,daily,team,batch,warm,mainSender};
+  globalThis.CourtCall={create,daily,team,batch,warm,mainSender,callScope};
   if(typeof module==='object'&&module.exports)module.exports={mainSender,mix,parsePack,team,batch,extend,boardRows,batches,warm};
 })();

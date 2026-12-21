@@ -19,7 +19,7 @@
   const head=make(dialog,'header');
   const title=make(head,'strong');
   const status=make(head,'span');
-  const call=make(head,'button','다음 호명');
+  const call=make(head,'button','호명 대기');
   const close=make(head,'button','닫기');
   const action=make(null,'button');
   const sub=make(dialog,'p',null,'cb-details');
@@ -112,7 +112,7 @@
       inPlay:!!b.operationStarted&&!!(b.active?.length||b.next?.length),
       ended:!!b.ended&&!b.active?.some(m=>!finished(m))&&!b.next?.some(m=>!finished(m))
     });
-    announcer?.caption(b.round?'전체 호명':'다음 호명');
+    announcer?.caption(CourtCall.callScope?.(CourtCall.batch(available),b).label||'호명');
     call.disabled=(!available.length||!!announcer?.receiving())&&!announcer?.playing();
     if(!failure&&standalone?.onVoice)action.disabled=stale||!!b.ended;
     return blocked?null:available;

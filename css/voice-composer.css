@@ -493,7 +493,7 @@
     border:1px solid #dbdce4;background:white;color:#19191e;border-radius:13px;padding:6px;
     touch-action:manipulation;cursor:pointer;letter-spacing:-.025em;word-break:keep-all;
   }
-  body .pa-main button.pa-main-open,body dialog.pa-main-sheet button[data-pa=call] {
+  body .pa-main button.pa-main-open,body dialog.pa-main-sheet button.pa-all {
     background:#fff6ec;color:#8c3900;border-color:#ff831c;width:100%;min-height:var(--pa-height,50px);
   }
   body .pa-main button.pa-main-open {border-radius:18px;font-size:17px;box-shadow:0 0 10px #ff851621}
@@ -527,15 +527,19 @@
   body dialog.pa-main-sheet p {margin:10px 0 0;color:#944208;font-size:14px}
   body dialog.pa-main-sheet p:empty {display:none}
   body dialog.pa-main-sheet .pa-courts {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-  body dialog.pa-main-sheet .pa-courts button {flex:1 0 60px;gap:3px;padding-inline:2px;font-size:15px}
-  body dialog.pa-main-sheet .pa-courts svg {width:16px;color:inherit}
+  body dialog.pa-main-sheet .pa-courts button {flex:1 0 60px;max-width:112px;min-height:52px;padding-inline:2px;font-size:17px}
+  body dialog.pa-main-sheet .pa-courts small {font-size:12px;margin:1px 0 0}
+  body dialog.pa-main-sheet button.pa-specific {
+    margin-top:10px;padding:10px 12px;max-width:100%;text-align:left;justify-content:flex-start;
+  }
+  body dialog.pa-main-sheet button.pa-specific small {overflow-wrap:anywhere}
+  body dialog.pa-main-sheet button.pa-all small {color:inherit}
   body dialog.pa-main-sheet .pa-notices {display:grid;grid-template-columns:1fr 1fr;gap:8px}
   body dialog.pa-main-sheet .pa-notices button {min-height:66px;text-align:left;justify-content:flex-start;padding:8px 10px}
 }
 @media screen and (max-width:360px) {
   body dialog.pa-main-sheet .pa-notices button {font-size:15px;gap:4px;padding-inline:6px}
   body dialog.pa-main-sheet .pa-courts button {flex-basis:52px}
-  body dialog.pa-main-sheet .pa-courts svg {display:none}
 }
 @media screen and (min-width:768px) {
   body .pa-main {--pa-height:56px}

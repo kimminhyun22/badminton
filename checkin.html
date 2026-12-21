@@ -3140,7 +3140,7 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
   <section class="panel event-panel hidden" id="eventPanel"></section>
 </main>
 <dialog id="fieldBoard" aria-label="현장 대진판">
-<header><strong>민턴 LIVE</strong><span id="fieldStatus"></span><button id="fieldCall">다음 호명</button><button type="button" id="fieldBoardMic" aria-label="AI 지시" aria-controls="fieldDialog" aria-haspopup="dialog">AI 지시</button><button onclick="this.closest('dialog').close()">닫기</button></header>
+<header><strong>민턴 LIVE</strong><span id="fieldStatus"></span><button id="fieldCall" disabled>호명 대기</button><button type="button" id="fieldBoardMic" aria-label="AI 지시" aria-controls="fieldDialog" aria-haspopup="dialog">AI 지시</button><button onclick="this.closest('dialog').close()">닫기</button></header>
 <h2>지금 경기 중</h2><div id="fieldNow"></div>
 <h2>다음 대진</h2><div id="fieldNext"></div>
 </dialog>

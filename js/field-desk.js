@@ -120,7 +120,7 @@ function calls(state,all=false){
 }
 const help=el('dailyInfo')?.querySelector?.('p');
 if(help?.prepend)help.prepend('선수 추가 · 강가람 여 30대 B 추가',document.createElement('br'),
-  '가람 대진 앞으로 · 다음 호명',document.createElement('br'));
+  '가람 대진 앞으로 · 다음 경기 불러줘',document.createElement('br'));
 let connected=false,owner='',busy=false,lock,opening,openedScope;
 const lineup=()=>JSON.stringify([session.event.active,eventNextList()].map(a=>(a||[]).map(m=>[m.id,m.queueId,m.court,m.startedAt,m.t1Ids,m.t2Ids,m.playerIds])));
 // An edited link may be reviewed like typed text, but never teaches the club.
@@ -173,7 +173,7 @@ const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
     ready:!sample&&online()&&officialServerReady(),sample,ended:state.ended,choice:calls(state)[0],
     board:audioBoard(state,!state.blocked),local:announcer?.device,courts,lines:rows=>voiceLines(rows,id,scope)};
 });
-let boardScope;
+let boardScope,displayedCall;
 function refresh(){
   mainSync?.();
   if(!board.open&&!dialog.open)return;
@@ -197,7 +197,10 @@ function refresh(){
     game:window.clubCheckin?.gameDate||session.gameDate||'',
     ready:online()&&!document.hidden,paused:!!session.event.paused,
     ended:!!state.ended,inPlay:!!live&&!!(state.active.length||state.next.length)});
-  el('fieldCall').disabled=!calls(state).length&&!announcer?.playing();
+  const first=calls(state)[0];
+  displayedCall=first?.phrase;
+  announcer?.caption(CourtCall.callScope?.(first).label||'호명');
+  el('fieldCall').disabled=!first&&!announcer?.playing();
   el('fieldBoardMic').disabled=busy||!!blocked;
   const mic=el('fieldBoardMic');
   if(mic.style)mic.style.display=live?'':'none';
@@ -230,7 +233,8 @@ function speak(requested){
   const state=officialTaskState();
   if(!board.open||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
   const choices=calls(state,!!requested);
-  const choice=announcer?.choose(choices,requested);
+  const choice=requested?announcer?.choose(choices,requested):choices[0];
+  if(!requested&&choice?.phrase!==displayedCall)return refresh();
   if(!choice){el('fieldStatus').textContent='지금 준비 가능한 대진이 없습니다';return;}
   announcer.toggle(choice);
 }
