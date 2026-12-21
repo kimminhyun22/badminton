@@ -71,5 +71,62 @@
     };
   }
 
-  return {evaluate,WARMUP_MS};
+  // Rank only. The original picker and server still validate the user's final choice.
+  function substitutes(session,match,outId,candidates,now=Date.now()){
+    const quality=globalThis.KokMatchQuality, event=session?.event;
+    if(!quality||!event||!match||event.paused||match.done||match.completedAt||match.cancelledAt)return [];
+    const ids=row=>{
+      const sides=[...(row?.t1Ids||row?.team1||[]),...(row?.t2Ids||row?.team2||[])];
+      return (sides.length?sides:row?.playerIds||[]).map(String);
+    };
+    const lineup=ids(match),out=lineup.indexOf(String(outId));
+    if(out<0||lineup.length!==4||new Set(lineup).size!==4)return [];
+    const people=new Map((session.players||[]).filter(Boolean).map(p=>[String(p.id),p]));
+    const side=(match.teamMode||event.teamMode)&&people.get(lineup[out])?.team;
+    const exclude=new Set([...lineup,...(event.active||[]).flatMap(ids),...(session.reservations||[]).flatMap(ids)]);
+    const queued=new Set();
+    for(const q of [...(event.next||[]),...(event.expected||[]),...(event.serverStandby||[])]){
+      const held=q?.reservationId||q?.partnerReservationId||q?.manualComposed||q?.restPass;
+      for(const id of ids(q))(held?exclude:queued).add(id);
+    }
+    // The published level already includes the roster gender adjustment.
+    // A final comparison rating takes precedence even when it is zero.
+    function profile(p){
+      if(!p)return null;
+      if(Number.isFinite(p.skillRating)||Number.isFinite(p.level))return p;
+      const level=quality.gradeLevel(p.grade,p.gender);
+      return level==null?null:{...p,level:quality.skillBreakdown(p).level};
+    }
+    const partner=profile(people.get(lineup[out^1]));
+    const opponents=(out<2?lineup.slice(2):lineup.slice(0,2)).map(id=>profile(people.get(id)));
+    const ranked=[];
+    for(const c of candidates||[]){
+      const id=String(c?.id||''),p=people.get(id);
+      if(!id||exclude.has(id)||c.playing||c.swap||p?.status!=='wait'||p.locked||p.currentMatchId||p.registrationCancelled||
+         p.deferUntil>now||(side&&p.team!==side))continue;
+      exclude.add(id);
+      const player=profile(p),canCompare=!!(player&&partner&&opponents.every(Boolean));
+      const games=Number(p.games)||0;
+      const wait=globalThis.DailyWaitPriority?.waitMinutes?.(p,event.operationStartedAt||session.matchStartedAt,now)??0;
+      const recovery=games&&p.waitFrom?Math.max(0,6-wait)*50:0;
+      const moving=!!c.queued||queued.has(id);
+      let score=games*170-4*Math.min(60,wait)+recovery;
+      let fit=1,balanced=false;
+      if(canCompare){
+        const pair=[player,partner],balance=quality.dailyPairBalance(pair,opponents);
+        const diff=Math.max(balance.rawDiff,balance.adjustedDiff);
+        const gap=quality.partnerGap(pair);
+        fit=balance.allowed&&gap<quality.constants.partnerGapHard?0:2;
+        score+=quality.teamDiffPenalty(diff)+quality.partnerGapPenalty(pair);
+        balanced=fit===0&&diff<=quality.constants.teamDiffTarget&&quality.partnerGap(opponents)<quality.constants.partnerGapHard;
+      }
+      const detail=!games?'첫 출전':wait?wait+'분 대기':'바로 출전';
+      const reason=moving?'대진 이동 필요':balanced?'균형 · '+detail:detail;
+      ranked.push({id,reason,moving,fit,score,wait});
+    }
+    return ranked.sort((a,b)=>a.moving-b.moving||a.fit-b.fit||a.score-b.score||b.wait-a.wait||a.id.localeCompare(b.id))
+      .slice(0,3).map(({id,reason})=>({id,reason}));
+  }
+
+  return {evaluate,WARMUP_MS,substitutes};
 });

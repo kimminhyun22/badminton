@@ -261,7 +261,7 @@
        request.command?.actorPlayerName!==page.actor?.name)throw Error('operator');
     return {data:await submit(request.command)};
   };
-  page.command=async(command,successText)=>{
+  page.command=async(command,successText,voiceCorrection,onApplied)=>{
     if(team||!canOperate()||sendingKey||command.actorPlayerId!==page.actor.id||
        ['official-session-rollover','official-temporary-grant','official-temporary-revoke'].includes(command.type))return false;
     const receipt=await submit(command);
@@ -270,6 +270,7 @@
       toast(receipt.reason||'최신 대진을 확인하세요.');
       return false;
     }
+    onApplied?.(receipt);
     const result=receipt.serverResult;
     if(command.type==='official-queue-regenerate'&&result?.queueRegenerate?.unchanged)toast('기존 대진과 순서를 유지했습니다.');
     else if(command.type==='official-partner-reservation')toast(successText+(result?.queueApplied?' · 대진 반영됨':' · 대진 반영 대기'));

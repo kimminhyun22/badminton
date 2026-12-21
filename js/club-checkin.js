@@ -329,7 +329,7 @@
       fail(e);
     }finally{if(n===sequence)reading=false;}
   }
-  page.command=async (command,successText,voiceCorrection)=>{
+  page.command=async(command,successText,voiceCorrection,onApplied)=>{
     if(!canOperate()||sendingKey||navigator.onLine===false||command.actorPlayerId!==page.actor.id||
       ['official-session-rollover','official-temporary-grant','official-temporary-revoke'].includes(command.type))return false;
     const n=++sequence;
@@ -348,6 +348,7 @@
         toast(receipt?.reason||'처리 결과를 확인할 수 없습니다. 현재 대진을 확인하세요.');
         return false;
       }
+      onApplied?.(receipt);
       if(command.type==='official-queue-regenerate'&&receipt.serverResult?.queueRegenerate?.unchanged){
         toast('새로 짠 대진이 같아 기존 대진과 순서를 유지했습니다.');
       }else if(command.type==='official-partner-reservation'){

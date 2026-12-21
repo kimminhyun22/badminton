@@ -544,3 +544,37 @@
 @media screen and (min-width:768px) {
   body .pa-main {--pa-height:56px}
 }
+
+@media screen {
+  body.km-checkin-page #eventPanel .handoff-title {
+    display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;
+  }
+  .handoff-title .handoff-mode {
+    display:inline-flex; align-items:center; gap:8px; min-height:44px; padding:4px 0 4px 8px; margin:0;
+    color:#595a64; background:none; border:0; font:680 clamp(15px,2vw,19px)/1.3 var(--field-font);
+    letter-spacing:-.035em; cursor:pointer; touch-action:manipulation;
+  }
+  .handoff-mode i {display:flex; align-items:center; width:43px; height:26px; background:#8a8b93; border-radius:18px}
+  .handoff-mode i::after {
+    content:""; display:block; width:20px; height:20px; margin:3px; border-radius:50%;
+    background:#fff; box-shadow:0 1px 4px #0003;
+  }
+  .handoff-mode[aria-checked=true] i {background:#ed6b12; justify-content:flex-end}
+  .handoff-title .handoff-mode[aria-checked=true] {color:#994000}
+  #replacePicker.complete-picker-backdrop .replace-picker-list button.player-pick,
+  #teamSubstitutePanel .team-sub-cands button.player-pick {
+    border:1.5px solid #ff882a; border-radius:14px; background:#fff7ee; color:#242124;
+    grid-column:1/-1; padding:10px 13px; min-height:64px; box-shadow:0 1px 5px #ff85161a;
+  }
+  #replacePicker.complete-picker-backdrop .replace-picker-list button.player-pick span {
+    max-width:62%; text-align:right; white-space:normal; font-size:clamp(13px,1.7vw,17px);
+  }
+  #replacePicker .player-pick strong {
+    display:block; margin-top:3px; color:#944008; font-weight:680; font-size:clamp(14px,1.8vw,18px);
+    overflow-wrap:anywhere; word-break:keep-all;
+  }
+  #teamSubstitutePanel .player-pick {position:relative;padding-right:66px!important}
+  #teamSubstitutePanel .player-pick em {
+    position:absolute; top:12px; right:14px; font:700 15px/1.35 var(--field-font);color:#9b4202;
+  }
+}

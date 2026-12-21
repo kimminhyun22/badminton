@@ -1531,15 +1531,17 @@ function _substituteGroupsHtml(d,match,outName,cands){
   const otherLabel=outTeam==='red'?liveTeamLabel(d,'blue'):outTeam==='blue'?liveTeamLabel(d,'red'):'';
   const sameCls=outTeam==='red'?'red':'blue';
   const otherCls=outTeam==='red'?'blue':'red';
+  // Keep team grouping and the existing server-aligned order.
+  const best=cands.find(c=>!c.crossTeam&&c.ratingsKnown&&c.allowed);
   const chip=c=>{
     const mark=_balanceMark({balance:c.adjustedBalance});
     const team=c.crossTeam?otherCls:sameCls;
     const format=c.preservesWomen?'여복 유지':c.predictedType||'종목 미확인';
     const competition=!c.ratingsKnown?'전력 미확인':!c.allowed?'전력차 주의':c.close?'접전 예상':c.adjustedBalance>0?'교체팀 우세':'상대팀 우세';
-    return `<button type="button" class="team-sub-cand team-${team} ${c.crossTeam?'cross':''} ${mark.cls}"
+    return `<button type="button" class="team-sub-cand team-${team}${c===best?' player-pick':''} ${c.crossTeam?'cross':''} ${mark.cls}"
       data-player="${esc(c.name)}" data-out="${esc(outName)}"
       onclick="submitTeamSubstitute(${Number(match.num)},this.dataset.out,this.dataset.player)">
-      <b>${esc(c.name)}</b><span>${esc(format)} · ${esc(competition)}</span>
+      <b>${esc(c.name)}</b>${c===best?'<em>추천</em>':''}<span>${esc(format)} · ${esc(competition)}</span>
       <small>${c.ratingsKnown?'교체팀 '+esc(mark.text)+' · ':''}배정 ${Number(c.games)||0}경기</small></button>`;
   };
   const block=(title,cls,list)=>list.length

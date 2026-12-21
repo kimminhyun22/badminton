@@ -3235,6 +3235,7 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
 <script src="js/voice-desk.js?v=1.10.854"></script>
 <script src="js/court-call.js?v=1.10.854"></script>
 <script src="js/field-desk.js?v=1.10.854"></script>
+<script src="js/match-quality.js?v=1.10.854"></script>
 <script src="js/court-recommendation.js?v=1.10.854"></script>
 <script>
 const FB_CONFIG={
@@ -5106,12 +5107,16 @@ function renderEvent(){
     teamMode:ev.teamMode, startedAt:ev.operationStartedAt||session.matchStartedAt, now:Date.now()
   });
   const longWaitNotice=longWait?`<div id="officialLongWaitNotice" class="km-long-wait"><strong>${esc(longWait.title)}</strong><p>${esc(longWait.detail)}</p><small>${esc(longWait.hint)}</small></div>`:'';
+  const canCall=canOfficialOperate&&globalThis.fieldHandoff&&!isSampleMode()&&ev.operationStarted&&
+    !finishComplete&&session.capabilities?.officialAutoHandoffV1&&officialServerReady();
+  const auto=canCall&&globalThis.fieldHandoff.enabled();
+  const mode=canCall?`<button type="button" class="handoff-mode" role="switch" aria-label="경기 종료 후 다음 조 자동 호명" aria-checked="${auto}" onclick="fieldHandoff.toggle()">${auto?'자동 호명':'수동 호명'}<i aria-hidden="true"></i></button>`:'';
   el.innerHTML=`<div class="event-title"><b>운동 현황</b><span>${esc(updated)} 업데이트</span></div>
 
     <div>${summary}</div>
     ${pauseNotice}
     ${finishNotice}
-    ${active?`<div class="event-section-title">코트 현황</div><div class="event-list">${active}</div>`:''}
+    ${active?`<div class="event-section-title handoff-title">코트 현황${mode}</div><div class="event-list">${active}</div>`:''}
     ${next||undo||longWait?`<div class="event-section-title">다음 대진</div>${longWaitNotice}${next||undo?`<div class="event-list">${undo}${next}</div>`:''}`:''}
     ${canOfficialOperate?officialPendingPairsHtml(selectedPlayer?.id,flowPaused?'disabled':''):''}
     `;
@@ -6083,14 +6088,14 @@ function officialPairReceiptWarning(req,receipt){
     &&result.remainingGames>0&&result.remainingGames<=req.pairGames)return '';
   return '서버 버전 차이로 예약 횟수를 확인할 수 없습니다. 다시 누르지 말고 예약 목록을 확인하세요.';
 }
-async function pushOfficialRequest(req,successText,voiceCorrection){
+async function pushOfficialRequest(req,successText,voiceCorrection,onApplied){
   if(eventFlowPaused()&&officialFlowOperationType(req?.type)){
     toast('현재 진행이 일시 정지되어 있습니다. 재개 후 다시 처리해 주세요.');
     return false;
   }
   if(globalThis.clubCheckin){
     if(!officialActor(req.actorPlayerId)||sendingKey)return false;
-    return globalThis.clubCheckin.command({...req,operationId:req.operationId||createOfficialOperationId(req.type)},successText,voiceCorrection);
+    return globalThis.clubCheckin.command({...req,operationId:req.operationId||createOfficialOperationId(req.type)},successText,voiceCorrection,onApplied);
   }
   if(isSampleMode()){
     if(!sampleApplyQueueCommand(req))return false;
@@ -6142,6 +6147,7 @@ async function pushOfficialRequest(req,successText,voiceCorrection){
         render();
         return false;
       }
+      onApplied?.(receipt);
       if(req.type==='official-queue-regenerate'&&receipt.serverResult?.queueRegenerate?.unchanged){
         toast('새로 짠 대진이 같아 기존 대진과 순서를 유지했습니다.');
       }else if(req.type==='official-partner-reservation'){
@@ -6580,7 +6586,7 @@ function officialActiveReplaceCandidates(m){
   // 다음 대진에 예약된 선수도 후보에 둡니다 — 감추지 않고 뒤로만 미룹니다.
   const queued=officialQueuedPlayerIds();
   const waiting=(session?.players||[])
-    .filter(p=>p&&p.name&&String(p.status||'')==='wait'&&!p.currentMatchId&&!ids.includes(String(p.id)))
+    .filter(p=>p&&p.name&&!p.registrationCancelled&&String(p.status||'')==='wait'&&!p.currentMatchId&&!ids.includes(String(p.id)))
     .map(p=>({id:String(p.id),name:p.name,queued:queued.has(String(p.id)),games:p.games||0}))
     .sort((a,b)=>{
       if(a.queued!==b.queued)return a.queued?1:-1;
@@ -6626,9 +6632,20 @@ function openOfficialActiveReplace(actorId,matchId,outPlayerId){
   _officialReplaceCtx={kind:'active',actorId:String(actorId),matchId:String(m.id),outId:String(outPlayerId),outName,
     candidates:[...waiting,...others]};
   _officialReplaceSheetShow(`${m.court}코트 · ${outName} 대신 들어갈 선수를 누르세요`,[
-    ['대기 선수',waiting],
+    ...officialSubstitutes(m,outPlayerId,waiting),
     ['다른 코트 경기중 · 맞교환',others]
   ]);
+}
+function officialSubstitutes(match,outId,list){
+  const rank=globalThis.KokMatchCourtRecommendation?.substitutes;
+  if(!rank||!list.length)return [['대기 선수',list]];
+  const top=rank(session,match,outId,list);
+  const picks=top.map(row=>list.find(p=>p.id===row.id)).filter(Boolean);
+  if(!picks.length)return [['대기 선수',list]];
+  const [best,...more]=picks;
+  const reason=top.find(row=>row.id===best.id).reason;
+  return [['추천 선수',[{...best,recommended:true,reason}]],
+    ['대기 선수',[...more,...list.filter(p=>!picks.includes(p))]]];
 }
 function _officialReplaceSheetShow(subText,groups,title){
   const head=document.getElementById('replacePickerTitle');
@@ -6637,8 +6654,8 @@ function _officialReplaceSheetShow(subText,groups,title){
   if(sub)sub.textContent=subText;
   const list=document.getElementById('replacePickerList');
   if(list){
-    const row=c=>`<button type="button" class="replace-picker-row${c.swap?' swap':''}${c.queued?' queued':''}${c.playing?' playing':''}${c.selected?' selected':''}" onclick="pickOfficialReplaceCandidate('${esc(c.id)}')">
-      <b>${esc(c.name)}</b><span>${esc(c.meta)}</span></button>`;
+    const row=c=>`<button type="button" class="replace-picker-row${c.swap?' swap':''}${c.recommended?' player-pick':''}${c.queued?' queued':''}${c.playing?' playing':''}${c.selected?' selected':''}" onclick="pickOfficialReplaceCandidate('${esc(c.id)}')">
+      <b>${esc(c.name)}</b><span>${esc(c.meta)}${c.recommended?'<strong>'+esc(c.reason)+'</strong>':''}</span></button>`;
     list.innerHTML=groups
       .filter(([,items])=>items.length)
       .map(([label,items])=>`<div class="replace-picker-group">${esc(label)}</div>${items.map(row).join('')}`)
@@ -6704,7 +6721,7 @@ function openOfficialQueueReplace(actorId,queueId,outPlayerId){
   _officialReplaceCtx={kind:'queue',actorId:String(actorId),queueId:qid,outId:String(outPlayerId),outName,
     candidates:pool};
   _officialReplaceSheetShow(`다음 대진 · ${outName} 대신 들어갈 선수를 누르세요`,[
-    ['대기 선수',ready],
+    ...officialSubstitutes(q,outPlayerId,ready),
     ['경기중 — 경기 종료 후 투입',playing]
   ]);
 }
@@ -7641,17 +7658,19 @@ async function sendOfficialCourtComplete(actorId,matchId,event,beforeSend){
   officialFinishGuard.observe(checkinId,session.event?.active||[]);
   if(officialFinishGuard.label(m)||sendingKey)return;
   const autoHandoff=session?.capabilities?.officialAutoHandoffV1===true;
+  const call=autoHandoff&&!isSampleMode()&&globalThis.fieldHandoff?.enabled()&&officialServerReady();
   const confirmText=autoHandoff
-    ? `${activeMatchLabel(m)}\n\n경기를 종료할까요?\n다음 대진은 ${m.court||''}코트에 바로 투입됩니다.`
+    ? `${activeMatchLabel(m)}\n\n경기를 종료할까요?\n${call?'다음 조가 배정되면 이 기기에서 바로 호명합니다.':'다음 조가 배정되면 방송에서 직접 호명하세요.'}`
     : `${activeMatchLabel(m)}\n\n경기를 종료하고 다음 대진을 ${m.court||''}코트 입장 대기로 올릴까요?`;
   if(!confirm(confirmText))return;
   beforeSend?.();
   if(!officialFinishGuard.begin(m,event))return;
-  let ok=false;
+  let ok=false,after,receipt;
   try{
     const now=Date.now();
     const token='oct_'+now.toString(36)+'_'+Math.random().toString(36).slice(2,7);
     const operationId=createOfficialOperationId('complete');
+    if(call)try{after=globalThis.fieldHandoff.begin(m,operationId);}catch{}
     ok=await pushOfficialRequest({
       type:'official-court-complete',
       operationId,
@@ -7662,7 +7681,7 @@ async function sendOfficialCourtComplete(actorId,matchId,event,beforeSend){
       createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
       observedUpdatedAt:session.updatedAt||0,
       source:'club-official-support'
-    },`${m.court||''}코트 종료 요청`);
+    },`${m.court||''}코트 종료 요청`,undefined,row=>{receipt=row;});
     if(ok){
       setLastComplete({token,matchId:m.id,court:m.court,operation:'court-complete',official:true,actorPlayerId:actor.id});
       if(isSampleMode()){
@@ -7691,6 +7710,7 @@ async function sendOfficialCourtComplete(actorId,matchId,event,beforeSend){
     }
   }finally{
     officialFinishGuard.settle(m,ok);
+    after?.(ok?receipt:null);
   }
 }
 async function sendOfficialActiveYield(actorId,matchId){

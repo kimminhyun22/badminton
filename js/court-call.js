@@ -1231,19 +1231,122 @@
   }
   const kakaoPlayer=/KAKAOTALK/i.test(globalThis.navigator?.userAgent||'');
   const soundHint='소리가 안 나면 미디어 음량 확인 · 카톡 ⋯ → 기본 브라우저로 열기';
+  // Only the tab which submitted the finish can create a ticket. A snapshot,
+  // reconnect or a second phone observing the same match never starts audio.
+  function handoffQueue({idle,play,played,cancelCurrent,report}){
+    let state,enabled=true,scope,scheduled=false;
+    const jobs=new Set();
+    const allowed=()=>enabled&&state?.autoScope&&state.ready&&!state.ended&&!state.sample&&
+      state.board?.operationStarted&&!state.board.paused&&!document.hidden;
+    function drop(j){
+      if(!jobs.delete(j))return;
+      clearTimeout(j.timeout);
+      if(j.ctx&&j.ctx.state!=='closed')try{j.ctx.close().catch(()=>{});}catch{}
+    }
+    function clear(){for(const j of jobs)drop(j);}
+    function wake(){
+      if(!scheduled&&jobs.size){
+        scheduled=true;
+        queueMicrotask(()=>{scheduled=false;pump();});
+      }
+    }
+    function set(value){
+      enabled=value;
+      if(!enabled){clear();cancelCurrent();}
+    }
+    function update(c){
+      if(scope!==c.autoScope){
+        clear();scope=c.autoScope;
+        if(scope){
+          let on=true;
+          try{on=localStorage.getItem(scope)!=='off';}catch{}
+          enabled=on;
+        }
+      }
+      if(c.key!==state?.key)clear();
+      state=c;
+      if(!allowed())clear();else wake();
+    }
+    function switchMode(){
+      set(!enabled);
+      try{if(scope)localStorage.setItem(scope,enabled?'on':'off');}catch{}
+      return enabled;
+    }
+    const same=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===2&&b.length===2&&a.every((x,i)=>x===b[i]);
+    function pump(){
+      if(!allowed())return clear();
+      for(const j of jobs){
+        if(!j.target)continue;
+        const target=j.target;
+        const m=state.board.active.find(r=>+r.court===j.court);
+        // The legacy link can receive its acknowledgement before the new board.
+        if(!m||m.id===j.old)continue;
+        const choice=state.courts.find(c=>c.m.id===m.id&&whichCourt(c)===j.court);
+        if(!choice||m.id!==target.matchId||m.startedAt!==target.startedAt||
+           m.autoHandoffSourceMatchId!==j.old||m.autoHandoffSource!=='official-complete'||
+           !complete(m)||m.restPass||!same(m.t1Ids,target.team1Ids)||!same(m.t2Ids,target.team2Ids)||
+           state.board.drainingCourtIds?.map(Number).includes(j.court)||played(choice)){
+          drop(j);continue;
+        }
+        if(!idle()||!j.unlocked)return;
+        jobs.delete(j);clearTimeout(j.timeout);
+        if(j.ctx?.state!=='running'){
+          try{j.ctx?.close().catch(()=>{});}catch{}
+          report(j.court);continue;
+        }
+        play(choice,j.ctx);
+        return;
+      }
+    }
+    function begin(old,id){
+      if(!allowed()||!old?.id||!id||!old.court||!state.board.active.some(m=>m.id===old.id&&+m.court===+old.court))return;
+      if([...jobs].some(j=>j.old===old.id))return;
+      const j={old:old.id,court:+old.court};
+      jobs.add(j);
+      j.timeout=setTimeout(()=>{drop(j);wake();},18000);
+      // Unlock inside the officer's gesture. Don't play before the receipt.
+      try{
+        j.ctx=new (window.AudioContext||window.webkitAudioContext)();
+        const done=()=>{j.unlocked=true;wake();};
+        Promise.resolve(j.ctx.resume()).then(done,done);
+      }catch{j.unlocked=true;}
+      return receipt=>{
+        if(!jobs.has(j)||j.target)return;
+        const r=receipt?.serverResult;
+        const item=receipt?.status==='applied'&&receipt.requestId===id&&r?.completedMatchId===j.old&&
+          [r.autoEnter,...(r.autoEntries||[])].find(x=>x?.sourceMatchId===j.old&&+x.court===j.court&&x.matchId);
+        if(!item){drop(j);wake();return;}
+        j.target=item;
+        clearTimeout(j.timeout);
+        j.timeout=setTimeout(()=>{drop(j);wake();report(j.court);},30000);
+        if(!j.unlocked)setTimeout(()=>{if(jobs.has(j)&&!j.unlocked){drop(j);wake();report(j.court);}},2500);
+        wake();
+      };
+    }
+    function manual(choice){
+      for(const row of choice?.series||[choice])if(row)for(const j of jobs)if(whichCourt(row)===j.court)drop(j);
+    }
+    return {begin,manual,clear,wake,update,switchMode,enabled:()=>enabled};
+  }
   function create(button,status){
     let remotePanel,available=new Set(),active=null,preferred='',first='';
     let listener,waiting,localKey;
     const changed=()=>{remotePanel?.prepare();listener?.();};
     const music=background(button,status,changed);
     const announced=new Set();
+    const automatic=handoffQueue({
+      idle:()=>!active&&!waiting,played:choice=>announced.has(key(choice)),
+      play:(choice,ctx)=>devicePlay('automatic',choice,ctx),
+      cancelCurrent:()=>{if(active?.automatic||waiting?.automatic)stopDevice();},
+      report:n=>{if(!document.hidden)globalThis.toast?.(n+'코트는 방송에서 직접 호명하세요.');}
+    });
     // IDs disambiguate two consecutive games with identical names and court.
     const key=c=>c.series?JSON.stringify(c.series.map(key)):JSON.stringify([c.m?.round,c.m?.num,c.m?.id,c.m?.queueId,c.m?.startedAt,c.phrase]);
     let caption=button.textContent||'호명 대기',canCall=false;
     const pa=music&&sessionPA(music.bar,playPA,()=>stop(),music.local);
     function stop(item=active,cancel=true){
       if(!item||item!==active)return;
-      active=null;music?.prefer(null);
+      active=null;music?.prefer(null);automatic.wake();
       if(item.timer)clearTimeout(item.timer);
       if(item.pending)clearTimeout(item.pending);
       if(item.source){item.source.onended=null;if(cancel||item.error)try{item.source.stop();}catch{}}
@@ -1289,7 +1392,7 @@
     function playPA(kind,job){
       // A manual play consumes this device's pending reservation, including
       // the final three-second delay. It never sends a game command.
-      if(kind==='closing'&&!job)pa.cancel();
+      if(kind==='closing'){automatic.clear();if(!job)pa.cancel();}
       stop();
       const item={pa:kind,starting:!job,ctx:job?.shared?null:job?.ctx,remote:job?.remote},closing=kind==='closing';
       begin(item);
@@ -1367,7 +1470,7 @@
       }
       return valid();
     };
-    function toggle(choice,remote,unlocked,sequential=false,coldCourt=false){
+    function toggle(choice,remote,unlocked,sequential=false,coldCourt=false,automatic=false){
       const phrase=choice.phrase;
       const id=key(choice),replay=announced.has(id);
       if(active)return stop();
@@ -1379,7 +1482,7 @@
       if(sequential&&!native)return fail();
       const clip=native||music?.clip(speechRows(choice));
       if(!phrase||(!coldCourt&&!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
-      const item={phrase,id,remote,children:choice.series?.map(key)};
+      const item={phrase,id,remote,automatic,children:choice.series?.map(key)};
       try{
         const fallback=!clip&&!coldCourt;
         const passes=fallback?(choice.series||[choice]).map(c=>c.phrase):[];
@@ -1395,7 +1498,7 @@
           const score=v=>(/유나|yuna/i.test(v.name)?4:0)+(/premium|고품질|enhanced|향상/i.test(v.name)?2:0)+(v.default?1:0);
           voice.voice=local.sort((a,b)=>score(b)-score(a))[0];
         }
-        if(sequential||coldCourt)item.court=whichCourt(firstTake);
+        if(sequential||coldCourt||automatic)item.court=whichCourt(firstTake);
         begin(item);
         preferred=id;
         announced.add(id);
@@ -1523,6 +1626,7 @@
       }catch{if(!replay)announced.delete(id);stop(item);fail();}
     }
     function stopDevice(){
+      automatic.clear();
       if(waiting){
         const job=waiting;waiting=null;music?.prefer(null);
         job.ctx.close().catch(()=>{});
@@ -1530,21 +1634,25 @@
       }
       stop();
     }
-    async function devicePlay(kind,choice){
+    async function devicePlay(kind,choice,unlocked){
+      if(kind!=='automatic'){
+        if(kind==='closing')automatic.clear();
+        else automatic.manual(choice);
+      }
       if(kind==='stop'||waiting)return stopDevice();
       if(kind==='finishButton'||kind==='arm'||kind==='disarm')return pa.finishLocal();
       if(active)return stop();
       if(!choice)return playPA(kind);
       if(!music.local())return;
       const lead=choice.series?.[0]||choice;
-      const job={choice,lead};
+      const job={choice,lead,automatic:kind==='automatic'};
       music.prefer(lead);
       try{
         // Audio must be unlocked synchronously by the gesture, even when
         // the first court is still downloading. Never self-start on login.
-        job.ctx=new (window.AudioContext||window.webkitAudioContext)();
+        job.ctx=unlocked||new (window.AudioContext||window.webkitAudioContext)();
         waiting=job;
-        const resumed=job.ctx.resume();
+        const resumed=unlocked?Promise.resolve():job.ctx.resume();
         button.textContent='■ 중지';button.disabled=false;listener?.();
         await resumed;
         // A last-minute substitution may still be rendering. Start the
@@ -1556,7 +1664,7 @@
           throw Error('changed');
         waiting=null;
         if(!coldCourt)music.prefer(null);
-        toggle(choice,null,job.ctx,!!choice.series&&music.missing(choice),coldCourt);
+        toggle(choice,null,job.ctx,!!choice.series&&music.missing(choice),coldCourt,job.automatic);
         if(active?.ctx!==job.ctx)throw Error('audio');
       }catch{
         if(waiting===job)stopDevice();
@@ -1567,15 +1675,17 @@
       }
     }
     const device=pa&&{
-      play:devicePlay,stop:stopDevice,armed:pa.armed,
+      play:devicePlay,stop:stopDevice,armed:pa.armed,automatic,
       listen:fn=>{listener=fn;},
+      autoPlaying:()=>!!(active?.automatic||waiting?.automatic),
       status:()=>waiting?(whichCourt(waiting.lead)?whichCourt(waiting.lead)+'코트 준비 중…':'호명 준비 중…'):
         active?.starting?'방송 준비 중…':active?.court?active.court+'코트 '+(active.pendingCourt?'준비 중…':'호명 중'):active?'이 기기에서 재생 중':'',
       ready:choice=>!!choice&&speechRows(choice).every(music.exact),
       clear(){listener=null;localKey=null;stopDevice();pa.reset();music.forget();announced.clear();},
       update(c){
         if(localKey!==c.key){stopDevice();pa.reset();music.forget();announced.clear();localKey=c.key;}
-        if(!c.ready||document.hidden)stopDevice();
+        automatic.update(c);
+        if(!c.ready||document.hidden||(c.board?.paused&&device.autoPlaying()))stopDevice();
         if(!c.ready){pa.reset();music.forget();return;}
         const choices=[...(c.choice?.series||[c.choice]),...c.courts].filter(Boolean);
         controls.check(choices,{board:c.board,ready:c.ready&&!document.hidden,game:c.key,
@@ -1677,7 +1787,7 @@
       const playing=device.status();
       if(playing){
         if(sheet.open)sheet.close();
-        bar(localTitle||'방송',playing);
+        bar(device.autoPlaying?.()?'자동 호명':localTitle||'방송',playing);
       }else{
         localTitle='';bar();
         if(message){

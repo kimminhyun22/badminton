@@ -168,15 +168,33 @@ const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
   const state=officialTaskState()||displayOnly();
   if(!state)return;
   const sample=isSampleMode(),id=state.actor.id,scope=window.clubCheckin?.scope;
-  const rows=calls(state,true),assigned=rows.filter(c=>Number(c.place??c.m.court)>0);
-  const projection=audioBoard(state,!state.blocked);
+  // A second finish request must not silence the previous court.
+  const audio=sendingKey&&!session.event.paused&&state.blocked==='처리 확인 중'?{...state,blocked:''}:state;
+  const rows=calls(audio,true),assigned=rows.filter(c=>Number(c.place??c.m.court)>0);
+  const projection=audioBoard(audio,!audio.blocked);
   const court=c=>Number(c.place??c.m.court);
   const courts=assigned.filter((c,i)=>assigned.findIndex(x=>court(c)===court(x))===i).sort((a,b)=>court(a)-court(b));
   return {key:JSON.stringify([checkinId,session.createdAt,session.rolloverAt,id,window.clubCheckin?.scope]),
-    ready:!sample&&online()&&officialServerReady(),sample,ended:state.ended,choice:calls(state)[0],
+    autoScope:!sample&&session.capabilities?.officialAutoHandoffV1?
+      'kmAutoCall:'+JSON.stringify([checkinId,session.createdAt,session.rolloverAt,window.clubCheckin?.gameDate]):'',
+    ready:!sample&&online()&&officialServerReady(),sample,ended:state.ended,choice:calls(audio)[0],
     board:projection,opening:globalThis.CourtCall?.dailyOpening?.(projection,assigned),
     local:announcer?.device,courts,lines:rows=>voiceLines(rows,id,scope)};
 });
+const automatic=announcer?.device?.automatic;
+if(automatic)window.fieldHandoff={
+  enabled:()=>automatic.enabled(),
+  toggle(){
+    mainSync?.();
+    const on=automatic.switchMode();
+    renderEvent();
+    toast(on?'경기 종료 후 이 기기에서 다음 조를 호명합니다.':'수동 호명 · 방송에서 코트를 선택하세요.');
+  },
+  begin(m,id){
+    mainSync?.();
+    return automatic.begin(m,id);
+  }
+};
 let boardScope,displayedCall;
 function refresh(){
   mainSync?.();
