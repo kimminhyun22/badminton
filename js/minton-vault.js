@@ -62,7 +62,12 @@
     const ranks=array(clubs).map(club=>({club,score:named.filter(p=>p.clubId?p.clubId===club.id:
       p.club?trim(p.club)===trim(club.name):p.memberId&&array(club.members).some(m=>m.memberId===p.memberId)).length}))
       .sort((a,b)=>b.score-a.score);
-    return ranks[0]?.score>named.length/2?ranks[0].club:null;
+    if(ranks[0]?.score>named.length/2&&ranks[0].score!==ranks[1]?.score)return ranks[0].club;
+    // A newly signed-in device can still have an empty local roster cache.
+    // Pass the majority club name only. The server resolves its own members.
+    const names=named.map(p=>trim(p.club)).filter(Boolean);
+    const name=names.find(n=>names.filter(v=>v===n).length>named.length/2);
+    return name?{name,members:[]}:null;
   }
   async function saveId({title,mode,session}){
     // Deliberately ignore elapsed clocks, live publication details and device time zones.
@@ -86,8 +91,8 @@
     if(!_dailyPlayers.length)return null;
     if(_dailyCheckinId)return {legacy:true};
     const s=_dailyCheckinPayload(),club=_dailyOfficialArrivalRoster();
-    const chosen=club&&(_dailySessionClubName===club.name||sourceClub(s.players,rosters.clubs)===club);
-    return project(mode,s,chosen?club:null,_rsvpMemberId);
+    const chosen=club&&_dailySessionClubName===club.name?club:sourceClub(s.players,rosters.clubs);
+    return project(mode,s,chosen,_rsvpMemberId);
   }
   function el(root,tag,text,cls){
     const n=document.createElement(tag);
@@ -408,9 +413,9 @@
     }),'primary grow');
     button(row,'취소',()=>load(),'quiet');
   }
-  function access(game){
+  function access(game,choice){
     return run(async current=>{
-      const shares=await client.call({action:'access',gameId:game.gameId});
+      const shares=await client.call({action:'access',gameId:game.gameId,...(choice?{choice}:{})});
       if(current())showAccess(game,shares);
     });
   }
@@ -424,19 +429,37 @@
     link(actions,'운영',href(game.gameId,false),'primary grow');
     link(actions,'대진판 열기',href(game.gameId,true),'grow');
     el(body,'p','운영 링크는 해당 임원에게만 보내세요. 링크는 최대 48시간 유효하며 재발급하면 이전 링크는 만료됩니다.');
+    const choices=array(shares.choices);
+    if(choices.length){
+      const label=el(body,'label','임원 명부');
+      const select=el(label,'select');
+      select.setAttribute('aria-label','임원 명부');
+      el(select,'option','클럽 선택').value='';
+      for(const c of choices)el(select,'option',c.name+' · 임원 '+c.count+'명').value=c.choice;
+      select.value=shares.choice||'';
+      select.onchange=()=>{
+        const value=select.value;
+        select.value=shares.choice||'';
+        if(!busy)access(game,value);
+      };
+    }else if(shares.rosterName){
+      el(body,'strong',shares.rosterName+' · 임원 '+array(shares.officials).length+'명');
+    }
     const output=el(body,'div');
-    for(const p of [{memberId:'@board',name:'공용 패드',enabled:shares.boardEnabled,expiresAt:shares.boardExpiresAt},...array(shares.officials)]){
+    for(const p of [{memberId:'@board',name:'공용 패드',enabled:shares.boardEnabled,expiresAt:shares.boardExpiresAt},...array(shares.officials),...array(shares.former)]){
       const box=el(body,'section',null,'line person'),board=p.memberId==='@board';
       const name=el(box,'strong',p.name,'grow');
-      el(name,'small',(board?'조회·방송 수신':'임원 운영')+(p.enabled?' · '+(p.expiresAt?when(p.expiresAt)+'까지':'사용 중'):''));
+      if(p.revokeOnly)el(name,'small','이전 링크 · 회수만 가능');
+      else el(name,'small',(board?'조회·방송 수신':'임원 운영')+(p.enabled?' · '+(p.expiresAt?when(p.expiresAt)+'까지':'사용 중'):''));
       function change(action){
         if((p.enabled||action==='revoke')&&!confirm(p.name+(board?'의':' 님의')+' 기존 링크를 '+(action==='revoke'?'회수':'만료시키고 새로 발급')+'할까요?'))return;
         run(async current=>{
           output.replaceChildren();clearTimeout(expiry);
           const gameId=game.gameId,memberId=p.memberId;
-          const result=await client.call({action,gameId,memberId,revision:shares.revision});
+          const choice=shares.choice?{choice:shares.choice}:{};
+          const result=await client.call({action,gameId,memberId,revision:shares.revision,...(action==='invite'&&!board?choice:{})});
           if(!current())return;
-          const updated=await client.call({action:'access',gameId});
+          const updated=await client.call({action:'access',gameId,...choice});
           if(!current())return;
           const freshBox=showAccess(game,updated,action==='revoke'?'회수했습니다.':'');
           if(action==='invite'){
@@ -446,10 +469,14 @@
           }
         });
       }
-      button(box,p.enabled?'재발급':'링크 만들기',()=>change('invite'),'accent');
+      if(!p.revokeOnly)button(box,p.enabled?'재발급':'링크 만들기',()=>change('invite'),'accent');
       if(p.enabled)button(box,'회수',()=>change('revoke'),'remove');
     }
-    if(!array(shares.officials).length)el(body,'p','현재 등록된 임원이 없습니다. 본인 계정으로 운영할 수 있어요.');
+    if(shares.rosterMissing)el(body,'p','연결한 명부를 찾을 수 없습니다. 명부 소유 계정을 확인하세요.');
+    else if(!array(shares.officials).length){
+      if(shares.rosterName)el(body,'p',shares.rosterName+' 명부에서 임원을 지정하면 여기에 표시됩니다.');
+      else if(!choices.length)el(body,'p','현재 등록된 임원이 없습니다. 본인 계정으로 운영할 수 있어요.');
+    }
     panel.scrollTop=0;return output;
   }
   function linkOptions(box,name,url){
