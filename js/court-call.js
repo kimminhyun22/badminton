@@ -29,6 +29,28 @@
     }
     return choices.concat(queued);
   }
+  // Opening is based on the shared score history, never on when a phone
+  // joined. Predicted courts and an unassigned queue are not playing slots.
+  function dailyOpening(board,choices){
+    if(!board?.operationStarted||board.round||board.paused||board.ended||board.finishMode||
+       Number(board.completed??0)!==0||board.active?.some(m=>m.autoHandoffSourceMatchId))return;
+    const ids=board.operatingCourtIds?.length?board.operatingCourtIds.map(Number):
+      Array.from({length:Math.min(12,Number(board.courts)||0)},(_,i)=>i+1);
+    const courts=new Map();
+    for(const c of choices){
+      const n=whichCourt(c);
+      if(!ids.includes(n)||c.m.round||c.m.restPass||!complete(c.m)||c.m.callReady===false||
+         board.drainingCourtIds?.map(Number).includes(n))continue;
+      if(c.place!==undefined&&(c.m.cueState!=='free'||!c.place))continue;
+      if(!board.active?.includes(c.m)&&c.place===undefined&&(!c.m.ready||!c.m.court))continue;
+      if(courts.has(n))return;
+      courts.set(n,c);
+    }
+    const series=[...courts.values()].sort((a,b)=>whichCourt(a)-whichCourt(b));
+    if(series.length<2)return;
+    return {series,opening:series.length===ids.length&&ids.length===Number(board.courts)?'full':'partial',
+      phrase:series.map(c=>c.phrase).join('  ')};
+  }
   function team(b,ready,practice){
     const rows=b.next||[],active=b.active||[];
     const current=active.filter(m=>m.callReady&&!m.restPass&&complete(m));
@@ -70,6 +92,17 @@
   const speechRows=choice=>(choice.series||[choice]).map(({m,rank,place})=>spoken(m,rank,place));
   const phraseKey=m=>JSON.stringify([placeOf(m)||'q'+m.rank,
     ...[...m.t1,...m.t2].map(n=>n.trim().normalize())]);
+  const quartetKey=m=>JSON.stringify([[...m.t1,...m.t2].map(n=>n.trim().normalize()),
+    ...(m.t1Ids?.length===2&&m.t2Ids?.length===2?[...m.t1Ids,...m.t2Ids]:m.playerIds||[])]);
+  // Only use a verified, ordered four-person take. Never cut speech by
+  // timing or construct arbitrary pairs from individual player recordings.
+  function joinCourt(prefix,names){
+    const wav=new Uint8Array(prefix.length+8820+names.length);
+    wav.set(prefix);wav.set(names,prefix.length+8820);
+    const header=new DataView(wav.buffer);
+    header.setUint32(4,wav.length-8,true);header.setUint32(40,wav.length-44,true);
+    return wav;
+  }
   function parsePack(data){
     if(data?.voice!=='F2'||data.version!==1||!data.players||!data.courts)throw Error('pack');
     const people=new Map(Object.entries(data.players).map(([n,s])=>[n.normalize('NFC'),pcm(s)]));
@@ -160,15 +193,25 @@
   function extend(pack,reply,expected){
     if(reply?.voice!=='F2'||!reply.courts||!Array.isArray(reply.phrases)||
        reply.phrases.length!==expected.length)throw Error('voice');
+    const quartets=new Map();
     const lines=reply.phrases.map((row,i)=>{
       if(!complete(row)||row.court!==expected[i].court||row.rank!==expected[i].rank||
          phraseKey(row)!==phraseKey(expected[i]))throw Error('lineup');
-      return [phraseKey(row),pcm(row.clip,590000)];
+      const wav=pcm(row.clip,720000);
+      if(!expected[i].round&&Number.isSafeInteger(row.namesAt)&&row.namesAt>4410&&
+         44+row.namesAt*2+58800<=wav.length){
+        quartets.set(quartetKey(expected[i]),wav.subarray(44+row.namesAt*2));
+      }
+      return [phraseKey(row),wav];
     });
     const end=pcm(reply.courts.end),ready=pcm(reply.courts.ready);
     pack=pack||{people:new Map(),courts:new Map(),phrases:new Map()};
     pack.courts.set('end',end);pack.courts.set('ready',ready);
     for(const [key,clip] of lines)pack.phrases.set(key,clip);
+    if(quartets.size){
+      pack.quartets??=new Map();
+      for(const [key,clip] of quartets)pack.quartets.set(key,clip);
+    }
     return pack;
   }
   // Start warming the opening courts after a successful publish. Only the
@@ -237,6 +280,32 @@
     let priority=null,previousActive=new Set(),local=false,flights=new Map(),liveKeys,liveBoard;
     const visible=()=>host.open||local;
     const mixes=new Map();
+    let numbers,fetchingNumbers;
+    function prepareNumbers(){
+      if(numbers||fetchingNumbers||typeof fetch!=='function')return;
+      fetchingNumbers=fetch('./audio/court-numbers-v1.json',{cache:'force-cache',credentials:'omit'})
+        .then(r=>r.ok?r.json():null).then(data=>{
+          if(!data)return;
+          const clips=new Map();
+          for(let n=1;n<=12;n++)clips.set(n,pcm(data[n],65000));
+          numbers=clips;
+          if(reuseDaily())changed();
+        }).catch(()=>{}).finally(()=>{fetchingNumbers=null;});
+    }
+    function reuseDaily(){
+      if(!pack?.quartets||!liveBoard||liveBoard.round||manual)return false;
+      const rows=boardRows(liveBoard),present=new Set(rows.map(quartetKey));
+      for(const k of pack.quartets.keys())if(!present.has(k))pack.quartets.delete(k);
+      if(!numbers)return false;
+      let updated=false;
+      for(const row of rows){
+        const key=phraseKey(row),prefix=numbers.get(row.court);
+        if(!prefix||pack.phrases.has(key))continue;
+        const names=pack.quartets.get(quartetKey(row));
+        if(names){pack.phrases.set(key,joinCourt(prefix,names));updated=true;}
+      }
+      return updated;
+    }
     // Keep one native-rate buffer per scheduled round, rather than a
     // decoded copy for every player. Reuse exact takes across handoffs.
     function assemble(board){
@@ -287,6 +356,7 @@
       const names=new Set(rows.flatMap(m=>[...m.t1,...m.t2]).map(n=>n.trim().normalize()));
       const wanted=new Set(rows.map(phraseKey));
       liveKeys=wanted;liveBoard=board;
+      if(!board.round&&route.lines&&board.operationStarted)prepareNumbers();
       const upcoming=nextRoundRows(state.board);
       const next=JSON.stringify([board.round||0,scheduled?rows.map(m=>[m.round,phraseKey(m)]):[...wanted].sort()]);
       if(!names.size){if(lineup){forget();local=!!route?.local;}return;}
@@ -307,6 +377,7 @@
         for(const k of p.phrases.keys())if(!wanted.has(k))p.phrases.delete(k);
       };
       trim(pack);
+      reuseDaily();
       assemble(board);
       const display=()=>{
         if(scheduled){
@@ -372,6 +443,12 @@
                 const reply=await route.lines(refs);
                 if(pool!==flights||manual||!visible())return;
                 const verified=extend(null,reply,group);
+                if(verified.quartets&&liveBoard&&!liveBoard.round){
+                  if(!pack)pack={people:new Map(),courts:verified.courts,phrases:new Map()};
+                  pack.quartets??=new Map();
+                  for(const [k,clip] of verified.quartets)pack.quartets.set(k,clip);
+                  reuseDaily();
+                }
                 for(const [k,clip] of verified.phrases){
                   if(!liveKeys.has(k))continue;
                   if(!pack)pack={people:new Map(),courts:verified.courts,phrases:new Map()};
@@ -416,10 +493,17 @@
             const i=groups.findIndex(g=>g.includes(nextCall));
             if(i>0)groups.unshift(...groups.splice(i,1));
           }
-          if(wasReady&&!state.board.round&&missing.length&&!nextCall)await new Promise(resolve=>setTimeout(resolve,1800));
+          if(!board.round&&local){
+            // Don't wait on synthesis for a different court. Prime the front
+            // of the queue before background replays in a running game.
+            const opening=!Number(board.completed??0);
+            const weight=m=>m.court?(opening||m.ready||m.autoHandoffSourceMatchId?0:3):m.rank===1?2:4;
+            groups.splice(0,groups.length,...missing.sort((a,b)=>weight(a)-weight(b)||
+              (a.court||a.rank)-(b.court||b.rank)).map(m=>[m]));
+          }else if(wasReady&&!state.board.round&&missing.length&&!nextCall)await new Promise(resolve=>setTimeout(resolve,1800));
           while(groups.length){
             if(!current())return;
-            if(scheduled&&priority){
+            if(local&&priority){
               const i=groups.findIndex(([m])=>phraseKey(m)===priority);
               if(i>0)groups.unshift(...groups.splice(i,1));
             }
@@ -638,7 +722,8 @@
         }
         const wasEnded=ended;
         ended=!!state.ended;
-        if(ended!==wasEnded&&playing)stop();
+        // A manual closing can start just before the last result arrives.
+        if(ended!==wasEnded&&playing&&!(ended&&playing==='closing'))stop();
         if(!ended&&wasEnded)cancel();
         if(!ended&&state.inPlay)seen=true;
         if(armed&&ended&&!seen)cancel();
@@ -698,7 +783,7 @@
     };
     const done=tool('메뉴 닫기',()=>open(false));
     done.style.color='#ccc';done.style.borderColor='#444';
-    const extras=[['notice','전체 공지 · 중앙으로'],['finish','운동 마감 · 10분 전']].map(([kind,label])=>
+    const extras=[['notice','전체 공지 · 중앙으로'],['closing','종료 방송 · 지금 재생']].map(([kind,label])=>
       tool(label,()=>{open(false);command(kind);}));
     const title=document.createElement('strong');
     title.textContent='안내방송';
@@ -1139,6 +1224,8 @@
         request(unit,'ack',{seq:unit.seq,phase:'ended',armed:false}).catch(()=>{});
       }
       for(const b of extras)b.disabled=!state.ready;
+      // Paired receivers keep their existing server-side end-of-game rule.
+      show(extras[1],!state.ended&&!route?.send&&!route?.receive);
       if(unit&&!unit.direct&&!controls.active())button.disabled=true;
     },receiver:()=>!!unit,passive:()=>!!unit&&!unit.direct};
   }
@@ -1200,6 +1287,9 @@
       }catch{}
     }
     function playPA(kind,job){
+      // A manual play consumes this device's pending reservation, including
+      // the final three-second delay. It never sends a game command.
+      if(kind==='closing'&&!job)pa.cancel();
       stop();
       const item={pa:kind,starting:!job,ctx:job?.shared?null:job?.ctx,remote:job?.remote},closing=kind==='closing';
       begin(item);
@@ -1277,7 +1367,7 @@
       }
       return valid();
     };
-    function toggle(choice,remote,unlocked,sequential=false){
+    function toggle(choice,remote,unlocked,sequential=false,coldCourt=false){
       const phrase=choice.phrase;
       const id=key(choice),replay=announced.has(id);
       if(active)return stop();
@@ -1288,13 +1378,14 @@
         (music.buffer(speechRows(firstTake))||music.clip(speechRows(firstTake),unlocked)));
       if(sequential&&!native)return fail();
       const clip=native||music?.clip(speechRows(choice));
-      if(!phrase||(!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
+      if(!phrase||(!coldCourt&&!clip&&(!synth||!window.SpeechSynthesisUtterance)))return fail();
       const item={phrase,id,remote,children:choice.series?.map(key)};
       try{
-        const passes=clip?[]:(choice.series||[choice]).map(c=>c.phrase);
-        const voice=clip?{}:new window.SpeechSynthesisUtterance(passes[0]);
+        const fallback=!clip&&!coldCourt;
+        const passes=fallback?(choice.series||[choice]).map(c=>c.phrase):[];
+        const voice=fallback?new window.SpeechSynthesisUtterance(passes[0]):{};
         voice.lang='ko-KR';voice.rate=.76;
-        if(!clip&&synth.getVoices){
+        if(fallback&&synth.getVoices){
           const local=synth.getVoices().filter(v=>/^ko([-_]KR)?$/i.test(v.lang)&&v.localService);
           if(!local.length){
             remote?.signal('error');
@@ -1304,12 +1395,12 @@
           const score=v=>(/유나|yuna/i.test(v.name)?4:0)+(/premium|고품질|enhanced|향상/i.test(v.name)?2:0)+(v.default?1:0);
           voice.voice=local.sort((a,b)=>score(b)-score(a))[0];
         }
-        if(sequential)item.court=whichCourt(firstTake);
+        if(sequential||coldCourt)item.court=whichCourt(firstTake);
         begin(item);
         preferred=id;
         announced.add(id);
         if(!sequential)item.children?.forEach(k=>announced.add(k));
-        if(!clip&&music?.loaded())status.textContent='파일에 없는 이름이나 코트 · 기기 음성 사용';
+        if(fallback&&music?.loaded())status.textContent='파일에 없는 이름이나 코트 · 기기 음성 사용';
         voice.onend=()=>stop(item,false);
         voice.onerror=()=>{if(item===active){if(!replay)announced.delete(id);item.error=true;stop(item,false);if(!remote)fail();}};
         // System speech is a fallback. End the session only after the
@@ -1331,7 +1422,7 @@
           item.speaking=true;
           try{synth.speak(part);}catch{voice.onerror();}
         };
-        if(remote||clip){
+        if(remote||clip||coldCourt){
           // Resume on the tap and use one context for the chime and speech.
           // A paired speaker keeps its own context across different officers.
           const ctx=remote?.ctx||(item.ctx=unlocked||new (window.AudioContext||window.webkitAudioContext)());
@@ -1376,6 +1467,20 @@
               }
             },when);
           };
+          const finishCold=async()=>{
+            const valid=()=>active===item&&!document.hidden&&music.local()&&available.has(id);
+            try{
+              item.pendingCourt=true;item.court=whichCourt(choice);listener?.();
+              if(!await wait(choice,valid,12000,true)||!valid())throw Error('changed');
+              const buffer=music.clip(speechRows(choice),ctx);
+              if(!buffer||ctx.state!=='running')throw Error('missing');
+              item.pendingCourt=false;listener?.();playBuffer(buffer,voice.onend);
+            }catch{
+              if(active!==item)return;
+              announced.delete(id);stop(item);
+              listener?.('호명 준비가 늦어 중단했어요. 현재 코트를 확인하고 다시 눌러 주세요.');
+            }
+          };
           const play=async()=>{
             const [intro,main]=await Promise.all([replay?null:remote?.chime?
               remote.chime.then(b=>b||decode(ctx,'court-chime.wav')):decode(ctx,'court-chime.wav'),
@@ -1384,7 +1489,8 @@
             if(ctx.state!=='running'||(remote&&(!remote.fresh()||Date.now()>=remote.until)))return voice.onerror();
             const body=()=>{
               if(active!==item||(remote&&!remote.fresh()))return stop(item);
-              if(sequential)playCourt(0,main).catch(voice.onerror);
+              if(coldCourt)void finishCold();
+              else if(sequential)playCourt(0,main).catch(voice.onerror);
               else if(main)playBuffer(main,voice.onend);
               else{
                 if(!intro)voice.onstart=()=>{if(active===item)remote.signal('playing');};
@@ -1441,11 +1547,16 @@
         const resumed=job.ctx.resume();
         button.textContent='■ 중지';button.disabled=false;listener?.();
         await resumed;
-        const ok=await wait(lead,()=>waiting===job&&!document.hidden,90000,true);
+        // A last-minute substitution may still be rendering. Start the
+        // existing chime while waiting, then recheck the current four.
+        const coldCourt=!choice.series&&!lead.m.round&&whichCourt(lead)>0&&music.missing(lead);
+        const ok=coldCourt||await wait(lead,()=>waiting===job&&!document.hidden,90000,true);
         if(waiting!==job)return;
         if(!ok||!(choice.series||[choice]).every(c=>available.has(key(c)))||job.ctx.state!=='running')
           throw Error('changed');
-        waiting=null;music.prefer(null);toggle(choice,null,job.ctx,!!choice.series&&music.missing(choice));
+        waiting=null;
+        if(!coldCourt)music.prefer(null);
+        toggle(choice,null,job.ctx,!!choice.series&&music.missing(choice),coldCourt);
         if(active?.ctx!==job.ctx)throw Error('audio');
       }catch{
         if(waiting===job)stopDevice();
@@ -1519,7 +1630,7 @@
     (s.phase==='playing'||s.phase==='pending'||(ended&&s.armed));
   const whichCourt=c=>Number(c.place??c.m.court)||0;
   const cueKey=c=>c&&JSON.stringify((c.series||[c]).map(x=>
-    [x.m.round,whichCourt(x),x.rank,x.m.t1,x.m.t2]));
+    [x.m.round,whichCourt(x),x.rank,x.m.id,x.m.queueId,x.m.startedAt,quartetKey(x.m)]));
   // Use the same dispatch list for the visible scope and the actual call.
   function callScope(choice,board){
     const rows=choice?.series||(choice?[choice]:[]);
@@ -1530,6 +1641,10 @@
     if(!ids[0])return {label:'대기 '+rows[0].rank+'번 호명'};
     const courts=ids.join('·')+'코트';
     const scheduled=[...(board?.active||[]),...(board?.next||[])].filter(m=>Number(m.round)===round);
+    if(choice.opening){
+      const full=choice.opening==='full';
+      return {full,courts,label:full?'첫 경기 전체 호명':'첫 경기 '+courts+' 호명'};
+    }
     const full=!!round&&ids.length>1&&ids.length===Number(board?.courts)&&
       new Set(ids).size===ids.length&&scheduled.length===ids.length&&
       scheduled.every(m=>ids.includes(Number(m.court))&&!m.done&&!m.completed);
@@ -1574,14 +1689,15 @@
     }
     async function playHere(kind,title,choice){
       const c=current();
-      if(!sheet.open||!c?.ready||c.local!==device||document.hidden||sending)return;
-      if(choice&&!(kind==='court'?c.courts:[c.choice]).some(x=>cueKey(x)===cueKey(choice))){
+      if(!sheet.open||!c?.ready||c.local!==device||document.hidden||
+        (sending&&!(sending==='arm'&&kind==='closing')))return;
+      if(choice&&!(kind==='court'?c.courts:[kind==='opening'?c.opening:c.choice]).some(x=>cueKey(x)===cueKey(choice)&&x?.opening===choice.opening)){
         note.textContent='대진이 바뀌었습니다. 다시 선택하세요.';return menu(c);
       }
       if(!choice&&(kind==='call'||kind==='court'))return;
       const reserve=kind==='arm'||kind==='disarm';
       if(reserve&&(c.ended&&kind==='arm'||device.armed()!==(kind==='disarm')))return menu(c);
-      localTitle=title;note.textContent='';sending=true;
+      localTitle=title;note.textContent='';sending=kind;
       const audio=device;
       const id=++epoch;
       try{
@@ -1649,15 +1765,16 @@
     function menu(c){
       const linked=!!(c.local||target?.state==='connected')&&c.ready;
       const here=c.local,armed=here?here.armed():target?.armed;
-      const ready=here?.ready(c.choice);
-      const lead=c.choice?.series?.[0];
+      const opening=here&&c.opening,primary=opening||c.choice;
+      const ready=here?.ready(primary);
+      const lead=primary?.series?.[0];
       const partial=lead&&here?(whichCourt(lead)+'코트'+(here.ready(lead)?'부터 바로 호명':' 준비 중')):'호명 준비 중';
       status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
-        here?('이 기기에서 재생'+(!c.choice?'':ready?' · 호명 준비 완료':' · '+partial)):
+        here?('이 기기에서 재생'+(!primary?'':ready?' · 호명 준비 완료':' · '+partial)):
         !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
-      const scope=callScope(c.choice,c.board);
-      const stamp=JSON.stringify([!!linked,!!armed,!!c.ended,scope.label,cueKey(c.choice),c.courts.map(cueKey)]);
+      const scope=callScope(primary,c.board);
+      const stamp=JSON.stringify([!!linked,!!armed,!!c.ended,scope.label,cueKey(opening),cueKey(c.choice),c.courts.map(x=>[cueKey(x),recent(x.m.autoHandoffAt)])]);
       if(stamp===menuKey)return;
       menuKey=stamp;
       grid.replaceChildren();
@@ -1665,16 +1782,17 @@
         const b=document.createElement('button'),text=document.createElement('span');
         b.type='button';b.dataset.pa=kind;b.disabled=!linked;
         b.innerHTML=icon;text.textContent=display;
-        if(display!==title)b.setAttribute('aria-label',sub==='입장 대기'?title+' · '+sub:title);
+        if(display!==title)b.setAttribute('aria-label',sub&&!title.includes(sub)?title+' · '+sub:title);
         if(sub){const s=document.createElement('small');s.textContent=sub;text.append(s);}
         b.append(text);parent.append(b);
         b.onclick=()=>here?playHere(kind,title,choice):send(kind,title,choice);
         return b;
       };
       if(!c.ended){
-        const rows=c.choice?.series||(c.choice?[c.choice]:[]);
+        const rows=primary?.series||(primary?[primary]:[]);
         const single=rows.length===1&&rows[0];
-        if(scope.full)add(grid,'call',scope.label,sound,scope.courts,c.choice).className='pa-all';
+        const groupKind=opening?'opening':'call';
+        if(scope.full)add(grid,groupKind,scope.label,sound,scope.courts,primary).className='pa-all';
         // A single assigned match has one numbered button, never a second default action.
         const byCourt=new Map(c.courts.map(row=>[whichCourt(row),row]));
         if(single&&whichCourt(single))byCourt.set(whichCourt(single),single);
@@ -1683,17 +1801,19 @@
           const label=document.createElement('h3');label.textContent='코트별 호명';grid.append(label);
           const courts=document.createElement('div');courts.className='pa-courts';
           for(const [id,row] of [...byCourt].sort(([a],[b])=>a-b)){
-            const detail=row.m.round?row.m.round+'라운드':row.place?'입장 대기':'';
-            const primary=row===single;
-            add(courts,primary?'call':'court',callScope(row).label,'',detail,primary?c.choice:row,id+'코트');
+            const detail=row.m.round?row.m.round+'라운드':row.place?'입장 대기':
+              row.m.autoHandoffSourceMatchId&&recent(row.m.autoHandoffAt)?'새 경기':'';
+            const selected=row===single;
+            add(courts,selected?'call':'court',callScope(row).label,'',detail,selected?c.choice:row,id+'코트');
           }
           grid.append(courts);
         }
         if(rows.length>1&&!scope.full){
-          add(grid,'call',scope.label,sound,'',c.choice).className='pa-specific';
-        }else if(single&&!whichCourt(single)){
-          const names=[single.m.t1,single.m.t2].map(side=>side.join(' · ')).join(' / ');
-          add(grid,'call',scope.label,sound,names,c.choice).className='pa-specific';
+          add(grid,groupKind,scope.label,sound,'',primary).className='pa-specific';
+        }
+        if(c.choice&&!c.choice.series&&!whichCourt(c.choice)){
+          const names=[c.choice.m.t1,c.choice.m.t2].map(side=>side.join(' · ')).join(' / ');
+          add(grid,'call',callScope(c.choice).label,sound,names,c.choice).className='pa-specific';
         }else if(!rows.length&&!byCourt.size){
           const info=document.createElement('small');info.textContent='호명할 경기가 없습니다';grid.append(info);
         }
@@ -1702,9 +1822,13 @@
       const items=document.createElement('div');items.className='pa-notices';grid.append(items);
       if(!c.ended)add(items,'warmup','시작 예고',symbol('M2 17h20 M5 21h14 M7 17a5 5 0 0 1 10 0 M12 3v4 M4 7l2 2 M20 7l-2 2 M1 13h2 M21 13h2'),'연습 마무리');
       add(items,'notice','전체 공지',symbol('M11 5a4 4 0 1 0 .1 7.9A4 4 0 0 0 11 5 M2 21q0-7 8-7t8 7 M17 5q6 3 1 7 M20 15q3 2 3 6'),'중앙으로 모이기');
-      if(!c.ended)add(items,'finish','마감 10분 전',symbol('M12 2a10 10 0 1 0 .1 0 M12 6v6l4 2'),'경기 마무리');
-      add(items,armed?'disarm':c.ended?'closing':'arm',armed?'예약 취소':c.ended?'종료 안내':'종료 방송 예약',
-        symbol('M5 22V4q4-3 8-1t7 0v11q-4 2-8 0t-7 1'),target?.armed?'종료 방송':'정리 후 음악');
+      if(here||(c.ended&&!armed)){
+        add(items,'closing','종료 방송',symbol('M5 22V4q4-3 8-1t7 0v11q-4 2-8 0t-7 1'),'지금 재생');
+      }
+      if(!c.ended||armed){
+        add(items,armed?'disarm':'arm',armed?'예약 취소':'종료 예약',
+          symbol('M12 2a10 10 0 1 0 .1 0 M12 6v6l4 2'),armed?'종료 방송':'마지막 경기 후');
+      }
       if(here&&linked&&kakaoPlayer){
         const hint=document.createElement('small');hint.textContent=soundHint;grid.append(hint);
       }
@@ -1861,6 +1985,6 @@
     });
     return sync;
   }
-  globalThis.CourtCall={create,daily,team,batch,warm,mainSender,callScope};
+  globalThis.CourtCall={create,daily,dailyOpening,team,batch,warm,mainSender,callScope};
   if(typeof module==='object'&&module.exports)module.exports={mainSender,mix,parsePack,team,batch,extend,boardRows,batches,warm};
 })();

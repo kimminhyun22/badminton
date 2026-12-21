@@ -154,7 +154,9 @@ function displayOnly(){
   return {actor,active:[],next:[],blocked:ended?'경기 완료':'운동 준비 중',ended};
 }
 function audioBoard(state,live){
-  return {...state,operationStarted:!!live,paused:!!session.event.paused,
+  const ev=session.event;
+  return {...state,operationStarted:!!live,paused:!!ev.paused,completed:ev.completed??0,
+    courts:ev.courts,operatingCourtIds:globalThis.officialOperatingCourtIds?.()||ev.operatingCourtIds,drainingCourtIds:ev.drainingCourtIds,finishMode:!!ev.finishMode,
     next:state.next.map(q=>{
       const waiting=!!live&&ready(q,officialQueueReadyForHandoff);
       const target=waiting&&q.cueState==='free'&&Number(q.targetCourt);
@@ -166,12 +168,14 @@ const mainSync=globalThis.CourtCall?.mainSender?.(()=>{
   const state=officialTaskState()||displayOnly();
   if(!state)return;
   const sample=isSampleMode(),id=state.actor.id,scope=window.clubCheckin?.scope;
-  const rows=calls(state,true),assigned=rows.filter(c=>c.place||c.m.court);
-  const court=c=>Number(c.place||c.m.court);
+  const rows=calls(state,true),assigned=rows.filter(c=>Number(c.place??c.m.court)>0);
+  const projection=audioBoard(state,!state.blocked);
+  const court=c=>Number(c.place??c.m.court);
   const courts=assigned.filter((c,i)=>assigned.findIndex(x=>court(c)===court(x))===i).sort((a,b)=>court(a)-court(b));
   return {key:JSON.stringify([checkinId,session.createdAt,session.rolloverAt,id,window.clubCheckin?.scope]),
     ready:!sample&&online()&&officialServerReady(),sample,ended:state.ended,choice:calls(state)[0],
-    board:audioBoard(state,!state.blocked),local:announcer?.device,courts,lines:rows=>voiceLines(rows,id,scope)};
+    board:projection,opening:globalThis.CourtCall?.dailyOpening?.(projection,assigned),
+    local:announcer?.device,courts,lines:rows=>voiceLines(rows,id,scope)};
 });
 let boardScope,displayedCall;
 function refresh(){
@@ -197,7 +201,7 @@ function refresh(){
     game:window.clubCheckin?.gameDate||session.gameDate||'',
     ready:online()&&!document.hidden,paused:!!session.event.paused,
     ended:!!state.ended,inPlay:!!live&&!!(state.active.length||state.next.length)});
-  const first=calls(state)[0];
+  const first=globalThis.CourtCall?.dailyOpening?.(receiverBoard,choices)||calls(state)[0];
   displayedCall=first?.phrase;
   announcer?.caption(CourtCall.callScope?.(first).label||'호명');
   el('fieldCall').disabled=!first&&!announcer?.playing();
@@ -228,13 +232,14 @@ function refresh(){
   const list=state.next.map((q,i)=>line((q.targetCourt&&q.cueState==='free'?q.targetCourt+'코트 ':(i+1)+'번 ')+(q.restPass?'보류':ready(q,officialQueueReadyForHandoff)?'준비':'대기'),q));
   el('fieldNext').replaceChildren(...(list.length?list:['다음 대진을 기다리고 있습니다.']));
 }
-function speak(requested){
+function speak(requested,nextOnly=false){
   if(announcer?.playing())return announcer.stop();
   const state=officialTaskState();
   if(!board.open||!state||state.actor.id!==owner||state.blocked||sessionExpired()||!online())return refresh();
-  const choices=calls(state,!!requested);
-  const choice=requested?announcer?.choose(choices,requested):choices[0];
-  if(!requested&&choice?.phrase!==displayedCall)return refresh();
+  const choices=calls(state,true);
+  const opening=!requested&&!nextOnly&&globalThis.CourtCall?.dailyOpening?.(audioBoard(state,true),choices);
+  const choice=requested?announcer?.choose(choices,requested):opening||calls(state)[0];
+  if(!requested&&!nextOnly&&choice?.phrase!==displayedCall)return refresh();
   if(!choice){el('fieldStatus').textContent='지금 준비 가능한 대진이 없습니다';return;}
   announcer.toggle(choice);
 }
@@ -443,7 +448,7 @@ function openMenu({tool,court,rank}){
   if(tool==='board'||tool==='call'){
     dialog.close();
     if(!board.open)openBoard();
-    if(tool==='call'&&board.open)speak();
+    if(tool==='call'&&board.open)speak(null,true);
     return;
   }
   if(tool==='add')return openAddition(state,{});

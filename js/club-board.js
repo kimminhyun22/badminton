@@ -79,6 +79,15 @@
     if(!current.length)return rows;
     return rows.concat(CourtCall.team({...b,active:current,next:[]},ready,false));
   }
+  function defaultCall(rows){
+    const b=latest.board;
+    const route=standalone?.broadcast||latest.memberAudio;
+    if(!b.round&&!route?.send){
+      const first=CourtCall.dailyOpening?.(b,choices(true));
+      if(first)return first;
+    }
+    return CourtCall.batch(rows);
+  }
   function row(parent,label,m,cls){
     const item=make(parent,'div',null,cls);
     const cue=m&&choices(true).find(c=>c.m===m&&m.court);
@@ -112,8 +121,9 @@
       inPlay:!!b.operationStarted&&!!(b.active?.length||b.next?.length),
       ended:!!b.ended&&!b.active?.some(m=>!finished(m))&&!b.next?.some(m=>!finished(m))
     });
-    announcer?.caption(CourtCall.callScope?.(CourtCall.batch(available),b).label||'호명');
-    call.disabled=(!available.length||!!announcer?.receiving())&&!announcer?.playing();
+    const target=!blocked&&announcer?defaultCall(available):undefined;
+    announcer?.caption(CourtCall.callScope?.(target,b).label||'호명');
+    call.disabled=(!target||!!announcer?.receiving())&&!announcer?.playing();
     if(!failure&&standalone?.onVoice)action.disabled=stale||!!b.ended;
     return blocked?null:available;
   }
@@ -159,7 +169,7 @@
     }
     const rows=updateStatus();
     if(!rows||!announcer)return;
-    const choice=requested?announcer.choose(choices(true),requested):CourtCall.batch(rows);
+    const choice=requested?announcer.choose(choices(true),requested):defaultCall(rows);
     if(choice){announcer.toggle(choice);call.disabled=false;}
   }
   call.onclick=()=>play();
