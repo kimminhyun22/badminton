@@ -534,6 +534,18 @@
   }
   body dialog.pa-main-sheet button.pa-specific small {overflow-wrap:anywhere}
   body dialog.pa-main-sheet button.pa-all small {color:inherit}
+  body dialog.pa-main-sheet .pa-music {
+    display:grid;grid-template-columns:1fr auto;gap:0 8px;align-items:center;
+    margin-top:14px;border-top:1px solid #dedee5;padding-top:10px;
+    color:#33343b;font:600 16px/1.35 var(--field-font);
+  }
+  body dialog.pa-main-sheet .pa-music select {
+    width:auto;min-width:130px;min-height:44px;margin:0;padding:6px 10px;
+    font:inherit;color:#241f1b;background-color:white;border:1px solid #cccdd4;
+    border-radius:12px;appearance:auto;
+  }
+  body dialog.pa-main-sheet .pa-music small {grid-column:1/-1;font-size:14px;margin-top:6px}
+  body dialog.pa-main-sheet .pa-music small:empty {display:none}
   body dialog.pa-main-sheet .pa-notices {display:grid;grid-template-columns:1fr 1fr;gap:8px}
   body dialog.pa-main-sheet .pa-notices button {min-height:66px;text-align:left;justify-content:flex-start;padding:8px 10px}
 }

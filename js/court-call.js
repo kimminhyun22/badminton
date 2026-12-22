@@ -1229,6 +1229,61 @@
       if(unit&&!unit.direct&&!controls.active())button.disabled=true;
     },receiver:()=>!!unit,passive:()=>!!unit&&!unit.direct};
   }
+  // The browser owns audio focus. Never pause, unmute or start another app.
+  // Store a preference for this browser, independent of game and officer.
+  const musicPreferenceKey='km.broadcast.music.v1';
+  const audioOptions=[
+    ['playback','방송 우선',''],
+    ['transient-solo','잠시 멈춤','방송 후 음악 재개를 요청해요. 재개되지 않으면 ‘함께 재생’을 선택하세요.'],
+    ['transient','함께 재생','음악과 방송이 같이 들려요. 기기의 무음 모드를 꺼 주세요.']
+  ];
+  let savedAudio,routeUnavailable=false;
+  function audioSession(){
+    try{
+      const session=globalThis.navigator?.audioSession;
+      if(typeof session?.type==='string')return session;
+    }catch{}
+  }
+  function audioMode(){
+    let value=savedAudio;
+    try{value??=localStorage.getItem(musicPreferenceKey);}catch{}
+    return audioOptions.find(([mode])=>mode===value)||audioOptions[0];
+  }
+  function musicSettings(grid){
+    const row=document.createElement('label'),title=document.createElement('span');
+    const select=document.createElement('select'),hint=document.createElement('small');
+    row.className='pa-music';title.textContent='외부 음악';
+    select.setAttribute('aria-label','방송 중 외부 음악');
+    for(const [mode,name] of audioOptions){
+      const option=document.createElement('option');
+      option.value=mode;option.textContent=name;select.append(option);
+    }
+    const render=()=>{
+      const [mode,,help]=audioMode();
+      select.value=mode;
+      hint.textContent=routeUnavailable?'이 브라우저에서 음악 설정을 적용하지 못했어요.':help;
+    };
+    select.onchange=()=>{
+      savedAudio=select.value;routeUnavailable=false;
+      try{localStorage.setItem(musicPreferenceKey,savedAudio);savedAudio=undefined;}catch{}
+      render();
+    };
+    render();row.append(title,select,hint);grid.append(row);
+  }
+  function requestAudio(item){
+    const session=audioSession();
+    if(!session)return;
+    const [mode]=audioMode();
+    try{
+      const before=session.type;
+      if(before===mode){routeUnavailable=false;return;}
+      if(!['auto','ambient','transient'].includes(before)){routeUnavailable=true;return;}
+      if(mode==='playback')session.type='playback';
+      else session.type=mode;
+      routeUnavailable=session.type!==mode;
+      if(!routeUnavailable)Object.assign(item,{session,mode,before});
+    }catch{routeUnavailable=true;}
+  }
   const kakaoPlayer=/KAKAOTALK/i.test(globalThis.navigator?.userAgent||'');
   const soundHint='소리가 안 나면 미디어 음량 확인 · 카톡 ⋯ → 기본 브라우저로 열기';
   // Only the tab which submitted the finish can create a ticket. A snapshot,
@@ -1355,7 +1410,12 @@
       if(item.player){
         const player=item.player;
         player.onended=player.onerror=player.onplaying=player.ontimeupdate=player.onpause=player.onvolumechange=null;
-        player.pause();if(item.url)URL.revokeObjectURL(item.url);
+        player.pause();
+        // Release the media resource before WebKit goes back to auto.
+        if(item.session&&item.mode!=='playback'){
+          try{player.removeAttribute('src');player.load();}catch{}
+        }
+        if(item.url)URL.revokeObjectURL(item.url);
       }
       if(item.pa){
         music.closing(false);pa.set('',item.error);
@@ -1364,7 +1424,7 @@
       music?.setDuck(false);
       if(!cancel&&!item.pa)preferred='';
       if(cancel&&item.speaking&&!item.player)try{window.speechSynthesis?.cancel();}catch{}
-      try{if(item.session?.type===item.mode)item.session.type=item.before;}catch{}
+      try{if(item.session&&item.session.type===item.mode)item.session.type=item.before;}catch{}
       button.textContent=caption;
       button.setAttribute('aria-pressed','false');
       button.className='court-call';
@@ -1378,16 +1438,9 @@
       button.disabled=false;
       button.setAttribute('aria-pressed','true');
       music?.setDuck(true);
-      // Request the media route for an announcement. Do not change output
-      // volume, unmute audio, or take over an existing recording session.
-      try{
-        const session=globalThis.navigator?.audioSession;
-        if(session&&['auto','ambient','transient'].includes(session.type)){
-          item.before=session.type;
-          session.type='playback';
-          if(session.type==='playback'){item.mode=session.type;item.session=session;}
-        }
-      }catch{}
+      // Acquire the route for the actual broadcast, never while waiting
+      // for an assignment, preloading names or arming a closing notice.
+      requestAudio(item);
     }
     function playPA(kind,job){
       // A manual play consumes this device's pending reservation, including
@@ -1884,7 +1937,8 @@
         !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const scope=callScope(primary,c.board);
-      const stamp=JSON.stringify([!!linked,!!armed,!!c.ended,scope.label,cueKey(opening),cueKey(c.choice),c.courts.map(x=>[cueKey(x),recent(x.m.autoHandoffAt)])]);
+      const showMusic=!!(here&&linked&&!c.sample&&audioSession());
+      const stamp=JSON.stringify([showMusic&&audioMode()[0],routeUnavailable,!!linked,!!armed,!!c.ended,scope.label,cueKey(opening),cueKey(c.choice),c.courts.map(x=>[cueKey(x),recent(x.m.autoHandoffAt)])]);
       if(stamp===menuKey)return;
       menuKey=stamp;
       grid.replaceChildren();
@@ -1939,6 +1993,7 @@
         add(items,armed?'disarm':'arm',armed?'예약 취소':'종료 예약',
           symbol('M12 2a10 10 0 1 0 .1 0 M12 6v6l4 2'),armed?'종료 방송':'마지막 경기 후');
       }
+      if(showMusic)musicSettings(grid);
       if(here&&linked&&kakaoPlayer){
         const hint=document.createElement('small');hint.textContent=soundHint;grid.append(hint);
       }
