@@ -465,3 +465,238 @@
 .daily-replacement-picker .player-pick strong {
   display:block; color:#944008; font-size:clamp(15px,1.8vw,18px); margin-bottom:4px;
 }
+
+/* The team operator's tablet doubles as the courtside display. The pinned
+   score stays in the app bar. Keep urgent actions above the two lineups. */
+@media screen and (min-width:768px) {
+  body.km-live-page.km-pad-operator {
+    max-width:1560px!important; margin-inline:auto!important;
+    padding-inline:clamp(10px,1.1vw,18px)!important;
+  }
+  body.km-live-page.km-pad-operator .live-board:has(>.current-panel) {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+    align-items:start; gap:6px clamp(8px,1.2vw,18px);
+  }
+  .km-live-page.km-pad-operator .live-board:has(>.current-panel)>*,
+  .km-live-page.km-pad-operator .live-board:has(>.current-panel)>.team-official-overview>* {
+    min-width:0; grid-column:1/-1;
+  }
+  .km-live-page.km-pad-operator .live-board:has(>.current-panel)>.team-official-overview {display:contents}
+  .km-live-page.km-pad-operator .live-board:has(>.current-panel) .team-official-overview>:is(.team-quick,.acts,.team-official-overview-conflict,.team-official-overview-hint) {order:-3;margin:0}
+  body.km-live-page.km-pad-operator .team-quick {
+    background:var(--ui-soft);border-radius:14px;padding:2px;
+  }
+  body.km-live-page.km-pad-operator .team-quick button {min-height:46px;padding:2px 6px;justify-content:center}
+  .km-live-page.km-pad-operator .team-quick small {display:none}
+  body.km-live-page.km-pad-operator .live-board>.current-panel,
+  body.km-live-page.km-pad-operator .live-board>.next-panel {
+    order:-2; padding:0!important; margin:0; border:0!important; box-shadow:none!important;
+  }
+  .km-live-page.km-pad-operator .live-board:has(>.current-panel):has(>.next-panel)>.current-panel {grid-column:1}
+  .km-live-page.km-pad-operator .live-board:has(>.current-panel)>.next-panel {grid-column:2}
+  body.km-live-page.km-pad-operator .live-board :is(.current-head,.next-title) {
+    display:flex; align-items:center; min-height:50px; margin:0; padding:0; gap:10px;
+  }
+  .km-live-page.km-pad-operator .current-head>div {display:flex;align-items:baseline;gap:8px}
+  .km-live-page.km-pad-operator .current-head:has(.result-undo)>div {flex-wrap:wrap;row-gap:0}
+  body.km-live-page.km-pad-operator .current-head:has(.result-undo) {display:grid;grid-template-columns:minmax(0,1fr) auto}
+  body.km-live-page.km-pad-operator .live-board :is(.section-kicker,.next-title) {font-size:clamp(22px,2vw,29px)!important;line-height:1.25;margin:0}
+  .km-live-page.km-pad-operator .current-head .current-round {font-size:18px;margin:0}
+  body.km-live-page.km-pad-operator .current-head .result-undo {min-height:44px;padding:4px 10px;gap:6px;font-size:18px}
+  body.km-live-page.km-pad-operator .current-head:has(.result-undo) .current-badge {display:none}
+  body.km-live-page.km-pad-operator .live-board :is(.current-grid,.next-list) {
+    grid-template-columns:minmax(0,1fr)!important;gap:clamp(4px,.7vh,9px)!important;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-match {
+    display:grid; grid-template-columns:clamp(68px,8.6vw,126px) minmax(0,1fr) auto;
+    align-items:center; gap:0 clamp(3px,.6vw,10px);
+    min-height:max(120px, calc(var(--court-name) * 2.11 + 26px))!important; padding:3px 6px!important; border-radius:13px!important;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-match.is-current {border-left:3px solid var(--accent)!important}
+  body.km-live-page.km-pad-operator .live-match .imminent-banner {grid-column:1/-1; margin-bottom:3px}
+  body.km-live-page.km-pad-operator .live-board .live-match-top {flex-direction:column;justify-content:center;gap:0;margin:0!important;text-align:center}
+  body.km-live-page.km-pad-operator .live-board :is(.current-panel,.next-panel) .live-court {
+    font-size:clamp(20px,2.1vw,29px)!important; line-height:1.14!important;white-space:normal;word-break:keep-all;
+    justify-content:center; overflow-wrap:anywhere;
+  }
+  body.km-live-page.km-pad-operator .live-board .next-panel .live-court {font-size:clamp(17px,1.55vw,23px)!important}
+  body.km-live-page.km-pad-operator .live-board .live-type {font-size:clamp(13px,1.18vw,17px)!important;line-height:1.35}
+  .km-live-page.km-pad-operator .live-board .live-type .field-match-number {white-space:nowrap}
+  body.km-live-page.km-pad-operator .live-board .live-versus {
+    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:5px;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-vs {display:none}
+  body.km-live-page.km-pad-operator .live-board .live-match .live-side {
+    position:relative; border-radius:9px!important;
+    background:var(--ui-blue-soft)!important;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-match .live-side.red {background:var(--ui-red-soft)!important}
+  body.km-live-page.km-pad-operator .live-board .live-match .live-team-label {
+    font-size:14px!important;line-height:18px; padding:0!important; margin:0;
+    border:0!important;background:none!important;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-match .live-player {
+    min-height:44px;line-height:1.055!important;margin:0!important;padding:0!important;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-match .result-entry {
+    display:grid; grid-template-columns:1fr!important;
+    padding:0!important; margin:0!important;gap:5px; border:0;
+  }
+  body.km-live-page.km-pad-operator .live-board .result-entry button {
+    font-size:clamp(17px,1.6vw,23px)!important; min-height:clamp(44px,5.2vh,56px)!important;
+    min-width:clamp(52px,5.4vw,80px); padding:2px 5px!important;
+    white-space:nowrap;
+  }
+  .km-live-page.km-pad-operator .live-board .result-entry-done {grid-column:1/-1}
+  .km-live-page.km-pad-operator .live-board:has(>.current-panel) .team-official-overview-head {margin-top:8px}
+  body.km-live-page.km-pad-operator:has(.pinned-score) .live-board:has(>.current-panel) #scoreBoard.score-hero .score-row {display:none!important}
+}
+/* Short landscape screens keep the team names on the outer edges of the
+   two sides. Never clip a longer name, a substitution badge or an alert. */
+@media screen and (min-width:768px) and (max-height:959px) {
+  body.km-live-page.km-pad-operator .km-member-appbar {margin-bottom:3px}
+  body.km-live-page.km-pad-operator .live-board:has(>.current-panel) {row-gap:3px}
+  body.km-live-page.km-pad-operator .live-board :is(.current-head,.next-title) {min-height:44px}
+  body.km-live-page.km-pad-operator .live-board :is(.current-grid,.next-list) {gap:4px!important}
+  body.km-live-page.km-pad-operator .live-board .live-match {
+    min-height:96px!important; padding:1px 4px!important; gap:4px;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-match .live-player {line-height:1!important}
+  body.km-live-page.km-pad-operator .live-board .live-match .live-team-label {
+    position:absolute;left:2px;top:50%;transform:translateY(-50%);writing-mode:vertical-rl;
+    font-size:12px!important;line-height:1.1;pointer-events:none;
+  }
+  body.km-live-page.km-pad-operator .live-board .live-match .live-side {padding-left:15px!important}
+  body.km-live-page.km-pad-operator .live-board .result-entry {gap:2px}
+  body.km-live-page.km-pad-operator .live-board .result-entry button {min-height:44px!important}
+}
+
+/* The umpire's tablet is also the courtside display. Keep the physical
+   court and the queue position separate, including during a handoff. */
+@media screen and (min-width:768px) {
+  body.km-checkin-page.km-pad-operator .wrap:has(#eventPanel) {
+    width:100%;max-width:1600px;padding:6px 12px 20px
+  }
+  body.km-checkin-page.km-pad-operator #officialQuickMenu:not([hidden]) {
+    margin:0 0 4px;padding:2px!important;gap:4px
+  }
+  body.km-checkin-page.km-pad-operator #officialQuickMenu button[data-official-tool] {
+    padding:2px 8px;min-height:48px;gap:8px;justify-content:center
+  }
+  body.km-checkin-page.km-pad-operator #officialQuickMenu .official-quick-icon {height:36px;width:36px}
+  body.km-checkin-page.km-pad-operator #officialQuickMenu .official-quick-copy {
+    display:flex;align-items:baseline;gap:8px;flex-wrap:wrap
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel:not(.hidden) {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;
+    align-items:start;margin:0;padding-block:0
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel>:is(.event-title,.event-title+div) {
+    display:flex;align-items:center;gap:12px;min-height:34px;margin:0
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel>.event-title {justify-content:flex-start}
+  body.km-checkin-page.km-pad-operator #eventPanel>.event-title+div {justify-content:flex-end}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-chip {margin:0;padding:2px 8px}
+  body.km-checkin-page.km-pad-operator #eventPanel>.event-section-title {
+    margin:0 0 4px;min-height:44px;display:flex;align-items:center;line-height:1.2
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .handoff-mode {flex-direction:row;white-space:nowrap}
+  body.km-checkin-page.km-pad-operator #eventPanel>:not(.event-title,.event-title+div) {grid-column:1/-1}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-list {gap:5px;margin:0;grid-template-columns:minmax(0,1fr)}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row {padding:5px 8px;gap:6px;min-width:0}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row-main {min-width:0;column-gap:6px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active:not(.event-court-empty) {
+    display:grid;grid-template-columns:minmax(0,1fr) 120px;align-items:center
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active:not(.event-court-empty) .event-row-main {
+    grid-template-columns:auto minmax(0,1fr);gap:3px 6px
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active:not(.event-court-empty) .event-row-main>div {display:contents}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active .event-court-badge {min-width:56px;min-height:52px;padding:3px 6px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active .event-court-badge b {font-size:clamp(28px,3.2vw,42px)}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active .event-match-heading {
+    grid-column:1;grid-row:2;align-self:start;justify-content:center;max-width:78px;gap:2px;margin:0
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active .event-match-heading>span {white-space:normal;max-width:100%;padding:1px 4px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active .active-teams {grid-column:2;grid-row:1/3}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-plus {display:none}
+  body.km-checkin-page.km-pad-operator #eventPanel :is(.event-active-pair,.event-next-pair) {gap:2px;padding:0}
+  body.km-checkin-page.km-pad-operator #eventPanel :is(.event-active-player,.event-next-player) {
+    min-height:44px;line-height:1.08!important;padding:0
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.event-active .event-active-meta {
+    display:grid;gap:3px;grid-template-columns:minmax(0,1fr);align-content:center
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-meta>em {padding:2px;white-space:normal;line-height:1.2}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-meta>button {padding:2px;min-height:44px;line-height:1.1}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-meta>button small {margin:0;line-height:1}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-list .event-row.next {border-radius:14px!important;background:#f4f6fb!important}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-rank-badge {
+    min-width:48px;padding:4px;background:#fff3e7;color:#964200;border:1px solid #ffc68d
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-rank-badge::after {font-size:15px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-row-main>div:last-child {
+    display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:3px 6px;align-items:center
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .next-teams {grid-column:1;grid-row:1/5}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next :is(.event-official-icon-row,.event-official-queue-actions) {
+    margin:0;grid-column:2;gap:4px
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-official-icon {min-height:44px;min-width:44px;width:44px;height:44px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-official-queue-actions button {min-height:44px;padding:3px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-next-actionbar {display:contents}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-cue {overflow:visible;white-space:normal}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-partner-badge {max-width:100%;white-space:normal}
+}
+@media screen and (min-width:1100px) {
+  body.km-checkin-page.km-pad-operator #eventPanel:has(.handoff-title)>.event-section-title {grid-column:1;order:1}
+  body.km-checkin-page.km-pad-operator #eventPanel:has(.handoff-title)>.event-section-title:not(.handoff-title) {grid-column:2}
+  body.km-checkin-page.km-pad-operator #eventPanel:has(.handoff-title)>.event-list {grid-column:1;order:2}
+  body.km-checkin-page.km-pad-operator #eventPanel:has(.handoff-title)>.event-list~.event-list {grid-column:2}
+  body.km-checkin-page.km-pad-operator #eventPanel:has(.handoff-title)>:is(#officialLongWaitNotice,.event-pending-pairs) {order:3}
+}
+@media screen and (min-width:768px) {
+  body.km-checkin-page.km-pad-operator #eventPanel .event-next-line em {min-width:0;padding:0;display:grid;place-items:center;height:26px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-row-main>div:last-child>:not(.next-teams,.event-next-actionbar),
+  body.km-checkin-page.km-pad-operator #eventPanel .event-next-actionbar>* {grid-column:2}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-official-icon-row {align-self:center}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .next-teams:first-child+.event-official-icon-row:last-child {grid-row:1/5}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-undo .event-row-main>div {
+    display:flex;align-items:center;gap:6px;flex-wrap:wrap
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-undo .event-complete-action {margin:0 0 0 auto}
+}
+@media screen and (min-width:768px) and (max-width:1099px) {
+  body.km-checkin-page.km-pad-operator #officialQuickMenu .official-quick-copy {display:grid;gap:0}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row {padding-block:3px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.event-active:not(.event-court-empty) {grid-template-columns:minmax(0,1fr) 224px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.event-active .event-active-meta {
+    grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-meta>:first-child {grid-column:1/-1}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-meta .event-official-active-yield {flex-direction:row;gap:6px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-row-main>div:last-child {grid-template-columns:minmax(0,1fr) 236px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.event-active :is(.event-active-player,.event-next-player).replaceable,
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-next-player.replaceable {min-height:44px}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next {margin:0}
+}
+
+@media screen and (min-width:768px) {
+  body.vault-play .km-member-appbar-inner:has(#vaultAccount){max-width:1560px;gap:12px;min-height:58px;padding-block:max(4px,env(safe-area-inset-top)) 4px}
+  body.vault-play .km-member-appbar-inner:has(#vaultAccount) .km-member-brand{display:none}
+  body.vault-play .km-member-appbar-inner #vaultAccount{
+    display:contents;
+  }
+  body.vault-play .km-member-appbar-inner #vaultAccount div{
+    order:-2;min-width:0;flex:1 1 160px;line-height:1.25;
+  }
+  body.vault-play .km-member-appbar-inner #vaultAccount strong{
+    display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:18px;
+  }
+  body.vault-play .km-member-appbar-inner #vaultAccount button{padding:6px 12px;white-space:nowrap;}
+  body.vault-play .km-member-appbar-inner #vaultAccount button:not([hidden]):not(:last-child){border-color:#dedee3}
+  body.vault-play .km-member-appbar-inner:has(#vaultAccount) .km-member-state{margin-left:auto}
+  body.vault-play .km-member-appbar-inner:has(.pinned-result.shown) #vaultAccount div {display:none}
+  body.vault-play .km-member-appbar-inner:has(#vaultAccount) .pinned-score {margin-left:auto}
+  body.vault-play.km-live-page .km-member-appbar-inner:has(#vaultAccount) .pinned-score {order:-1}
+}

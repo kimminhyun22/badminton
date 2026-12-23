@@ -241,7 +241,7 @@
   function reset(){
     screenTitle.textContent='내 경기';
     epoch++;clearTimeout(expiry);busy=false;shown='';refresh.disabled=false;
-    account.replaceChildren();body.replaceChildren();note();
+    account.hidden=false;account.replaceChildren();body.replaceChildren();note();
   }
   function lock(value){
     busy=value;refresh.disabled=value;
@@ -296,7 +296,7 @@
       shown=auth.currentUser?.uid||'';
       if(!shown){
         note(m?'로그인하면 이번 대진을 자동 저장합니다.':'');
-        el(body,'p','개인 기기에서 명부를 저장한 Google 계정으로 로그인하세요. 공용 패드는 대진판 전용 링크로 여세요.');
+        el(body,'p','휴대폰과 아이패드에서 같은 Google 계정으로 로그인하면 저장한 경기를 이어갈 수 있어요.');
         button(body,'Google로 로그인',()=>run(async()=>{
           const provider=new api.GoogleAuthProvider();
           provider.setCustomParameters({prompt:'select_account'});
@@ -311,7 +311,7 @@
         lock(true);
         highlight=await sync(m,serial,shown);
         if(serial!==epoch||!visible()||!highlight||marker()!==m)return;
-        success='내 경기 저장 완료 · ‘운영’에서 이어 가세요.';
+        success='내 경기 저장 완료 · 밴드에 올릴 때는 ‘공유’를 누르세요.';
       }
       const result=await call({action:'list'});
       if(serial!==epoch||!visible()||shown!==auth.currentUser?.uid)return;
@@ -416,22 +416,29 @@
   function access(game,choice){
     return run(async current=>{
       const shares=await client.call({action:'access',gameId:game.gameId,...(choice?{choice}:{})});
-      if(current())showAccess(game,shares);
+      if(current())showAccess(game,shares,'',!!choice);
     });
   }
-  function showAccess(game,shares,notice=''){
+  function showAccess(game,shares,notice='',staffOpen=false){
     note(notice);body.replaceChildren();
-    screenTitle.textContent='공유';
+    account.hidden=true;screenTitle.textContent='공유';
     const row=el(body,'div',null,'line');
     el(row,'h3',game.title,'grow');
     button(row,'경기 목록',()=>load(),'quiet');
+    // The shared board is the only link suitable for a group post.
+    // Issuing a personal grant must always be a separate, deliberate choice.
+    const band=el(body,'section',null,'band');
     const actions=el(body,'div',null,'line');
     link(actions,'운영',href(game.gameId,false),'primary grow');
     link(actions,'대진판 열기',href(game.gameId,true),'grow');
-    el(body,'p','운영 링크는 해당 임원에게만 보내세요. 링크는 최대 48시간 유효하며 재발급하면 이전 링크는 만료됩니다.');
+    const staff=el(body,'details',null,'staff');
+    el(staff,'summary','임원에게 운영 맡기기');
+    staff.open=staffOpen;
+    el(staff,'p','운영 링크는 지정한 임원에게만 따로 보내세요. 최대 48시간 유효합니다.','staff-note');
+    const output=el(staff,'div');
     const choices=array(shares.choices);
     if(choices.length){
-      const label=el(body,'label','임원 명부');
+      const label=el(staff,'label','임원 명부');
       const select=el(label,'select');
       select.setAttribute('aria-label','임원 명부');
       el(select,'option','클럽 선택').value='';
@@ -443,41 +450,102 @@
         if(!busy)access(game,value);
       };
     }else if(shares.rosterName){
-      el(body,'strong',shares.rosterName+' · 임원 '+array(shares.officials).length+'명');
+      el(staff,'strong',shares.rosterName+' · 임원 '+array(shares.officials).length+'명');
     }
-    const output=el(body,'div');
     for(const p of [{memberId:'@board',name:'공용 패드',enabled:shares.boardEnabled,expiresAt:shares.boardExpiresAt},...array(shares.officials),...array(shares.former)]){
-      const box=el(body,'section',null,'line person'),board=p.memberId==='@board';
-      const name=el(box,'strong',p.name,'grow');
+      const board=p.memberId==='@board';
+      const box=el(board?band:staff,'section',null,'line person');
+      const name=el(box,'strong',board?'밴드 게시용':p.name,'grow');
       if(p.revokeOnly)el(name,'small','이전 링크 · 회수만 가능');
-      else el(name,'small',(board?'조회·방송 수신':'임원 운영')+(p.enabled?' · '+(p.expiresAt?when(p.expiresAt)+'까지':'사용 중'):''));
+      else if(board){
+        el(name,'small','지금 경기와 다음 대진을 함께 봅니다.');
+        el(name,'small',p.enabled?when(p.expiresAt)+'까지 · 기존 링크 유효':'링크를 가진 사람은 누구나 조회 · 최대 48시간');
+      }else el(name,'small','임원 운영'+(p.enabled?' · '+(p.expiresAt?when(p.expiresAt)+'까지':'사용 중'):''));
       function change(action){
-        if((p.enabled||action==='revoke')&&!confirm(p.name+(board?'의':' 님의')+' 기존 링크를 '+(action==='revoke'?'회수':'만료시키고 새로 발급')+'할까요?'))return;
+        if(busy)return;
+        if(p.enabled||action==='revoke'){
+          const impact=board?'기존 밴드 게시글과 공용 패드의 링크를 더 이상 쓸 수 없습니다. ':p.name+' 님의 기존 링크가 만료됩니다. ';
+          if(!confirm(impact+(action==='revoke'?'회수할까요?':'새 링크를 발급할까요?')))return;
+        }
+        const clipboard=board&&action==='invite'?bandClipboard():null;
         run(async current=>{
-          output.replaceChildren();clearTimeout(expiry);
+          output.replaceChildren();bandOutput.replaceChildren();clearTimeout(expiry);
           const gameId=game.gameId,memberId=p.memberId;
           const choice=shares.choice?{choice:shares.choice}:{};
           const result=await client.call({action,gameId,memberId,revision:shares.revision,...(action==='invite'&&!board?choice:{})});
           if(!current())return;
           const updated=await client.call({action:'access',gameId,...choice});
           if(!current())return;
-          const freshBox=showAccess(game,updated,action==='revoke'?'회수했습니다.':'');
+          const freshBox=showAccess(game,updated,action==='revoke'?'회수했습니다.':'',!board);
           if(action==='invite'){
             if(result.revision!==updated.revision){note('상태가 다시 변경됐습니다. 링크를 확인해 주세요.',true);return;}
             if(!result.token)throw Error('missing invite');
-            linkOptions(freshBox,p.name,href(gameId,board,result.token));
+            const url=href(gameId,board,result.token);
+            if(board){
+              if(!updated.boardEnabled||!(updated.boardExpiresAt>Date.now()))throw Error('expired');
+              const target=new URL(url);
+              target.searchParams.set('band','1');
+              await bandLink(freshBox.bandOutput,target.href,current,updated.boardExpiresAt,clipboard);
+            }else linkOptions(freshBox.output,p.name,url);
           }
-        });
+        }).finally(()=>clipboard?.cancel());
       }
-      if(!p.revokeOnly)button(box,p.enabled?'재발급':'링크 만들기',()=>change('invite'),'accent');
+      if(!p.revokeOnly)button(box,board?(p.enabled?'새 링크 발급':'밴드 링크 복사'):(p.enabled?'재발급':'링크 만들기'),
+        ()=>change('invite'),board&&!p.enabled?'primary grow':'accent');
       if(p.enabled)button(box,'회수',()=>change('revoke'),'remove');
     }
-    if(shares.rosterMissing)el(body,'p','연결한 명부를 찾을 수 없습니다. 명부 소유 계정을 확인하세요.');
+    const bandOutput=el(band,'div');
+    if(shares.rosterMissing)el(staff,'p','연결한 명부를 찾을 수 없습니다. 명부 소유 계정을 확인하세요.');
     else if(!array(shares.officials).length){
-      if(shares.rosterName)el(body,'p',shares.rosterName+' 명부에서 임원을 지정하면 여기에 표시됩니다.');
-      else if(!choices.length)el(body,'p','현재 등록된 임원이 없습니다. 본인 계정으로 운영할 수 있어요.');
+      if(shares.rosterName)el(staff,'p',shares.rosterName+' 명부에서 임원을 지정하면 여기에 표시됩니다.');
+      else if(!choices.length)el(staff,'p','현재 등록된 임원이 없습니다. 본인 계정으로 운영할 수 있어요.');
     }
-    panel.scrollTop=0;return output;
+    panel.scrollTop=0;return {output,bandOutput};
+  }
+  function bandClipboard(){
+    // WebKit requires a gesture at write(), before the async invite and revision checks.
+    // Never supply clipboard data until the board grant is verified.
+    try{
+      if(typeof ClipboardItem!=='function'||!navigator.clipboard?.write)return;
+      let resolve,reject;
+      const ready=new Promise((ok,no)=>{resolve=ok;reject=no;});
+      ready.catch(()=>{});
+      const result=navigator.clipboard.write([new ClipboardItem({'text/plain':ready})]).then(()=>true,()=>false);
+      return {write:url=>{resolve(new Blob([url],{type:'text/plain'}));return result;},
+        cancel:()=>reject(Error('no verified link'))};
+    }catch{}
+  }
+  async function bandLink(box,url,current,until,clipboard){
+    const valid=()=>box.isConnected&&current()&&Date.now()<until;
+    if(!valid())return;
+    const line=el(box,'div',null,'line');
+    const result=el(line,'small','복사 중…','grow');
+    result.setAttribute('role','status');
+    const copy=async prepared=>{
+      if(!valid()||line.parentNode!==box)return;
+      try{
+        if(prepared){if(!await prepared.write(url))throw Error('copy failed');}
+        else await navigator.clipboard.writeText(url);
+        if(valid()&&line.parentNode===box){
+          box.querySelector('input')?.remove();
+          result.textContent='복사 완료 · 밴드 게시글에 붙여 넣으세요.';
+        }
+      }catch{
+        if(!valid()||line.parentNode!==box)return;
+        result.textContent='아래 주소를 길게 눌러 복사하세요.';
+        const field=box.querySelector('input')||el(box,'input');
+        field.readOnly=true;field.value=url;field.setAttribute('aria-label','밴드 게시용 링크');field.select();
+      }
+    };
+    button(line,'링크 복사',()=>copy(),'accent');
+    if(typeof navigator.share==='function')button(line,'공유하기',async()=>{
+      if(!valid()||line.parentNode!==box)return;
+      try{await navigator.share({title:'민턴LIVE',text:'지금 경기와 다음 대진',url});}
+      catch(err){if(err.name!=='AbortError'&&valid())result.textContent='링크를 복사해 밴드에 붙여 넣으세요.';}
+    },'accent');
+    clearTimeout(expiry);
+    expiry=setTimeout(()=>box.replaceChildren(),Math.min(120000,Math.max(0,until-Date.now())));
+    await copy(clipboard);
   }
   function linkOptions(box,name,url){
     const area=el(box,'div',null,'links');

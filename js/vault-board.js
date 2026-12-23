@@ -5,9 +5,10 @@
   const el=id=>document.getElementById(id);
   const params=new URLSearchParams(location.search),gameId=params.get('id');
   const fragment=location.hash,owner=params.get('owner')==='1';
+  const band=params.get('band')==='1';
   const display=globalThis.clubBoardView;
   const message=text=>{el('message').textContent=text;};
-  const key='minton_board_tab_'+gameId;
+  const key=(band?'minton_band_tab_':'minton_board_tab_')+gameId;
   const valid=t=>typeof t==='string'&&/^[a-f0-9]{64}$/.test(t);
   let token='',uid='',auth,api,read,request,lines;
   let epoch=0,timer,inFlight=false,closed=false,failures=0;
@@ -18,7 +19,7 @@
   const invalid=()=>message('대진판 전용 링크를 다시 열어 주세요.');
   if(fragment)history.replaceState(null,'',location.pathname+location.search);
   if(!gameId||!/^[PN][a-f0-9]{32}$/.test(gameId)||params.getAll('id').length!==1||
-      params.getAll('owner').length>1||owner&&fragment||!display)return invalid();
+      params.getAll('owner').length>1||owner&&fragment||band&&params.has('owner')||!display)return invalid();
   if(!owner){
     if(fragment){
       purge();
@@ -72,6 +73,20 @@
       refresh:refresh
     };
   }
+  function operate(){
+    if(!band||!usable())return;
+    // Never forward the posted credential. The private page checks the
+    // owner's account or revalidates a personal grant already in this tab.
+    let staff=false;
+    try{
+      const prior=JSON.parse(sessionStorage.getItem('minton_operator_tab_'+gameId));
+      staff=valid(prior?.token)&&!!prior.memberId;
+    }catch{}
+    const url=new URL(gameId[0]==='P'?'view.html':'checkin.html',location.href);
+    url.searchParams.set('id',gameId);
+    if(!staff)url.searchParams.set('owner','1');
+    location.assign(url.href);
+  }
   function retry(text){
     message(text);
     el('retry').hidden=false;
@@ -87,10 +102,11 @@
       const {data}=await read({action:'board',gameId,...(token?{token}:{})});
       if(version!==epoch||!usable())return;
       if(!data?.board||data.operator!==false||data.session)stale();
-      display.show(data,{onClose:close,onRetry:refresh,broadcast:route(version)});
+      display.show(data,{onClose:close,onRetry:refresh,...(band?
+        {audience:true,onLogin:operate,loginLabel:'운영'}:{broadcast:route(version)})});
       failures=0;
       message('');
-      timer=setTimeout(refresh,3000);
+      timer=setTimeout(refresh,band?10000:3000);
     }catch(e){
       if(version!==epoch)return;
       reset();
@@ -123,8 +139,10 @@
     const app=apps.getApps().find(a=>a.name==='roster-cloud')||apps.initializeApp(window.KokMatchFirebaseConfig,'roster-cloud');
     const fn=f.getFunctions(app,'us-central1');
     read=f.httpsCallable(fn,'mintonVault',{timeout:12000});
-    request=f.httpsCallable(fn,'vaultBroadcast',{timeout:15000});
-    lines=f.httpsCallable(fn,'vaultVoiceLine',{timeout:105000});
+    if(!band){
+      request=f.httpsCallable(fn,'vaultBroadcast',{timeout:15000});
+      lines=f.httpsCallable(fn,'vaultVoiceLine',{timeout:105000});
+    }
     if(owner){
       api=await import(root+'firebase-auth.js');
       auth=api.getAuth(app);

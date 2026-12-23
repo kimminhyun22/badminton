@@ -60,7 +60,15 @@
     #clubPublicBoard .cb-next{background:#123e36}
     #clubPublicBoard .cb-hold b{color:#f5ce8a}
     #clubPublicBoard .cb-ready{background:#175647}
+    body #clubPublicBoard.cb-audience header button{
+      flex:0 0 auto;min-height:44px;padding:8px 12px;font-size:15px;background:#343439;color:white}
+    body #clubPublicBoard.cb-audience>div>div span{word-break:keep-all;overflow-wrap:anywhere}
     @media(max-width:599px){
+      body #clubPublicBoard.cb-audience header{display:grid;grid-template-columns:1fr auto auto}
+      body #clubPublicBoard.cb-audience header strong{grid-column:1;min-width:0;overflow-wrap:anywhere}
+      body #clubPublicBoard.cb-audience header span{grid-column:1;grid-row:2}
+      body #clubPublicBoard.cb-audience header button{grid-row:1/3}
+      body #clubPublicBoard.cb-audience>div>div{font-size:clamp(16px,4.3vw,20px);padding-block:.55em}
       #clubPublicBoard header{gap:7px}
       #clubPublicBoard header span{flex:1 1 50%}
       #clubPublicBoard button{flex:1 1 auto;padding:10px 9px}
@@ -68,8 +76,13 @@
     }
   `);
   let latest,updated=0,watch,lock,requesting=false,standalone,failure='';
-  const announcer=globalThis.CourtCall?.create(call,status);
+  // A member following a BAND post only needs the public fixture.
+  const audience=globalThis.location?.pathname?.endsWith('/vault-board.html')&&
+    new URLSearchParams(location.search).get('band')==='1';
+  if(audience){call.hidden=true;dialog.classList.add('cb-audience');}
+  const announcer=audience?null:globalThis.CourtCall?.create(call,status);
   function choices(includeCurrent=false){
+    if(audience)return [];
     const b=latest.board;
     // Daily courts are replay targets only, even when the queue is empty.
     const queue=b.round||b.active?.some(m=>m.round)?b:{...b,active:[]};
@@ -209,7 +222,7 @@
     if(!latest||dialog.open)return;
     dialog.showModal();
     dialog.scrollTop=0;
-    paint();wake();
+    paint();if(!audience)wake();
     watch=setInterval(updateStatus,5000);
   };
   close.onclick=()=>{dialog.close();cleanup();};
@@ -217,7 +230,7 @@
   document.addEventListener('visibilitychange',()=>{
     if(!dialog.open)return;
     if(document.hidden){release(lock);lock=null;}
-    else wake();
+    else if(!audience)wake();
     updateStatus();
   });
   window.addEventListener('pagehide',clear);
@@ -254,7 +267,7 @@
         };
         if(action.nextSibling!==close){head.append(action);head.append(close);}
       }else if(typeof options.onLogin==='function'){
-        action.textContent='임원 로그인';
+        action.textContent=options.loginLabel||'임원 로그인';
         action.onclick=()=>{
           if(dialog.open&&standalone===options&&!failure)options.onLogin();
         };

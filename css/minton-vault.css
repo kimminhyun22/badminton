@@ -26,7 +26,7 @@ dialog.mv::backdrop{background:#12121966;backdrop-filter:blur(3px)}
 .mv h2{font-size:23px;letter-spacing:-.04em}
 .mv h3{font-size:17px}
 .mv p{font-size:14px;color:#62626c;margin:6px 0 10px}
-.mv p:empty,.mv [hidden]{display:none}
+.mv p:empty,.mv [hidden]{display:none!important}
 .mv .line{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
 .mv .grow{flex:1;min-width:76px}
 .mv section{padding:16px 0;border-top:1px solid #e8e8ed}
@@ -48,3 +48,16 @@ dialog.mv::backdrop{background:#12121966;backdrop-filter:blur(3px)}
 .mv small{font-size:13px;display:block;color:#62626c;font-weight:400}
 .mv .tag{font-size:13px;color:#934000;font-weight:650}
 @media(max-width:390px){.mv{padding:14px}.mv :is(button,a){font-size:14px;padding-inline:9px}.mv .quiet{padding-inline:5px}}
+
+.mv .band{border:1px solid #ff9e54;background:#fff8f1;border-radius:15px;margin:12px 0;padding:14px}
+.mv .band .person{border:none;padding:0}
+.mv .band .person strong{flex:1 1 100%;font-size:18px}
+.mv .band small{font-size:14px;line-height:1.45;margin-top:4px;color:#54515a}
+.mv .band .primary{margin-top:6px;border-color:#ff832e;box-shadow:0 0 0 2px #ff90261f}
+.mv .band .person+div:not(:empty){margin-top:12px;border-top:1px solid #eddbcb;padding-top:12px}
+.mv .band [role=status]{flex-basis:100%;font-size:15px;font-weight:650;color:#843c05}
+.mv .staff{border-top:1px solid #e8e8ed;margin-top:16px;padding-top:4px}
+.mv .staff summary{font-size:16px;font-weight:650;cursor:pointer;padding:13px 0}
+.mv .staff .staff-note{margin-top:0}
+.mv .staff .person{border-top:1px solid #e8e8ed;margin-top:5px}
+.mv .staff .person button,.mv .band .person button{flex-shrink:0}

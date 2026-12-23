@@ -2104,8 +2104,40 @@
       scheduled.every(m=>ids.includes(Number(m.court))&&!m.done&&!m.completed);
     return {full,courts,label:prefix+(full?'전체':courts)+' 호명'};
   }
+  // On an officer's tablet the main screen is also the courtside display.
+  // A denied screen lock must never prevent scoring, AI or announcements.
+  function operatorScreen(){
+    const wide=window.matchMedia?.('(min-width: 768px)');
+    let lock,asking=false,wanted=false,leaving=false,lastTry=0;
+    const release=h=>{try{h?.release()?.catch?.(()=>{});}catch{}};
+    const active=()=>wanted&&!leaving&&!document.hidden&&wide?.matches;
+    async function update(){
+      if(!active()){
+        release(lock);lock=null;lastTry=0;
+        return;
+      }
+      if(lock||asking||!globalThis.navigator?.wakeLock?.request||Date.now()-lastTry<30000)return;
+      asking=true;lastTry=Date.now();
+      try{
+        const h=await navigator.wakeLock.request('screen');
+        if(!active())return release(h);
+        lock=h;
+        h.addEventListener('release',()=>{if(lock===h)lock=null;},{once:true});
+      }catch{}finally{asking=false;}
+    }
+    wide?.addEventListener?.('change',update);
+    window.addEventListener('pagehide',()=>{leaving=true;wanted=false;update();});
+    window.addEventListener('pageshow',()=>{leaving=false;update();});
+    document.addEventListener('visibilitychange',update);
+    return c=>{
+      document.body.classList?.toggle?.('km-pad-operator',!!c);
+      wanted=!!(c?.ready&&!c.sample&&!c.ended&&c.board?.operationStarted&&!c.board.paused);
+      update();
+    };
+  }
   function mainSender(read){
     if(typeof HTMLDialogElement==='undefined'||!document.body?.append)return;
+    const screen=operatorScreen();
     const dock=document.createElement('div'),sheet=document.createElement('dialog');
     dock.className='pa-main';dock.hidden=true;
     const symbol=path=>'<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
@@ -2407,7 +2439,7 @@
       invalidate();job=target=menuKey=null;bar();if(sheet.open)sheet.close();
     }
     function sync(){
-      const c=read();
+      const c=read();screen(c);
       if(key!==c?.key||device!==c?.local){
         if(retryTimer)clearInterval(retryTimer);
         retryTimer=null;
@@ -2435,7 +2467,7 @@
     sheet.onclose=()=>{if(device)return;if(!job&&!sheet.open&&!sending)invalidate();};
     window.addEventListener('pagehide',()=>{
       if(retryTimer)clearInterval(retryTimer);
-      device?.clear();device=key=undefined;reset();
+      screen(null);device?.clear();device=key=undefined;reset();
     });
     document.addEventListener('visibilitychange',()=>{
       if(device){if(document.hidden){invalidate();device.stop();}else sync();return;}

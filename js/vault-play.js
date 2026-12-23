@@ -60,6 +60,14 @@
   const head=document.createElement('section');
   head.id='vaultAccount';
   document.querySelector('.km-member-appbar').after(head);
+  const topBar=document.querySelector('.km-member-appbar-inner');
+  const wide=window.matchMedia?.('(min-width: 768px)');
+  function placeAccount(){
+    const inline=wide?.matches&&page.actor&&topBar;
+    if(inline){if(head.parentNode!==topBar)topBar.append(head);}
+    else if(head.parentNode===topBar)document.querySelector('.km-member-appbar').after(head);
+  }
+  wide?.addEventListener?.('change',placeAccount);
   const info=add(head,'div'),title=add(info,'strong','클라우드 경기'),note=add(info,'small','권한을 확인하고 있습니다.');
   note.setAttribute('role','status');
   const button=add(head,'button');
@@ -93,7 +101,7 @@
     share.hidden=true;
     epoch++;readId++;reading=busy=choosing=false;
     revision=-1;expires=start=0;
-    page.actor=null;page.scope=page.gameDate='';
+    page.actor=null;page.scope=page.gameDate='';placeAccount();
     document.body.classList.add('vault-locked');
     title.textContent='클라우드 경기';
     state.textContent='확인 중';state.className='km-member-state';
@@ -196,7 +204,7 @@
     }
     document.body.classList.remove('vault-locked');
     title.textContent=s.title||data.clubName;
-    share.hidden=!owner;
+    share.hidden=!owner;placeAccount();
     notice(owner?'관리자':a.name+' · 이 경기 임원',owner?'로그아웃':'임원 나가기',leave,false);
     remember();
     if(changed||data.receipt)page.render();
