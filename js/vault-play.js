@@ -17,13 +17,13 @@
   if(!page||gameId!==page.gameId||!(team?/^P[a-f0-9]{32}$/:/^N[a-f0-9]{32}$/).test(gameId)||
      params.getAll('id').length!==1||params.getAll('owner').length>1||
      params.has('sample')||params.has('owner')&&!owner||owner&&fragment)return invalid();
-  let token='',memberId='';
+  let token='',memberId='',fromBand=false;
   function forget(){
     token=memberId='';
     try{sessionStorage.removeItem(key);}catch{}
   }
   function remember(){
-    if(!owner)try{sessionStorage.setItem(key,JSON.stringify({token,memberId}));}catch{}
+    if(!owner)try{sessionStorage.setItem(key,JSON.stringify({token,memberId,...(fromBand?{fromBand:true}:{})}));}catch{}
   }
   if(!owner){
     let saved;
@@ -31,7 +31,7 @@
     if(fragment&&!/^#staff=[a-f0-9]{64}$/.test(fragment)){forget();return invalid();}
     token=fragment?fragment.slice(7):saved?.token;
     if(!tokenOk(token)){forget();return invalid();}
-    if(saved?.token===token&&memberOk(saved.memberId))memberId=saved.memberId;
+    if(saved?.token===token&&memberOk(saved.memberId)){memberId=saved.memberId;fromBand=!fragment&&saved.fromBand===true;}
     remember(); // Keep the invitation only in this tab, including during a service worker reload.
   }
   globalThis.VaultPlay=page;
@@ -144,7 +144,7 @@
     notice(message,owner?'내 경기':null,owner?()=>location.assign('vault.html'):null);
   }
   function failure(error){
-    if(denied(error))return end(owner?'계정과 경기 운영 권한을 확인해 주세요.':'운영 권한이 만료되거나 회수되었습니다. 새 임원 링크를 받아 주세요.');
+    if(denied(error))return end(owner?'계정과 경기 운영 권한을 확인해 주세요.':'운영 권한이 만료되거나 회수되었습니다. 관리자에게 확인하세요.');
     clear();
     notice('연결하지 못했습니다. 인터넷 연결을 확인해 주세요.','다시 연결',read);
   }
@@ -159,7 +159,11 @@
     }
   }
   async function leave(){
-    if(!owner)return end('임원 운영을 종료했습니다. 다시 참여하려면 임원 링크를 열어 주세요.');
+    if(!owner){
+      end('임원 운영을 종료했습니다.');
+      if(fromBand)location.replace('vault-board.html?id='+encodeURIComponent(gameId)+'&band=1');
+      return;
+    }
     clear();user=null;
     notice('로그아웃 중입니다.');
     try{await authApi.signOut(auth);}

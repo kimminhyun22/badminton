@@ -61,3 +61,8 @@ dialog.mv::backdrop{background:#12121966;backdrop-filter:blur(3px)}
 .mv .staff .staff-note{margin-top:0}
 .mv .staff .person{border-top:1px solid #e8e8ed;margin-top:5px}
 .mv .staff .person button,.mv .band .person button{flex-shrink:0}
+
+.mv .band label{display:block;font-size:15px;font-weight:650}
+.mv .band label select{display:block;background:white}
+.mv .staff .person>strong{flex-basis:115px}
+.mv .band .person strong small{word-break:keep-all}

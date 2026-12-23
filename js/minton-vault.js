@@ -425,23 +425,23 @@
     const row=el(body,'div',null,'line');
     el(row,'h3',game.title,'grow');
     button(row,'경기 목록',()=>load(),'quiet');
-    // The shared board is the only link suitable for a group post.
-    // Issuing a personal grant must always be a separate, deliberate choice.
+    // The group URL never includes a private pass. Name entry is offered
+    // only with a verified club directory. Legacy boards stay read-only.
     const band=el(body,'section',null,'band');
     const actions=el(body,'div',null,'line');
     link(actions,'운영',href(game.gameId,false),'primary grow');
     link(actions,'대진판 열기',href(game.gameId,true),'grow');
     const staff=el(body,'details',null,'staff');
-    el(staff,'summary','임원에게 운영 맡기기');
+    el(staff,'summary','임원 권한 관리');
     staff.open=staffOpen;
-    el(staff,'p','운영 링크는 지정한 임원에게만 따로 보내세요. 최대 48시간 유효합니다.','staff-note');
+    el(staff,'p',shares.bandNames?'회수하면 이 경기의 이름 로그인과 개인 운영 링크가 함께 중지됩니다.':'개인 운영 링크는 필요한 경우에만 따로 보냅니다.','staff-note');
     const output=el(staff,'div');
     const choices=array(shares.choices);
     if(choices.length){
-      const label=el(staff,'label','임원 명부');
+      const label=el(band,'label','임원 명부');
       const select=el(label,'select');
       select.setAttribute('aria-label','임원 명부');
-      el(select,'option','클럽 선택').value='';
+      el(select,'option','클럽 선택 · 미선택 시 조회만').value='';
       for(const c of choices)el(select,'option',c.name+' · 임원 '+c.count+'명').value=c.choice;
       select.value=shares.choice||'';
       select.onchange=()=>{
@@ -452,47 +452,58 @@
     }else if(shares.rosterName){
       el(staff,'strong',shares.rosterName+' · 임원 '+array(shares.officials).length+'명');
     }
-    for(const p of [{memberId:'@board',name:'공용 패드',enabled:shares.boardEnabled,expiresAt:shares.boardExpiresAt},...array(shares.officials),...array(shares.former)]){
-      const board=p.memberId==='@board';
+    const login=!!shares.canUseNames;
+    const published={memberId:'@band',enabled:!!shares.bandExpiresAt,expiresAt:shares.bandExpiresAt};
+    const legacy=shares.boardEnabled?[{memberId:'@board',name:'이전 조회 링크',enabled:true,revokeOnly:true}]:[];
+    for(const p of [published,...array(shares.officials),...array(shares.former),...legacy]){
+      const board=p.memberId==='@band';
+      const viaName=!board&&!p.revokeOnly&&shares.bandNames&&!p.blocked;
       const box=el(board?band:staff,'section',null,'line person');
       const name=el(box,'strong',board?'밴드 게시용':p.name,'grow');
       if(p.revokeOnly)el(name,'small','이전 링크 · 회수만 가능');
       else if(board){
-        el(name,'small','지금 경기와 다음 대진을 함께 봅니다.');
-        el(name,'small',p.enabled?when(p.expiresAt)+'까지 · 기존 링크 유효':'링크를 가진 사람은 누구나 조회 · 최대 48시간');
-      }else el(name,'small','임원 운영'+(p.enabled?' · '+(p.expiresAt?when(p.expiresAt)+'까지':'사용 중'):''));
-      function change(action){
+        const club=shares.rosterName?shares.rosterName+' · ':'';
+        if(p.enabled)el(name,'small',when(p.expiresAt)+'까지 · '+(shares.bandNames?'임원 이름 로그인':'조회 전용'));
+        el(name,'small',login?club+'회원은 바로 조회, 임원은 이름으로 운영합니다.':'회원 조회 전용 · '+(choices.length?'임원 명부를 선택하세요.':'연결된 명부에 운영 가능한 임원이 없습니다.'));
+        if(login)el(name,'small','임원 이름을 아는 사람도 운영할 수 있어요. 밴드 안에서만 공유하세요.');
+        if(!p.enabled)el(name,'small','최대 48시간');
+      }else el(name,'small',viaName?'이름 로그인'+(p.enabled?' · 개인 링크 사용 중':''):p.blocked&&!p.enabled?'운영 중지':'임원 운영'+(p.enabled?' · '+when(p.expiresAt)+'까지':''));
+      function change(action,restore=false){
         if(busy)return;
-        if(p.enabled||action==='revoke'){
-          const impact=board?'기존 밴드 게시글과 공용 패드의 링크를 더 이상 쓸 수 없습니다. ':p.name+' 님의 기존 링크가 만료됩니다. ';
-          if(!confirm(impact+(action==='revoke'?'회수할까요?':'새 링크를 발급할까요?')))return;
+        if(p.enabled||action==='revoke'||restore){
+          const impact=board?'기존 밴드 링크와 이 링크로 로그인한 임원의 운영이 중지됩니다. ':
+            p.memberId==='@board'?'이전 조회 링크가 만료됩니다. ':restore?p.name+' 님의 운영을 다시 허용할까요?':
+            action==='revoke'?p.name+' 님의 이 경기 운영을 중지합니다. ':p.name+' 님의 기존 개인 링크가 만료됩니다. ';
+          if(!confirm(restore?impact:impact+(action==='revoke'?'회수할까요?':'새 링크를 발급할까요?')))return;
         }
         const clipboard=board&&action==='invite'?bandClipboard():null;
         run(async current=>{
           output.replaceChildren();bandOutput.replaceChildren();clearTimeout(expiry);
           const gameId=game.gameId,memberId=p.memberId;
           const choice=shares.choice?{choice:shares.choice}:{};
-          const result=await client.call({action,gameId,memberId,revision:shares.revision,...(action==='invite'&&!board?choice:{})});
+          const result=await client.call({action,gameId,memberId,revision:shares.revision,...(action==='invite'?choice:{}),
+            ...(board&&action==='invite'?{nameLogin:login}:{}),...(restore?{restoreName:true}:{})});
           if(!current())return;
           const updated=await client.call({action:'access',gameId,...choice});
           if(!current())return;
-          const freshBox=showAccess(game,updated,action==='revoke'?'회수했습니다.':'',!board);
-          if(action==='invite'){
+          const freshBox=showAccess(game,updated,restore?'운영을 다시 허용했습니다.':action==='revoke'?'회수했습니다.':'',!board);
+          if(action==='invite'&&!restore){
             if(result.revision!==updated.revision){note('상태가 다시 변경됐습니다. 링크를 확인해 주세요.',true);return;}
             if(!result.token)throw Error('missing invite');
             const url=href(gameId,board,result.token);
             if(board){
-              if(!updated.boardEnabled||!(updated.boardExpiresAt>Date.now()))throw Error('expired');
+              if(!(updated.bandExpiresAt>Date.now())||updated.bandNames!==login)throw Error('expired');
               const target=new URL(url);
               target.searchParams.set('band','1');
-              await bandLink(freshBox.bandOutput,target.href,current,updated.boardExpiresAt,clipboard);
+              await bandLink(freshBox.bandOutput,target.href,current,updated.bandExpiresAt,clipboard);
             }else linkOptions(freshBox.output,p.name,url);
           }
         }).finally(()=>clipboard?.cancel());
       }
-      if(!p.revokeOnly)button(box,board?(p.enabled?'새 링크 발급':'밴드 링크 복사'):(p.enabled?'재발급':'링크 만들기'),
+      if(p.blocked&&!p.revokeOnly)button(box,'다시 허용',()=>change('invite',true),'accent');
+      else if(!p.revokeOnly&&!viaName)button(box,board?(p.enabled?'새 링크 발급':'밴드 링크 복사'):(p.enabled?'재발급':'개인 링크'),
         ()=>change('invite'),board&&!p.enabled?'primary grow':'accent');
-      if(p.enabled)button(box,'회수',()=>change('revoke'),'remove');
+      if(p.enabled||viaName)button(box,'회수',()=>change('revoke'),'remove');
     }
     const bandOutput=el(band,'div');
     if(shares.rosterMissing)el(staff,'p','연결한 명부를 찾을 수 없습니다. 명부 소유 계정을 확인하세요.');
