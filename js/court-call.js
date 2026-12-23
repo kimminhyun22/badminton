@@ -346,7 +346,7 @@
       const key=route?.voices||route?.lines?JSON.stringify([route.key,state.game]):'';
       if(key!==scope){forget();scope=key;}
       local=!!route?.local;
-      if(!key||manual||!visible()||document.hidden)return;
+      if(!key||manual||!visible()||document.hidden||local&&speechMode())return;
       if(!state.ready||state.ended){
         if(lineup||loading){forget();local=!!route?.local;}
         return;
@@ -632,7 +632,7 @@
     bar.append(note);
     let armed=null,ended=false,ready=false,paused=false,seen=false,playing='',game='',timer,linkedArm=false;
     let route;
-    const closeCtx=job=>{if(!job.shared)job.ctx.close().catch(()=>{});};
+    const closeCtx=job=>{if(!job.shared)job.ctx?.close().catch(()=>{});};
     function render(message=''){
       start.hidden=ended;start.style.display=ended?'none':'';
       start.disabled=!ready&&!playing;
@@ -660,6 +660,11 @@
     function arm(shared){
       let job;
       try{
+        if(!shared&&isLocal()&&speechMode()){
+          prepareSpeech();
+          armed={system:true,abort:new AbortController()};
+          render();schedule();return;
+        }
         // Reservation is silent and can last hours. Web Audio defaults to
         // ambient here. Only request a route at the scheduled start.
         const ctx=shared||new (window.AudioContext||window.webkitAudioContext)();
@@ -679,12 +684,12 @@
       }catch{cancel('종료 후 직접 재생해 주세요');}
     }
     function schedule(){
-      if(!armed?.buffer||timer||!ended||!ready||paused||!seen)return;
+      if(!(armed?.buffer||armed?.system)||timer||!ended||!ready||paused||!seen)return;
       timer=setTimeout(()=>{
         timer=null;
         if(!armed||!ready||!ended||paused||(!host.open&&!isLocal())||document.hidden)return cancel();
         const job=armed;armed=null;
-        if(job.ctx.state!=='running'){
+        if(!job.system&&job.ctx.state!=='running'){
           closeCtx(job);
           return render('종료 방송을 눌러 주세요');
         }
@@ -714,7 +719,7 @@
     window.addEventListener('pagehide',reset);
     render();
     return {
-      start,finish,finishLocal,cancel,reset,armed:()=>!!armed?.buffer,
+      start,finish,finishLocal,cancel,reset,armed:()=>!!(armed?.buffer||armed?.system),
       remoteArm:ctx=>armed?Promise.resolve():arm(ctx),
       bind:fn=>{route=fn;},
       setRemote(value){if(linkedArm!==value){linkedArm=value;render();}},
@@ -1246,7 +1251,8 @@
   const audioOptions=[
     ['playback','방송 우선','다른 앱의 음악을 멈춥니다. 방송 후 필요하면 제어센터에서 다시 재생하세요.'],
     ['transient-solo','잠시 멈춤','음악이 자동으로 재개되지 않을 수 있어요.'],
-    ['transient','함께 재생','무음 모드를 꺼 주세요. 종료 방송은 안내만 나와요.']
+    ['transient','함께 재생','무음 모드를 꺼 주세요. 종료 방송은 안내만 나와요.'],
+    ['system','기기 음성','음악을 틀고 시험해 보세요. 기기에 따라 음악이 멈출 수 있어요.']
   ];
   let savedAudio,routeUnavailable=false;
   function audioSession(){
@@ -1261,19 +1267,61 @@
     return nav?.standalone===true||!!(globalThis.window?.matchMedia?.('(display-mode: standalone)')?.matches&&
       (/iPad|iPhone|iPod/.test(nav?.userAgent)||(/Macintosh/.test(nav?.userAgent)&&nav?.maxTouchPoints>1)));
   }
+  // On some iPadOS versions speech has its own mixable audio session.
+  // Keep this opt-in. It cannot force an interrupted music player to resume.
+  function supportsSpeech(){
+    return installedApple()&&typeof window.speechSynthesis?.speak==='function'&&
+      typeof window.speechSynthesis.getVoices==='function'&&typeof window.SpeechSynthesisUtterance==='function';
+  }
+  function koreanVoice(synth){
+    const score=v=>(/유나|yuna/i.test(v.name)?4:0)+(/premium|고품질|enhanced|향상/i.test(v.name)?2:0)+(v.default?1:0);
+    return synth.getVoices().filter(v=>/^ko([-_]KR)?$/i.test(v.lang)&&v.localService)
+      .sort((a,b)=>score(b)-score(a))[0];
+  }
+  const speechMode=()=>audioMode()[0]==='system';
+  const spokenMessages={
+    testVoice:'안내 방송 시험 중. 방송이 끝나면, 음악이 들리는지 확인해 주세요.',
+    warmup:'잠시 후, 경기를 시작합니다. 난타와 연습 경기를 마무리해 주시기 바랍니다.',
+    finish:'진행 중인 경기를 마무리해 주시기 바랍니다.',
+    notice:'잠시 안내 말씀 드립니다. 회원 여러분은 중앙으로 모여 주시기 바랍니다.',
+    closing:'오늘 경기를 모두 마쳤습니다. 함께해 주신 여러분, 수고 많으셨습니다. 사용한 셔틀콕을 모아 주시고, 코트와 주변을 깨끗이 정리해 주시기 바랍니다.'
+  };
+  let speechStarted=false,nextSpeechAt=0;
+  function cancelSpeech(){
+    // A late WebKit cancellation can also end a new utterance submitted
+    // in the same turn. Delay only a restart inside this short window.
+    nextSpeechAt=Date.now()+180;
+    window.speechSynthesis?.cancel();
+  }
+  function prepareSpeech(){
+    // WebKit requires a gesture on the first speak. An automatic call has
+    // to wait for the server. Unlock once, with no names or audible media.
+    try{
+      const synth=window.speechSynthesis;
+      if(speechStarted||synth.speaking||synth.pending)return;
+      const voice=koreanVoice(synth);
+      if(!voice)return;
+      const silent=new window.SpeechSynthesisUtterance('');
+      silent.voice=voice;silent.volume=0;
+      synth.speak(silent);cancelSpeech();
+      speechStarted=true;
+    }catch{}
+  }
   function audioMode(){
     let value=savedAudio;
     try{value??=localStorage.getItem(musicPreferenceKey);}catch{}
-    if(installedApple()&&value!=='transient')value='playback';
+    if(value==='system'&&!supportsSpeech())value='playback';
+    if(installedApple()&&value!=='transient'&&value!=='system')value='playback';
     return audioOptions.find(([mode])=>mode===value)||audioOptions[0];
   }
-  function musicSettings(grid){
+  function musicSettings(grid,refresh){
     const row=document.createElement('label'),title=document.createElement('span');
     const select=document.createElement('select'),hint=document.createElement('small');
     row.className='pa-music';title.textContent='외부 음악';
     select.setAttribute('aria-label','방송 중 외부 음악');
     for(const [mode,name] of audioOptions){
       if(installedApple()&&mode==='transient-solo')continue;
+      if(mode==='system'&&!supportsSpeech())continue;
       const option=document.createElement('option');
       option.value=mode;option.textContent=name;select.append(option);
     }
@@ -1285,7 +1333,7 @@
     select.onchange=()=>{
       savedAudio=select.value;routeUnavailable=false;
       try{localStorage.setItem(musicPreferenceKey,savedAudio);savedAudio=undefined;}catch{}
-      render();
+      render();refresh();
     };
     render();row.append(title,select,hint);grid.append(row);
   }
@@ -1293,6 +1341,7 @@
     const session=audioSession();
     if(!session)return;
     const [mode]=audioMode();
+    if(mode==='system')return;
     try{
       const before=session.type;
       if(before===mode){routeUnavailable=false;return;}
@@ -1417,7 +1466,7 @@
         }
         if(!idle()||!j.unlocked)return;
         jobs.delete(j);clearTimeout(j.timeout);
-        if(j.ctx?.state!=='running'){
+        if(j.system!==speechMode()||!j.system&&j.ctx?.state!=='running'){
           try{j.ctx?.close().catch(()=>{});}catch{}
           report(j.court);continue;
         }
@@ -1428,11 +1477,12 @@
     function begin(old,id){
       if(!allowed()||!old?.id||!id||!old.court||!state.board.active.some(m=>m.id===old.id&&+m.court===+old.court))return;
       if([...jobs].some(j=>j.old===old.id))return;
-      const j={old:old.id,court:+old.court};
+      const j={old:old.id,court:+old.court,system:speechMode()};
       jobs.add(j);
       j.timeout=setTimeout(()=>{drop(j);wake();},18000);
       // Unlock inside the officer's gesture. Don't play before the receipt.
-      try{
+      if(j.system){prepareSpeech();j.unlocked=true;}
+      else try{
         j.ctx=openBroadcastContext();
         const done=()=>{j.unlocked=true;wake();};
         Promise.resolve(j.ctx.resume()).then(done,done);
@@ -1497,13 +1547,13 @@
       }
       music?.setDuck(false);
       if(!cancel&&!item.pa)preferred='';
-      if(cancel&&item.speaking&&!item.player)try{window.speechSynthesis?.cancel();}catch{}
+      if(cancel&&item.speaking&&!item.player)try{cancelSpeech();}catch{}
       releaseAudio(item);
       button.textContent=caption;
       button.setAttribute('aria-pressed','false');
       button.className='court-call';
       item.remote?.signal(item.error?'error':cancel?'stopped':'ended');
-      listener?.(item.error?(item.pa?item.error:'재생 실패 · 소리 설정을 확인하세요'):'');
+      listener?.(item.error?(item.pa||item.system?item.error:'재생 실패 · 소리 설정을 확인하세요'):'');
     }
     function begin(item){
       active=item;listener?.();
@@ -1512,17 +1562,79 @@
       button.disabled=false;
       button.setAttribute('aria-pressed','true');
       music?.setDuck(true);
+      if(item.system)return;
       item.mix=audioMode()[0]==='transient';
       if(item.mix)acquireMix(item);else requestAudio(item);
       // Use the same speech enhancement on the installed app's exclusive
       // route. Keep the media fallback if WebKit declines the category.
       item.enhance=item.mix||!!(installedApple()&&item.mode==='playback');
     }
+    // Use speech alone. Even a short Web Audio chime can take music focus.
+    function speakHere(kind,choice){
+      const synth=window.speechSynthesis;
+      const rows=choice?(choice.series||[choice]):[];
+      const children=rows.map(key);
+      if(document.hidden||!music.local()||!children.every(k=>available.has(k)))return;
+      const item={system:true,starting:true,automatic:kind==='automatic',
+        pa:choice?null:kind,children:choice?children:null};
+      begin(item);
+      const fail=()=>{
+        if(active!==item)return;
+        speechStarted=false;
+        item.error='기기 음성을 재생하지 못했어요. 한국어 음성을 확인하거나 방송 우선을 선택하세요.';
+        stop(item);
+      };
+      try{
+        const voice=koreanVoice(synth);
+        if(!voice)return fail();
+        const passes=choice?rows.map(c=>c.phrase):[spokenMessages[kind]];
+        const say=index=>{
+          if(active!==item)return;
+          if(document.hidden||!music.local()||!children.every(k=>available.has(k)))return stop(item);
+          if(!passes[index])return fail();
+          const u=new window.SpeechSynthesisUtterance(passes[index]);
+          u.lang='ko-KR';u.voice=voice;u.rate=.76;
+          item.starting=true;
+          item.speaking=true;
+          const failed=()=>fail();
+          item.startup=setTimeout(failed,6000);
+          u.onstart=()=>{
+            if(active!==item)return;
+            clearTimeout(item.startup);
+            item.starting=false;speechStarted=true;
+            if(choice){
+              item.court=whichCourt(rows[index]);
+              announced.add(children[index]);
+            }else pa.set(kind,'');
+            listener?.();
+          };
+          u.onerror=failed;
+          u.onend=()=>{
+            if(active!==item)return;
+            if(item.starting)return fail();
+            u.onstart=u.onend=u.onerror=null;
+            item.speaking=false;
+            if(index+1===passes.length)return stop(item,false);
+            item.pending=setTimeout(()=>{try{say(index+1);}catch{fail();}},1250);
+          };
+          synth.speak(u);
+        };
+        item.timer=setTimeout(fail,30000*Math.max(1,passes.length));
+        const gap=Math.min(180,nextSpeechAt-Date.now());
+        if(gap>0)item.pending=setTimeout(()=>{try{say(0);}catch{fail();}},gap);
+        else say(0);
+      }catch{fail();}
+    }
     function playPA(kind,job){
       // A manual play consumes this device's pending reservation, including
       // the final three-second delay. It never sends a game command.
       if(kind==='closing'){automatic.clear();if(!job)pa.cancel();}
       stop();
+      if(music.local()&&!job?.remote&&!job?.shared&&(job?.system||speechMode())){
+        job?.ctx?.close().catch(()=>{});
+        return speakHere(kind);
+      }
+      if(kind==='testVoice'||job?.system)return;
       const item={pa:kind,starting:!job,ctx:job?.shared?null:job?.ctx,remote:job?.remote},closing=kind==='closing';
       begin(item);
       pa.set(kind,item.starting?'방송 준비 중…':'');
@@ -1654,14 +1766,12 @@
         const voice=fallback?new window.SpeechSynthesisUtterance(passes[0]):{};
         voice.lang='ko-KR';voice.rate=.76;
         if(fallback&&synth.getVoices){
-          const local=synth.getVoices().filter(v=>/^ko([-_]KR)?$/i.test(v.lang)&&v.localService);
-          if(!local.length){
+          voice.voice=koreanVoice(synth)||null;
+          if(!voice.voice){
             remote?.signal('error');
             status.textContent='기기 한국어 음성을 확인하고 다시 눌러 주세요';
             return;
           }
-          const score=v=>(/유나|yuna/i.test(v.name)?4:0)+(/premium|고품질|enhanced|향상/i.test(v.name)?2:0)+(v.default?1:0);
-          voice.voice=local.sort((a,b)=>score(b)-score(a))[0];
         }
         if(sequential||coldCourt||automatic)item.court=whichCourt(firstTake);
         begin(item);
@@ -1809,6 +1919,7 @@
       if(active)return stop();
       if(!choice)return playPA(kind);
       if(!music.local())return;
+      if(speechMode())return speakHere(kind,choice);
       const lead=choice.series?.[0]||choice;
       const job={choice,lead,automatic:kind==='automatic'};
       music.prefer(lead);
@@ -1845,7 +1956,7 @@
       autoPlaying:()=>!!(active?.automatic||waiting?.automatic),
       status:()=>waiting?(whichCourt(waiting.lead)?whichCourt(waiting.lead)+'코트 준비 중…':'호명 준비 중…'):
         active?.starting?'방송 준비 중…':active?.court?active.court+'코트 '+(active.pendingCourt?'준비 중…':'호명 중'):active?'이 기기에서 재생 중':'',
-      ready:choice=>!!choice&&speechRows(choice).every(music.exact),
+      ready:choice=>!!choice&&(speechMode()||speechRows(choice).every(music.exact)),
       clear(){listener=null;localKey=null;stopDevice();pa.reset();music.forget();announced.clear();},
       update(c){
         if(localKey!==c.key){stopDevice();pa.reset();music.forget();announced.clear();localKey=c.key;}
@@ -1884,7 +1995,7 @@
         available=new Set(choices.map(key));
         if(state)remotePanel?.update(state);
         if(state){
-          if(music&&state.ready&&!state.ended&&state.broadcast?.lines&&!document.hidden&&!introBytes&&typeof fetch==='function')
+          if(music&&!(state.broadcast?.local&&speechMode())&&state.ready&&!state.ended&&state.broadcast?.lines&&!document.hidden&&!introBytes&&typeof fetch==='function')
             introBytes=readAudio('court-chime.wav').catch(()=>{introBytes=null;return null;});
           music?.prepare(state);remotePanel?.prepare();
         }
@@ -2045,7 +2156,7 @@
       const lead=primary?.series?.[0];
       const partial=lead&&here?(whichCourt(lead)+'코트'+(here.ready(lead)?'부터 바로 호명':' 준비 중')):'호명 준비 중';
       status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
-        here?('이 기기에서 재생'+(!primary?'':ready?' · 호명 준비 완료':' · '+partial)):
+        here&&speechMode()?'기기 음성 · 알림음 없이 한 번씩':here?('이 기기에서 재생'+(!primary?'':ready?' · 호명 준비 완료':' · '+partial)):
         !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const scope=callScope(primary,c.board);
@@ -2105,7 +2216,10 @@
         add(items,armed?'disarm':'arm',armed?'예약 취소':'종료 예약',
           symbol('M12 2a10 10 0 1 0 .1 0 M12 6v6l4 2'),armed?'종료 방송':'마지막 경기 후');
       }
-      if(showMusic)musicSettings(grid);
+      if(showMusic){
+        musicSettings(grid,()=>{if(sheet.open)sync();});
+        if(speechMode())add(grid,'testVoice','음악과 함께 시험','',null).className='pa-specific';
+      }
       if(here&&linked&&kakaoPlayer){
         const hint=document.createElement('small');hint.textContent=soundHint;grid.append(hint);
       }
