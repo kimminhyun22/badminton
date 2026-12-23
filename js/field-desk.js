@@ -30,24 +30,28 @@ function one(list,name){
   if(matches.length!==1)throw Error(name+(matches.length?' 동명이인이 있습니다. 기존 메뉴에서 선택하세요.':' 선수를 대상 명단에서 찾지 못했습니다.'));
   return matches[0];
 }
+function redrawChoices(next,num=0){
+  const choices=[];
+  next.forEach((q,i)=>{
+    const rank=i+1;
+    if(num&&num!==rank)return;
+    const id=String(q.queueId||q.id||'');
+    if(!id||q.reservationId||q.partnerReservationId||q.manualComposed||q.locked||q.fixed||q.pinned||
+      q.restPass||q.profileKeptLineup||q.notifiedAt||q.yieldedAt||q.pendingYield||q.expected)return;
+    const ids=[...(q.t1Ids||[]),...(q.t2Ids||[])];
+    if(q.t1Ids?.length!==2||q.t2Ids?.length!==2||new Set(ids).size!==4||
+       q.playerIds?.length!==4||!ids.every(p=>p&&q.playerIds.includes(p))||
+       next.filter(row=>String(row.queueId||row.id||'')===id).length!==1)return;
+    choices.push({rank,id,q});
+  });
+  return choices;
+}
 function plan(text,state,players,arrivals){
   if(!state||state.blocked)throw Error(state?.blocked||'운영진 권한과 운동 상태를 확인하세요.');
   const cmd=parse(text),{kind,names,num}=cmd;
   if(kind==='regenerate'){
     if(!state.actor.isClubOfficial)throw Error('대기 대진은 정식 클럽 임원만 다시 짤 수 있어요.');
-    const choices=[];
-    state.next.forEach((q,i)=>{
-      const rank=i+1;
-      if(num&&num!==rank)return;
-      const id=String(q.queueId||q.id||'');
-      if(!id||q.reservationId||q.partnerReservationId||q.manualComposed||q.locked||q.fixed||q.pinned||
-        q.restPass||q.profileKeptLineup||q.notifiedAt||q.yieldedAt||q.pendingYield||q.expected)return;
-      const ids=[...(q.t1Ids||[]),...(q.t2Ids||[])];
-      if(q.t1Ids?.length!==2||q.t2Ids?.length!==2||new Set(ids).size!==4||
-         q.playerIds?.length!==4||!ids.every(p=>p&&q.playerIds.includes(p))||
-         state.next.filter(row=>String(row.queueId||row.id||'')===id).length!==1)return;
-      choices.push({rank,id,q});
-    });
+    const choices=redrawChoices(state.next,num);
     if(num>state.next.length)throw Error('현재 대기 순위를 확인하세요.');
     if(!choices.length)throw Error('다시 짤 자동 대진이 없습니다. 예약·고정·보류된 경기는 유지합니다.');
     return {kind,actor:state.actor.id,choices};
@@ -103,7 +107,8 @@ function validDesk(base,id,game){
   return game?.gameId===id&&!!game.actor&&!!game.scope&&params.get('id')===id&&
     (!params.has('round')||params.get('round')===game.gameDate);
 }
-if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validDesk,scopedArrivals};return;}
+if(typeof module!=='undefined'){module.exports={plan,parse,ready,deskLink,validDesk,scopedArrivals,redrawChoices};return;}
+globalThis.officialRedrawChoices=redrawChoices;
 const el=id=>document.getElementById(id);
 const board=el('fieldBoard'),dialog=el('fieldDialog'),input=el('fieldInput');
 const announcer=globalThis.CourtCall?.create(el('fieldCall'),el('fieldStatus'));
@@ -224,8 +229,7 @@ function refresh(){
   announcer?.caption(CourtCall.callScope?.(first).label||'호명');
   el('fieldCall').disabled=!first&&!announcer?.playing();
   el('fieldBoardMic').disabled=busy||!!blocked;
-  const mic=el('fieldBoardMic');
-  if(mic.style)mic.style.display=live?'':'none';
+  el('fieldBoardMic').hidden=true;
   const [nowTitle,nextTitle]=board.querySelectorAll('h2');
   if(nowTitle)nowTitle.textContent=live?'지금 경기 중':state.blocked;
   if(nextTitle)nextTitle.hidden=!live;

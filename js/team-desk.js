@@ -271,6 +271,7 @@ const el=s=>document.getElementById('teamDesk'+s);
 const dialog=el(''),input=el('Input'),preview=el('Preview'),apply=el('Apply');
 const root=document.getElementById('content');
 if(!root||!dialog)return;
+let adjusting=false,selectedNames=null;
 let queued=null,owner='',snapshot=null,busy=false,rosterKey='',sourceRev=0;
 let linkedDesk=false,fromLink=false,follow=null,followReadyAt=0,attendanceWait=null;
 const changeBox=document.createElement('section');
@@ -337,13 +338,19 @@ function status(msg,error=false){
   if(error)el('Status').scrollIntoView?.({block:'nearest'});
 }
 function clear(msg=''){
-  snapshot=null;choiceStamp=null;selectedBooking=null;
+  snapshot=null;choiceStamp=null;selectedBooking=null;selectedNames=null;
   preview.hidden=apply.hidden=true;
   el('Expand').hidden=false;
   preview.textContent='';
   status(msg,!!msg);
 }
 function reset(){
+  if(adjusting){
+    adjusting=false;
+    el('Bookings').replaceChildren();
+    el('Coverage').hidden=el('Bookings').hidden=true;
+    dialog.classList.remove('adjusting');
+  }
   attendanceWait?.(true);
   voice?.forget();
   voice?.cancel();
@@ -562,6 +569,13 @@ function build(compact=false){
   // from the address bar. Only an explicit in-app control starts a fresh action.
   voice?.checkInput();
   let line=input.value.trim(),rev=sourceRev;
+  if(selectedNames){
+    const plan=reserve.plan(d,selectedNames);
+    plan.command.desk={start:op.start,rev};
+    const conflict=guard.check(d,plan.command);
+    if(conflict)bad(conflict);
+    return {owner,line,entered:input.value,plan};
+  }
   if(selectedBooking){
     const row=reserve.cancellations(d).find(x=>x.num===selectedBooking.num);
     if(fromLink||!row||JSON.stringify(row)!==JSON.stringify(selectedBooking)||
@@ -710,14 +724,14 @@ window.teamDeskRegistration={level:entryLevel,after(cmd,actorKey){
   if(!op||busy||dialog.open||document.hidden||!el('Open')||actorKey!==_teamSwapKey(op.d,[]))return false;
   const goal=entryGoal(op.d);
   if(!goal)return false;
-  open(op);
+  open(op,null,true);
   input.blur();
   followRegistration(cmd,goal);
   refresh();
   return true;
 }};
 
-function review(manual=false,booking=null,requestedPair=null,compact=false){
+function review(manual=false,booking=null,requestedPair=null,compact=false,names=null){
   if(busy)return;
   if(voice?.listening()){voice.reveal();return;}
   if(manual)input.blur();
@@ -730,6 +744,7 @@ function review(manual=false,booking=null,requestedPair=null,compact=false){
   if(manual&&timed){clockEvent('start');clockEvent('submitted');}
   clear();
   if(booking)selectedBooking=booking;
+  if(names)selectedNames=names;
   if(manual&&!fromLink){
     const op=operator();
     if(!op||op.id!==owner)return;
@@ -779,7 +794,7 @@ function review(manual=false,booking=null,requestedPair=null,compact=false){
     snapshot=build(compact);
     const p=snapshot.plan;
     const automatic=requestedPair&&p.command.type==='team-official-reserve';
-    if(!selectedBooking&&!fromLink&&!/^https?:/i.test(snapshot.entered.trim())){
+    if(!selectedBooking&&!selectedNames&&!fromLink&&!/^https?:/i.test(snapshot.entered.trim())){
       const cmd=parse(snapshot.line);
       if(cmd.kind==='sub')voice?.remember('swap',[p.command.outName,p.command.inName],cmd.num);
       else if(cmd.kind==='late'){
@@ -833,6 +848,66 @@ function review(manual=false,booking=null,requestedPair=null,compact=false){
   }
 }
 // The shared exclusion flag is reversible. No replacements are implied by it.
+// Use roster identities directly. All changes still go through the guarded preview.
+function bookingControls(op,stamp){
+  const box=el('Bookings');
+  box.replaceChildren();
+  box.hidden=true;
+  if(!reserve||!op.d.currentRound||op.d.expansionSupport!==1)return;
+  const make=(parent,tag,text)=>{
+    const node=document.createElement(tag);
+    if(text)node.textContent=text;
+    if(tag==='button')node.type='button';
+    parent.append(node);
+    return node;
+  };
+  function choose(fn){
+    const live=operator();
+    if(busy||!dialog.open||!adjusting)return;
+    if(!live||owner!==live.id||stamp!==rosterKey||guard.revision(live.d)!==revision)
+      return clear('대진이 변경되었습니다. 다시 확인하세요.');
+    follow=null;
+    voice?.cancel();
+    sourceRev=revision;
+    clear();
+    try{fn(live);}catch(e){status(e.message,true);}
+    (preview.hidden?el('Status'):preview).scrollIntoView({block:'nearest'});
+  }
+  const revision=guard.revision(op.d);
+  const book=make(box,'details');
+  make(book,'summary','추가 경기 예약');
+  make(book,'p','같은 팀 두 명을 고르면 상대를 추천합니다. 네 명을 모두 지정해도 됩니다.');
+  const fields=[];
+  for(const side of ['blue','red']){
+    const team=side==='blue'?'청팀':'홍팀';
+    const names=(op.d.members?.[side]||[]).filter(p=>!p.registrationCancelled)
+      .map(p=>p.n||p.name).filter(n=>n&&!_lateOn(n)).sort((a,b)=>a.localeCompare(b,'ko'));
+    const group=make(book,'div');
+    make(group,'strong',team);
+    for(let i=1;i<=2;i++){
+      const pick=make(group,'select');
+      pick.setAttribute('aria-label',team+' 선수 '+i);
+      make(pick,'option','선수 '+i).value='';
+      names.forEach(n=>make(pick,'option',n).value=n);
+      pick.onchange=()=>{if(!busy)clear();};
+      fields.push(pick);
+    }
+  }
+  make(book,'button','예약 대진 확인').onclick=()=>choose(live=>{
+    const names=fields.map(x=>x.value).filter(Boolean);
+    if(names.length===2)return teamAction({action:'partner',names},live);
+    if(names.length!==4)bad('같은 팀 두 명 또는 양 팀 두 명씩 선택하세요.');
+    input.value='경기 예약';
+    review(false,null,null,false,names);
+  });
+  for(const row of reserve.cancellations(op.d)){
+    make(box,'button',row.label+' 예약 취소').onclick=()=>choose(()=>{
+      input.value='예약 취소';
+      review(false,row);
+    });
+  }
+  box.hidden=false;
+}
 function showChanges(op){
   const matches=op.d.matches||[];
   const list=changes(op.people,matches,_lateOn);
@@ -854,9 +929,16 @@ function showChanges(op){
     el('Short').textContent=shortage.short.map(x=>x.n+' '+x.games.length+'/'+shortage.goal+'회').join(' · ');
     el('Expand').textContent='전원 '+shortage.goal+'게임 맞추기';
   }
-  const stamp=JSON.stringify([op.id,op.people,matches,list,op.d.currentRound]);
+  const stamp=JSON.stringify([op.id,op.people,matches,list,op.d.currentRound,guard.revision(op.d)]);
   if(stamp===rosterKey)return;
   rosterKey=stamp;
+  if(adjusting){
+    const tip=el('Coverage');
+    tip.hidden=!!deficit;
+    tip.textContent=list.length?'제외된 선수의 남은 자리를 확인하세요.':
+      shortage?'전원 '+shortage.goal+'게임 이상 배정':'조정할 출전 정보가 없습니다.';
+    bookingControls(op,stamp);
+  }
   changeBox.replaceChildren();
   changeBox.hidden=!list.length;
   if(!list.length)return;
@@ -942,11 +1024,18 @@ const voice=window.VoiceDesk?.mount({
   reset(){clear();follow=null;fromLink=false;sourceRev=guard.revision(operator().d);},
   review
 });
-function open(op,draft){
+window.openTeamAdjustment=()=>{
+  const op=operator();
+  if(op&&!document.hidden&&!dialog.open)open(op,null,true);
+};
+function open(op,draft,adjust=false){
   if(busy||!op)return;
   trace=null;
   reset();
   owner=op.id;
+  adjusting=adjust;
+  if(adjust)dialog.classList.add('adjusting');
+  el('Title').textContent=adjust?'대진 조정':'팀전 AI 지시';
   el('Owner').textContent=op.v.n+' · '+(op.d.title||'청홍전')+' · '+liveId;
   if(!dialog.open)dialog.showModal();
   dialog.scrollTop=0;
@@ -954,6 +1043,7 @@ function open(op,draft){
   linkedDesk=!!draft;
   if(!draft){
     sourceRev=guard.revision(op.d);
+    if(adjust)return;
     input.placeholder='예) 마루 가람 예약 · 하루 여 B 추가';
     if(voice)voice.setWriting(true,true);
     else {dialog.querySelector('[data-voice-editor]').hidden=false;input.focus();}
@@ -1084,6 +1174,7 @@ function refresh(){
     b.type='button';
     b.setAttribute('aria-haspopup','dialog');
     b.id='teamDeskOpen';
+    b.hidden=entry.hidden=true;
     b.setAttribute('aria-label','AI 지시');
     b.setAttribute('aria-controls','teamDesk');
     b.innerHTML='<svg class="desk-symbol" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8ZM19 2v6m-3-3h6"/></svg><strong>AI 지시<small hidden></small></strong>';
@@ -1126,7 +1217,7 @@ function refresh(){
         const headline=n+' 등록 완료 · 대진 변경안\n';
         if(snapshot.plan.switchLabel&&preview.prepend)preview.prepend(headline);
         else preview.textContent=headline+preview.textContent;
-        status('다른 선수를 더 등록하려면 아래에 입력하세요.');
+        status('더 추가하려면 닫고 선수 추가를 누르세요.');
       }else status(n+' 등록 완료 · 대진 미적용\n'+el('Status').textContent,true);
     }
   }
@@ -1190,6 +1281,7 @@ apply.onclick=async()=>{
     t.command=cmd;
   }
   const controls=[input,el('Locks'),el('Expand'),el('Review'),apply,el('Close'),...changeBox.querySelectorAll('button,select:not(:disabled)')];
+  if(adjusting)controls.push(...el('Bookings').querySelectorAll('button,select'));
   busy=true;
   controls.forEach(b=>b.disabled=true);
 

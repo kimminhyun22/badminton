@@ -1207,13 +1207,13 @@ function buildTeamOfficialOverview(d,hasMvp=false){
     <div class="team-official-overview-list">${detailMembers.length?detailMembers.map(player=>`<span class="team-official-overview-player"><b>${esc(player.n)}</b><small>${esc(_teamOfficialOverviewMemberMeta(player,data,d,selected.key))}</small></span>`).join(''):'<span class="team-official-overview-player"><b>해당 선수 없음</b></span>'}</div>
   </div>`:'';
   return `<section class="team-official-overview" aria-label="팀전 운영 현황">
+    ${_officialJumpHtml(d)}
     <div class="team-official-overview-head"><div><b>운영 현황</b><span>${esc(_viewerRoleText(viewer))}</span></div>
       ${hasMvp?`<button type="button" class="team-mvp-link" onclick="jumpToLiveSection('mvp')"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a5 5 0 0 0 5 5m11-6h4v1a5 5 0 0 1-5 5m-5 3v6m-4 1h8"/></svg>MVP</button>`:''}
     </div>
     <div class="team-official-overview-grid">${cards.map(card=>`<button type="button" class="team-official-overview-stat ${card.cls||''} ${_teamOfficialOverviewFilter===card.key?'active':''}" onclick="setTeamOfficialOverviewFilter('${card.key}')" aria-pressed="${_teamOfficialOverviewFilter===card.key?'true':'false'}" aria-label="${card.label} ${card.value}명 명단 보기"><b>${card.value}</b><span>${card.label}</span></button>`).join('')}</div>
     ${_officialPaceHtml(d)}
     ${_resultAlertHtml(d)}
-    ${_officialJumpHtml(d)}
     ${detail}
     ${/* 확인해야 할 사람(대체가 필요한 자리)은 **운영 기록 바로 위**에 둡니다
          — 운영자 2026-08-12. 위쪽은 숫자와 바로가기로 훑는 자리고, 아래쪽이
@@ -1351,6 +1351,8 @@ function _officialJumpHtml(d){
   }
   tool('roster',roster,'제외·복귀','M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0m12-3a4 4 0 0 1 0 7m1 3a6 6 0 0 1 4 6',
     'jumpToLiveSection(\'roster\')');
+  if(live)tool('adjust','대진 조정','출전 수·예약','M3 6h5m4 0h9M3 18h9m4 0h5M8 3v6m8 6v6M3 12h2m4 0h12M5 9v6',
+    'openTeamAdjustment()','aria-haspopup="dialog"');
   tool('bracket','전체 대진표','라운드별 보기','M3 4h18v16H3zM3 9h18M3 14h18M9 9v11',
     'jumpToLiveSection(\'bracket\')');
   // 「승패·미실시」 칸은 없앴습니다 — 승패는 이제 **경기 카드에서 바로** 누르고,

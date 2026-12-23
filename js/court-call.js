@@ -1417,13 +1417,14 @@
   const soundHint='소리가 안 나면 미디어 음량 확인 · 카톡 ⋯ → 기본 브라우저로 열기';
   // Only the tab which submitted the finish can create a ticket. A snapshot,
   // reconnect or a second phone observing the same match never starts audio.
-  function handoffQueue({idle,play,played,cancelCurrent,report}){
+  function handoffQueue({idle,play,played,cancelCurrent,report,changed}){
     let state,enabled=true,scope,scheduled=false;
     const jobs=new Set();
     const allowed=()=>enabled&&state?.autoScope&&state.ready&&!state.ended&&!state.sample&&
       state.board?.operationStarted&&!state.board.paused&&!document.hidden;
     function drop(j){
       if(!jobs.delete(j))return;
+      changed?.();
       clearTimeout(j.timeout);
       if(j.ctx&&j.ctx.state!=='closed')try{j.ctx.close().catch(()=>{});}catch{}
     }
@@ -1473,7 +1474,7 @@
           drop(j);continue;
         }
         if(!idle()||!j.unlocked)return;
-        jobs.delete(j);clearTimeout(j.timeout);
+        jobs.delete(j);clearTimeout(j.timeout);changed?.();
         if(!padAudio&&(j.system!==speechMode()||!j.system&&j.ctx?.state!=='running')){
           try{j.ctx?.close().catch(()=>{});}catch{}
           report(j.court);continue;
@@ -1486,7 +1487,7 @@
       if(!allowed()||!old?.id||!id||!old.court||!state.board.active.some(m=>m.id===old.id&&+m.court===+old.court))return;
       if([...jobs].some(j=>j.old===old.id))return;
       const j={old:old.id,court:+old.court,system:speechMode()};
-      jobs.add(j);
+      jobs.add(j);changed?.();
       j.timeout=setTimeout(()=>{drop(j);wake();},18000);
       // Unlock inside the officer's gesture. Don't play before the receipt.
       if(padAudio)j.unlocked=true;
@@ -1512,7 +1513,7 @@
     function manual(choice){
       for(const row of choice?.series||[choice])if(row)for(const j of jobs)if(whichCourt(row)===j.court)drop(j);
     }
-    return {begin,manual,clear,wake,update,switchMode,enabled:()=>enabled};
+    return {begin,manual,clear,wake,update,switchMode,enabled:()=>enabled,pending:()=>jobs.size>0};
   }
   // iPadOS may report a desktop user agent. A wide screen alone is not an iPad.
   function isIPad(){
@@ -1531,6 +1532,7 @@
     const music=background(button,status,changed);
     const announced=new Set();
     const automatic=handoffQueue({
+      changed:()=>listener?.(),
       idle:()=>!active&&!waiting,played:choice=>announced.has(key(choice)),
       play:(choice,ctx)=>devicePlay('automatic',choice,ctx),
       cancelCurrent:()=>{if(active?.automatic||waiting?.automatic)stopDevice();},
@@ -2153,28 +2155,31 @@
     dock.className='pa-main';dock.hidden=true;
     const symbol=path=>'<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
     const sound=symbol('M3 9h4l5-5v16l-5-5H3z M16 8q4 4 0 8 M19 5q7 7 0 14');
-    dock.innerHTML='<button type="button" class="pa-main-open" aria-haspopup="dialog">'+
-      symbol('M2 9v6h5l12 5V4L7 9H2 M7 9v6 M4 15l2 6h3l-2-6 M22 10v4')+'방송</button>'+
+    dock.innerHTML='<button type="button" class="pa-main-open" aria-haspopup="dialog">'+sound+'호명</button>'+
+      '<button type="button" class="pa-main-announce" aria-haspopup="dialog">'+
+      symbol('M2 9v6h5l12 5V4L7 9H2 M7 9v6 M4 15l2 6h3l-2-6 M22 10v4')+'안내방송</button>'+
+      '<button type="button" class="pa-main-stop" disabled>'+symbol('M5 5h14v14H5z')+'중지</button>'+
       '<div class="pa-main-now" hidden>'+symbol('M3 10v4 M8 5v14 M13 2v20 M18 7v10 M22 11v2')+
-      '<div role="status"><strong></strong><small></small></div><button type="button" class="pa-main-stop">■ 중지</button></div>';
-    sheet.className='pa-main-sheet';sheet.setAttribute('aria-label','방송');
-    sheet.innerHTML='<header><div><strong>방송</strong><small role="status"></small></div>'+
+      '<div role="status"><strong></strong><small></small></div></div>';
+    sheet.className='pa-main-sheet';
+    sheet.innerHTML='<header><div><strong>호명</strong><small role="status"></small></div>'+
       '<button type="button" aria-label="닫기" data-pa="close">×</button></header>'+
       '<div class="pa-choices"></div><p role="alert"></p>';
     document.body.append(dock,sheet);
-    const open=dock.firstElementChild,now=dock.lastElementChild,stop=now.querySelector('button');
+    const open=dock.firstElementChild,now=dock.lastElementChild;
+    const announce=dock.querySelector('.pa-main-announce'),stop=dock.querySelector('.pa-main-stop');
     const status=sheet.querySelector('small'),note=sheet.querySelector('p'),grid=sheet.querySelector('.pa-choices');
     let key,menuKey,target,job,timer,epoch=0,checking=false,sending=false,stopWanted=false;
-    let device,localTitle='',retryTimer;
+    let device,localTitle='',retryTimer,mode='call';
     // One controller per page. Board and main share the same audio store,
     // so opening the board does not introduce a second request or player.
     function deviceState(message){
       const c=current();
       if(!c?.local||c.local!==device)return;
-      const playing=device.status();
-      if(playing){
+      const playing=device.status(),pending=!playing&&device.automatic?.pending?.();
+      if(playing||pending){
         if(sheet.open)sheet.close();
-        bar(device.autoPlaying?.()?'자동 호명':localTitle||'방송',playing);
+        bar(pending||device.autoPlaying?.()?'자동 호명':localTitle||'방송',playing||'새 경기 확인 중…');
       }else{
         localTitle='';bar();
         if(message){
@@ -2254,27 +2259,31 @@
     }
     function bar(label,detail){
       const show=!!label;
-      dock.classList.toggle('active',show);now.hidden=!show;open.hidden=show;
+      dock.classList.toggle('active',show);now.hidden=!show;
+      open.disabled=announce.disabled=show;
       now.querySelector('strong').textContent=label||'';
       now.querySelector('small').textContent=detail||'';
-      stop.disabled=stopWanted||!!job?.stopping;
+      stop.disabled=!show||stopWanted||!!job?.stopping;
     }
     function menu(c){
       const linked=!!(c.local||target?.state==='connected')&&c.ready;
       const here=c.local,armed=here?here.armed():target?.armed;
-      const opening=here&&c.opening,primary=opening||c.choice;
+      const calls=mode==='call',opening=calls&&here&&c.opening,primary=calls&&(opening||c.choice);
       const ready=here?.ready(primary);
       const lead=primary?.series?.[0];
       const partial=lead&&here?(whichCourt(lead)+'코트'+(here.ready(lead)?'부터 바로 호명':' 준비 중')):'호명 준비 중';
       status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
         here&&padAudio?'3번 성우 · 방송 중 음악 낮춤':here&&speechMode()?'기기 음성 · 알림음 없이 한 번씩':here?('이 기기에서 재생'+(!primary?'':ready?' · 호명 준비 완료':' · '+partial)):
-        !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
+        !target?'스피커 확인 중…':linked?((calls&&progress(target,c))||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const scope=callScope(primary,c.board);
       const showMusic=!!(!padAudio&&here&&linked&&!c.sample&&(audioSession()||installedApple()));
-      const stamp=JSON.stringify([showMusic&&audioMode()[0],routeUnavailable,!!linked,!!armed,!!c.ended,scope.label,cueKey(opening),cueKey(c.choice),c.courts.map(x=>[cueKey(x),recent(x.m.autoHandoffAt)])]);
+      const stamp=JSON.stringify([mode,showMusic&&audioMode()[0],routeUnavailable,!!linked,!!armed,!!c.ended,scope.label,cueKey(opening),cueKey(c.choice),c.courts.map(x=>[cueKey(x),recent(x.m.autoHandoffAt)])]);
       if(stamp===menuKey)return;
       menuKey=stamp;
+      const label=calls?'호명':'안내방송';
+      sheet.dataset.menu=mode;sheet.setAttribute('aria-label',label);
+      sheet.querySelector('header strong').textContent=label;
       grid.replaceChildren();
       const add=(parent,kind,title,icon,sub,choice,display=title)=>{
         const b=document.createElement('button'),text=document.createElement('span');
@@ -2283,10 +2292,16 @@
         if(display!==title)b.setAttribute('aria-label',sub&&!title.includes(sub)?title+' · '+sub:title);
         if(sub){const s=document.createElement('small');s.textContent=sub;text.append(s);}
         b.append(text);parent.append(b);
-        b.onclick=()=>here?playHere(kind,title,choice):send(kind,title,choice);
+        b.onclick=()=>{
+          if(stamp!==menuKey||!sheet.open||b.disabled)return;
+          return here?playHere(kind,title,choice):send(kind,title,choice);
+        };
         return b;
       };
-      if(!c.ended){
+      if(calls){
+        if(c.ended){
+          const info=document.createElement('small');info.textContent='종료된 경기입니다';grid.append(info);return;
+        }
         const rows=primary?.series||(primary?[primary]:[]);
         const single=rows.length===1&&rows[0];
         const groupKind=opening?'opening':'call';
@@ -2315,8 +2330,8 @@
         }else if(!rows.length&&!byCourt.size){
           const info=document.createElement('small');info.textContent='호명할 경기가 없습니다';grid.append(info);
         }
+        return;
       }
-      const heading=document.createElement('h3');heading.textContent='안내방송';grid.append(heading);
       const items=document.createElement('div');items.className='pa-notices';grid.append(items);
       if(!c.ended)add(items,'warmup','시작 예고',symbol('M2 17h20 M5 21h14 M7 17a5 5 0 0 1 10 0 M12 3v4 M4 7l2 2 M20 7l-2 2 M1 13h2 M21 13h2'),'연습 마무리');
       add(items,'notice','전체 공지',symbol('M11 5a4 4 0 1 0 .1 7.9A4 4 0 0 0 11 5 M2 21q0-7 8-7t8 7 M17 5q6 3 1 7 M20 15q3 2 3 6'),'중앙으로 모이기');
@@ -2472,8 +2487,17 @@
       const changed=sheet.open&&before!==menuKey&&target?.readyKeys&&c.choice&&!instant(target,c.choice);
       if(active()&&(!target||changed)&&!checking&&!sending)schedule(0);
     }
-    open.onclick=()=>{reset();show();if(device)sync();else check();};
-    stop.onclick=()=>{if(!device)return halt();invalidate();device.stop();deviceState();};
+    function openMenu(next){
+      if(dock.hidden||open.disabled||job||sending)return;
+      mode=next;reset();show();if(device)sync();else check();
+    }
+    open.onclick=()=>openMenu('call');
+    announce.onclick=()=>openMenu('announce');
+    stop.onclick=()=>{
+      if(stop.disabled)return;
+      if(!device)return halt();
+      invalidate();device.stop();deviceState();
+    };
     sheet.querySelector('[data-pa=close]').onclick=()=>sheet.close();
     sheet.onclose=()=>{if(device)return;if(!job&&!sheet.open&&!sending)invalidate();};
     window.addEventListener('pagehide',()=>{

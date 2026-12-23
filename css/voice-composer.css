@@ -249,21 +249,20 @@
   }
 }
 
-/* One keyboard entry per operator surface, inside its original permission gate.
-   A modal board lives in the top layer and must carry its own fixed control. */
+/* Reserve bottom space only for the iPad broadcast controls. */
 @media screen {
   body.km-member-page {
     --dock-edge:max(12px,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
     --dock-base:calc(10px + env(safe-area-inset-bottom,0px));
     --dock-space:calc(74px + env(safe-area-inset-bottom,0px));
   }
-  html:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand) {
+  html:has(.pa-main:not([hidden])) {
     scroll-padding-bottom:calc(78px + env(safe-area-inset-bottom,0px));
   }
-  body.km-member-page:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand) {
+  body.km-member-page:has(.pa-main:not([hidden])) {
     padding-bottom:var(--dock-space)!important;
   }
-  body.km-member-page:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand)::after,
+  body.km-member-page:has(.pa-main:not([hidden]))::after,
   body #fieldBoard[open]::after,body #clubPublicBoard[open]:has(.cb-voice)::after {
     content:"";
     position:fixed;
@@ -483,7 +482,7 @@
     position:fixed;bottom:var(--dock-base);right:var(--pa-edge);width:var(--pa-width);
     z-index:65;--pa-height:52px;
   }
-  body .pa-main.active,body:not(:has(#teamDeskOpen,#officialQuickMenu:not([hidden]) #fieldCommand)) .pa-main {
+  body .pa-main:not([hidden]) {
     width:calc(100% - 2 * var(--pa-edge));
   }
   body .pa-main[hidden],body .pa-main [hidden]{display:none!important}
@@ -589,4 +588,58 @@
   #teamSubstitutePanel .player-pick em {
     position:absolute; top:12px; right:14px; font:700 15px/1.35 var(--field-font);color:#9b4202;
   }
+}
+
+/* Field operations use direct actions. Retain the legacy link handler only. */
+body #teamDeskEntry,body #teamDeskOpen,body #officialQuickMenu [hidden],body #fieldCommand,
+body #fieldBoardMic,body #clubPublicBoard .cb-voice {display:none!important}
+body #teamDesk.adjusting {--desk-cap:min(720px,82dvh);--desk-width:min(560px,96vw)}
+body #teamDesk.adjusting :is(.desk-help,.voice-area,#teamWriting,.desk-live,.desk-info) {display:none!important}
+body #teamDesk.adjusting #teamDeskCoverage {font-size:17px;font-weight:650;color:#303035;margin:6px 0}
+body #teamDeskBookings {margin-top:12px}
+body #teamDeskBookings details {border-top:1px solid #dddde4}
+body #teamDeskBookings summary {cursor:pointer;padding:14px 0;font-size:18px;font-weight:750}
+body #teamDeskBookings p {font-size:15px;color:#53535b;line-height:1.45;margin:0 0 12px;word-break:keep-all}
+body #teamDeskBookings details>div {display:grid;grid-template-columns:auto 1fr 1fr;align-items:center;gap:8px;margin:6px 0}
+body #teamDeskBookings strong {color:#195db4}
+body #teamDeskBookings div+div strong {color:#b52b35}
+body #teamDeskBookings :is(button,select) {width:100%;min-width:0;min-height:46px;font:600 16px/1.4 var(--field-font);border:1px solid #d4d4dd;border-radius:12px;color:#17171c;background:#fff;padding:7px}
+body #teamDeskBookings button {margin-top:8px;background:#fff5eb;border-color:#ff913b}
+body #teamDeskBookings>button {background:#fff;border-color:#d4d4dd;color:#982f29}
+@media screen {
+  body.km-member-page .pa-main:not([hidden]) {
+    display:grid;align-items:stretch;grid-template-columns:1fr 1.25fr .85fr;gap:8px;
+    width:min(660px,calc(100% - 2 * var(--dock-edge)));left:0;right:0;margin-inline:auto;
+  }
+  body.km-member-page .pa-main>button {
+    width:100%;min-width:0;min-height:54px;border-radius:16px;margin:0;
+    font-size:clamp(16px,2.5vw,21px);font-weight:720;gap:7px;box-shadow:none;
+  }
+  body.km-member-page .pa-main>button:disabled {background:#ededf1;border:1px solid #dddde4;color:#73747a;cursor:default}
+  body.km-member-page .pa-main .pa-main-now:not([hidden]) {
+    position:absolute;bottom:calc(100% + 9px);left:0;right:0;background:#202025;
+    padding:10px 14px;border-radius:14px;box-shadow:0 4px 16px #0002;pointer-events:none;
+  }
+  body.km-member-page #officialQuickMenu:not([hidden]),body.km-member-page .team-official-jump.team-quick {
+    display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px;
+  }
+  body.km-member-page #officialQuickMenu button[data-official-tool],body.km-member-page .team-quick button[data-team-tool] {
+    justify-content:center;align-items:center;min-width:0;gap:6px;min-height:54px;
+    border-radius:13px;padding:5px 2px;word-break:keep-all;
+  }
+  body.km-member-page #officialQuickMenu button[data-official-tool] small,body.km-member-page .team-quick button small {display:none}
+  body.km-member-page #officialQuickMenu button[data-official-tool] b,body.km-member-page .team-quick button b {font-size:clamp(16px,2.1vw,19px)}
+}
+@media screen and (max-width:749px) {
+  body.km-member-page #officialQuickMenu:not([hidden]),body.km-member-page .team-official-jump.team-quick {
+    display:flex;flex-wrap:wrap;
+  }
+  body.km-member-page #officialQuickMenu button[data-official-tool],body.km-member-page .team-quick button[data-team-tool] {
+    flex:1 0 30%;flex-direction:column;gap:4px;min-height:65px;text-align:center;
+  }
+  body.km-member-page :is(#officialQuickMenu .official-quick-icon,.team-quick .field-icon) {padding:3px;width:23px;height:23px}
+  body.km-member-page .pa-main>button {gap:4px;padding-inline:2px}
+}
+@media screen and (max-width:420px) {
+  body.km-member-page .pa-main>button svg {display:none}
 }
