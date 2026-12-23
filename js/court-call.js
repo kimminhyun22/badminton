@@ -632,11 +632,11 @@
       start.textContent=playing==='warmup'?'■ 예고 중지':'▶ 시작 예고';
       finish.disabled=!ready&&!armed&&!playing;
       finish.textContent=playing==='closing'?'■ 종료 방송 중지':armed||linkedArm?
-        (timer?'자동 방송 취소':'종료 방송 예약 취소'):ended?'▶ 정리 안내 + 음악':'종료 방송 예약';
+        (timer?'자동 방송 취소':'종료 방송 예약 취소'):ended?'▶ 종료 방송':'종료 방송 예약';
       finish.setAttribute('aria-pressed',String(!!armed||linkedArm||playing==='closing'));
       finish.style.backgroundColor=armed||linkedArm?'#633716':'#29292e';
       note.textContent=message||(timer?'잠시 후 정리 방송':armed&&ended&&paused?'일시 정지 중 · 종료 방송 대기':armed?
-        '마지막 경기 후 이 기기에서 정리 안내와 음악을 재생합니다.':'');
+        '마지막 경기 후 이 기기에서 종료 방송을 재생합니다.':'');
       note.hidden=!note.textContent;
     }
     function cancel(message=''){
@@ -653,6 +653,8 @@
     function arm(shared){
       let job;
       try{
+        // Reservation is silent and can last hours. Web Audio defaults to
+        // ambient here. Only request a route at the scheduled start.
         const ctx=shared||new (window.AudioContext||window.webkitAudioContext)();
         job=armed={ctx,shared:!!shared,abort:new AbortController()};
         job.timeout=setTimeout(()=>{
@@ -677,7 +679,7 @@
         const job=armed;armed=null;
         if(job.ctx.state!=='running'){
           closeCtx(job);
-          return render('정리 안내 + 음악을 눌러 주세요');
+          return render('종료 방송을 눌러 주세요');
         }
         play('closing',job);
       },3000);
@@ -914,7 +916,7 @@
         if(choice&&!linked&&!controls.active()&&route.lines){
           // On iOS, unlock during the user's tap, before the first network await.
           try{
-            unlocked=new (window.AudioContext||window.webkitAudioContext)();
+            unlocked=openBroadcastContext();
             unlocked.resume().catch(()=>{});
           }catch{}
         }
@@ -966,7 +968,7 @@
       const g=generation,u={device:nonce(),seq:0,direct:true,gameId:route.operatorGame,send:route.send};
       clearTimeout(lastTip);checking=null;opening=u;picker();hint('');
       try{
-        u.ctx=new (window.AudioContext||window.webkitAudioContext)();
+        u.ctx=openBroadcastContext();
         await u.ctx.resume();
         if(!validOpen(u,g)||u.ctx.state!=='running')throw Error('audio');
         const result=await u.send({action:'activate',device:u.device});
@@ -1095,7 +1097,7 @@
       const g=generation,u={device:nonce(),seq:0,request:route.request};
       connect.disabled=true;opening=u;picker();
       try{
-        u.ctx=new (window.AudioContext||window.webkitAudioContext)();
+        u.ctx=openBroadcastContext();
         const [gameId]=await Promise.all([route.receive(),u.ctx.resume()]);
         if(!validOpen(u,g)||u.ctx.state!=='running')throw Error('closed');
         u.gameId=gameId;
@@ -1234,8 +1236,8 @@
   const musicPreferenceKey='km.broadcast.music.v1';
   const audioOptions=[
     ['playback','방송 우선',''],
-    ['transient-solo','잠시 멈춤','방송 후 음악 재개를 요청해요. 재개되지 않으면 ‘함께 재생’을 선택하세요.'],
-    ['transient','함께 재생','음악과 방송이 같이 들려요. 기기의 무음 모드를 꺼 주세요.']
+    ['transient-solo','잠시 멈춤','음악이 자동으로 재개되지 않을 수 있어요.'],
+    ['transient','함께 재생','무음 모드를 꺼 주세요. 종료 방송은 안내만 나와요.']
   ];
   let savedAudio,routeUnavailable=false;
   function audioSession(){
@@ -1244,9 +1246,17 @@
       if(typeof session?.type==='string')return session;
     }catch{}
   }
+  // iPadOS home-screen apps cannot tell the interrupted music app to resume.
+  // Keep an explicit playback choice, but retire the old solo setting there.
+  function installedApple(){
+    const nav=globalThis.navigator;
+    return nav?.standalone===true||!!(window.matchMedia?.('(display-mode: standalone)').matches&&
+      (/iPad|iPhone|iPod/.test(nav?.userAgent)||(/Macintosh/.test(nav?.userAgent)&&nav?.maxTouchPoints>1)));
+  }
   function audioMode(){
     let value=savedAudio;
     try{value??=localStorage.getItem(musicPreferenceKey);}catch{}
+    if(installedApple()&&value!=='playback')value='transient';
     return audioOptions.find(([mode])=>mode===value)||audioOptions[0];
   }
   function musicSettings(grid){
@@ -1255,6 +1265,7 @@
     row.className='pa-music';title.textContent='외부 음악';
     select.setAttribute('aria-label','방송 중 외부 음악');
     for(const [mode,name] of audioOptions){
+      if(installedApple()&&mode==='transient-solo')continue;
       const option=document.createElement('option');
       option.value=mode;option.textContent=name;select.append(option);
     }
@@ -1283,6 +1294,58 @@
       routeUnavailable=session.type!==mode;
       if(!routeUnavailable)Object.assign(item,{session,mode,before});
     }catch{routeUnavailable=true;}
+  }
+  function releaseAudio(item){
+    if(item.group){
+      const group=item.group;item.group=null;
+      if(--group.count>0)return;
+      if(mixing===group)mixing=null;
+      item=group;
+    }
+    try{if(item.session&&item.session.type===item.mode)item.session.type=item.before;}catch{}
+  }
+  // A closing reservation or the next court can already be preparing while
+  // a call plays. Don't restore a former route until every user is done.
+  let mixing;
+  function acquireMix(holder){
+    if(!audioSession())return;
+    if(!mixing){
+      mixing={count:0};
+      requestAudio(mixing);
+    }
+    holder.group=mixing;
+    mixing.count++;
+  }
+  function openBroadcastContext(){
+    const Ctx=window.AudioContext||window.webkitAudioContext;
+    if(audioMode()[0]!=='transient')return new Ctx();
+    const holder={};
+    acquireMix(holder);
+    let ctx;
+    try{ctx=new Ctx();}
+    catch(e){releaseAudio(holder);throw e;}
+    if(!holder.group||!ctx.addEventListener){releaseAudio(holder);return ctx;}
+    function closed(){
+      if(ctx.state!=='closed')return;
+      ctx.removeEventListener('statechange',closed);
+      releaseAudio(holder);
+    }
+    ctx.addEventListener('statechange',closed);
+    return ctx;
+  }
+  // Raise quieter syllables by up to 5 dB, with a smooth knee on peaks.
+  // Work on a copy so replay never amplifies a previously processed take.
+  function clearVoice(ctx,buffer,seconds=buffer.duration){
+    const length=Math.min(buffer.length,Math.ceil(seconds*buffer.sampleRate));
+    const out=ctx.createBuffer(buffer.numberOfChannels,length,buffer.sampleRate);
+    for(let c=0;c<buffer.numberOfChannels;c++){
+      const src=buffer.getChannelData(c),dst=out.getChannelData(c);
+      for(let i=0;i<length;i++){
+        const x=src[i]*1.78,a=Math.abs(x);
+        dst[i]=a<=.55?x:Math.sign(x)*(.55+.35*Math.tanh((a-.55)/.35));
+      }
+    }
+    return out;
   }
   const kakaoPlayer=/KAKAOTALK/i.test(globalThis.navigator?.userAgent||'');
   const soundHint='소리가 안 나면 미디어 음량 확인 · 카톡 ⋯ → 기본 브라우저로 열기';
@@ -1361,7 +1424,7 @@
       j.timeout=setTimeout(()=>{drop(j);wake();},18000);
       // Unlock inside the officer's gesture. Don't play before the receipt.
       try{
-        j.ctx=new (window.AudioContext||window.webkitAudioContext)();
+        j.ctx=openBroadcastContext();
         const done=()=>{j.unlocked=true;wake();};
         Promise.resolve(j.ctx.resume()).then(done,done);
       }catch{j.unlocked=true;}
@@ -1404,6 +1467,8 @@
       active=null;music?.prefer(null);automatic.wake();
       if(item.timer)clearTimeout(item.timer);
       if(item.pending)clearTimeout(item.pending);
+      if(item.startup)clearTimeout(item.startup);
+      item.download?.abort();
       if(item.source){item.source.onended=null;if(cancel||item.error)try{item.source.stop();}catch{}}
       if(item.ctx)item.ctx.close().catch(()=>{});
       if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
@@ -1424,7 +1489,7 @@
       music?.setDuck(false);
       if(!cancel&&!item.pa)preferred='';
       if(cancel&&item.speaking&&!item.player)try{window.speechSynthesis?.cancel();}catch{}
-      try{if(item.session&&item.session.type===item.mode)item.session.type=item.before;}catch{}
+      releaseAudio(item);
       button.textContent=caption;
       button.setAttribute('aria-pressed','false');
       button.className='court-call';
@@ -1438,9 +1503,8 @@
       button.disabled=false;
       button.setAttribute('aria-pressed','true');
       music?.setDuck(true);
-      // Acquire the route for the actual broadcast, never while waiting
-      // for an assignment, preloading names or arming a closing notice.
-      requestAudio(item);
+      item.mix=audioMode()[0]==='transient';
+      if(item.mix)acquireMix(item);else requestAudio(item);
     }
     function playPA(kind,job){
       // A manual play consumes this device's pending reservation, including
@@ -1450,7 +1514,7 @@
       const item={pa:kind,starting:!job,ctx:job?.shared?null:job?.ctx,remote:job?.remote},closing=kind==='closing';
       begin(item);
       pa.set(kind,item.starting?'방송 준비 중…':'');
-      const done=()=>stop(item,false);
+      const done=()=>item.starting?fail():stop(item,false);
       const fail=()=>{
         if(active!==item)return;
         item.error='방송이 재생되지 않았어요. 미디어 음량과 출력 기기를 확인하세요.';stop(item);
@@ -1459,13 +1523,50 @@
         // Each asset contains one chime and one spoken pass. Stop always
         // cancels the entire announcement, including the single music tail.
         item.timer=window.setTimeout(fail,closing?90000:30000);
-        if(job){
-          if(job.ctx.state!=='running')return fail();
-          const src=item.source=job.ctx.createBufferSource();
-          src.buffer=job.buffer;src.connect(job.ctx.destination);src.onended=done;
+        const playBuffer=(ctx,buffer)=>{
+          if(active!==item)return;
+          if(ctx.state!=='running'||document.hidden)return fail();
+          const src=item.source=ctx.createBufferSource();
+          // The current closing file ends with 40.2 s of instrumental music
+          // after a 1.04 s pause. Don't layer a second song over a playlist.
+          const speech=closing&&Math.abs(buffer.duration-55.104)<.15?14.4:buffer.duration;
+          src.buffer=item.mix?clearVoice(ctx,buffer,speech):buffer;
+          src.connect(ctx.destination);src.onended=done;
           src.start();
           if(closing)music.closing(true);
+          if(item.starting){
+            const start=ctx.currentTime;
+            const check=()=>{
+              if(active!==item)return;
+              if(ctx.state!=='running')return fail();
+              if(ctx.currentTime<=start){item.pending=setTimeout(check,100);return;}
+              clearTimeout(item.startup);
+              item.starting=false;pa.set(kind,'');listener?.();
+              let position=ctx.currentTime;
+              const watch=()=>{
+                if(active!==item)return;
+                if(ctx.state!=='running'||ctx.currentTime<=position)return fail();
+                position=ctx.currentTime;
+                item.pending=setTimeout(watch,6000);
+              };
+              item.pending=setTimeout(watch,6000);
+            };
+            item.pending=setTimeout(check,100);
+          }
           item.remote?.signal('playing');
+        };
+        if(job){
+          playBuffer(job.ctx,job.buffer);
+        }else if(item.mix){
+          // HTML media elements can claim exclusive playback on iOS.
+          // Use the same mixable Web Audio path as court calls, including
+          // the first chime. Never retry a failed broadcast as media.
+          const ctx=item.ctx=openBroadcastContext();
+          item.download=new AbortController();
+          item.startup=setTimeout(fail,6000);
+          Promise.all([ctx.resume(),readAudio(kind+'.mp3',item.download.signal)])
+            .then(([,bytes])=>active===item?ctx.decodeAudioData(bytes):null)
+            .then(buffer=>{if(active===item)playBuffer(ctx,buffer);}).catch(fail);
         }else{
           const player=item.player=new window.Audio('./audio/'+kind+'.mp3');
           // A webview can resolve play() before playback actually starts.
@@ -1500,8 +1601,8 @@
     // Start fetching the fixed chime as soon as a live board is visible.
     // iOS still unlocks the playback context on the speaker selection tap.
     let introBytes;
-    async function readAudio(url){
-      const response=await fetch('./audio/'+url,{cache:'no-cache'});
+    async function readAudio(url,signal){
+      const response=await fetch('./audio/'+url,{cache:'no-cache',signal});
       if(!response.ok)throw Error('audio');
       return response.arrayBuffer();
     }
@@ -1578,15 +1679,15 @@
           item.speaking=true;
           try{synth.speak(part);}catch{voice.onerror();}
         };
-        if(remote||clip||coldCourt){
+        if(remote||clip||coldCourt||item.mix){
           // Resume on the tap and use one context for the chime and speech.
           // A paired speaker keeps its own context across different officers.
-          const ctx=remote?.ctx||(item.ctx=unlocked||new (window.AudioContext||window.webkitAudioContext)());
+          const ctx=remote?.ctx||(item.ctx=unlocked||openBroadcastContext());
           const resumed=remote?Promise.resolve():ctx.resume();
           item.timer=setTimeout(()=>stop(item),Math.max(35000,phrase.length*600));
           const playBuffer=(buffer,done,when=0)=>{
             const source=item.source=ctx.createBufferSource();
-            source.buffer=buffer;source.connect(ctx.destination);source.onended=done;source.start(when);
+            source.buffer=item.mix?clearVoice(ctx,buffer):buffer;source.connect(ctx.destination);source.onended=done;source.start(when);
           };
           // A cold round uses one unlocked context and one chime. Each
           // single-court buffer includes one take and a .30s tail.
@@ -1703,7 +1804,7 @@
       try{
         // Audio must be unlocked synchronously by the gesture, even when
         // the first court is still downloading. Never self-start on login.
-        job.ctx=unlocked||new (window.AudioContext||window.webkitAudioContext)();
+        job.ctx=unlocked||openBroadcastContext();
         waiting=job;
         const resumed=unlocked?Promise.resolve():job.ctx.resume();
         button.textContent='■ 중지';button.disabled=false;listener?.();
@@ -1937,7 +2038,7 @@
         !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const scope=callScope(primary,c.board);
-      const showMusic=!!(here&&linked&&!c.sample&&audioSession());
+      const showMusic=!!(here&&linked&&!c.sample&&(audioSession()||installedApple()));
       const stamp=JSON.stringify([showMusic&&audioMode()[0],routeUnavailable,!!linked,!!armed,!!c.ended,scope.label,cueKey(opening),cueKey(c.choice),c.courts.map(x=>[cueKey(x),recent(x.m.autoHandoffAt)])]);
       if(stamp===menuKey)return;
       menuKey=stamp;
