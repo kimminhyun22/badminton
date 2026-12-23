@@ -240,6 +240,17 @@
     renderOperatorPanel(panel,page.actor);
     refreshOfficialConnection();
   };
+  function refreshOpenRoster(){
+    if(typeof _officialReplaceCtx==='undefined'||_officialReplaceCtx?.kind!=='rosterSetup')return;
+    const prior=_officialReplaceCtx;
+    openOfficialRosterPick(prior.actorId);
+    const next=_officialReplaceCtx;
+    if(next===prior)return closeOfficialReplacePicker(); // No candidates remain.
+    if(next?.kind!=='rosterSetup')return;
+    next.picked=prior.picked.filter(id=>next.candidates.some(c=>c.id===id&&
+      prior.candidates.some(old=>old.id===id&&old.name===c.name)));
+    _officialRosterPickRender();
+  }
   function accept(data){
     if(data.operator!==true){
       if(data.operator!==false||!data.board)throw Error('invalid view');
@@ -255,6 +266,7 @@
         !(s.expiresAt>Date.now()))throw Error('invalid operator');
       if(page.actor&&(page.scope!==data.scope||page.actor.id!==a.id))clearPrivate();
       const changed=!page.actor||session.serverRevision!==s.serverRevision||session.updatedAt!==s.updatedAt;
+      const rosterChanged=!!page.actor&&JSON.stringify(session.arrivalCandidates)!==JSON.stringify(s.arrivalCandidates);
       publicView=null;globalThis.clubBoardView?.clear();
       board.hidden=true;board.replaceChildren();
       page.actor={id:a.id,name:a.name,isClubOfficial:true,status:'rest'};
@@ -270,7 +282,8 @@
       }
       share.hidden=false;staffButton.hidden=false;
       staffButton.textContent=staff?'임원 나가기':'임원 링크';
-      if(changed||data.receipt)page.render();
+      if(changed||rosterChanged||data.receipt)page.render();
+      if(rosterChanged&&!data.receipt?.ok)refreshOpenRoster();
       globalThis.fieldDeskConnection?.(true);
       if(changed&&s.event.operationStarted&&!s.event.finishMode&&!document.hidden&&
           !el('fieldBoard')?.open&&!new URLSearchParams(location.search).has('sample')){

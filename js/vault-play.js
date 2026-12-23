@@ -35,7 +35,7 @@
     remember(); // Keep the invitation only in this tab, including during a service worker reload.
   }
   const member=fromBand&&/^mb_[a-f0-9]{32}$/.test(memberId);
-  let partyRevision=0;
+  let partyRevision=0,candidateVersion=0;
   globalThis.VaultPlay=page;
   function add(parent,tag,text){
     const node=document.createElement(tag);
@@ -102,7 +102,7 @@
     share.hidden=true;
     epoch++;readId++;reading=busy=choosing=false;
     revision=-1;expires=start=0;
-    page.actor=page.player=page.session=null;partyRevision=0;page.scope=page.gameDate='';placeAccount();
+    page.actor=page.player=page.session=null;partyRevision=candidateVersion=0;page.scope=page.gameDate='';placeAccount();
     document.body.classList.add('vault-locked');
     title.textContent='클라우드 경기';
     state.textContent='확인 중';state.className='km-member-state';
@@ -186,6 +186,17 @@
       renderVaultDaily();
     }
   };
+  function refreshOpenRoster(){
+    if(typeof _officialReplaceCtx==='undefined'||_officialReplaceCtx?.kind!=='rosterSetup')return;
+    const prior=_officialReplaceCtx;
+    openOfficialRosterPick(prior.actorId);
+    const next=_officialReplaceCtx;
+    if(next===prior)return closeOfficialReplacePicker(); // No candidates remain.
+    if(next?.kind!=='rosterSetup')return;
+    next.picked=prior.picked.filter(id=>next.candidates.some(c=>c.id===id&&
+      prior.candidates.some(old=>old.id===id&&old.name===c.name)));
+    _officialRosterPickRender();
+  }
   function accept(data){
     const a=data?.actor,s=data?.session;
     if(data?.operator!==!member||(member?a?.id!==memberId:!/^op_[a-f0-9]{16}$/.test(a?.id))||!a?.name||
@@ -196,6 +207,8 @@
       return end('운영 권한 또는 경기가 변경되었습니다. 현재 경기 링크를 다시 열어 주세요.');
     }
     const changed=revision!==data.revision||partyRevision!==(data.partyRevision||0);
+    const refreshed=!!page.actor&&JSON.stringify(page.session?.arrivalCandidates)!==JSON.stringify(s.arrivalCandidates);
+    candidateVersion=data.candidateVersion||0;
     partyRevision=data.partyRevision||0;
     page.session=s;
     const candidates=owner?[]:(team?['blue','red'].flatMap(side=>(s.members?.[side]||[]).map(p=>({...p,team:side}))):s.players)
@@ -218,7 +231,11 @@
     share.hidden=!owner;placeAccount();
     notice(owner?'관리자':a.name+(member?'':' · 운영'),'로그아웃',leave,false);
     remember();
-    if(changed||data.receipt)page.render();
+    if(changed||data.receipt||refreshed)page.render();
+    if(refreshed&&!data.receipt&&!member){
+      if(team)el('fieldRosterDialog')?.refreshMembers?.();
+      else refreshOpenRoster();
+    }
     if(member)return;
     if(team)window.vaultTeamConnection?.(true);
     else globalThis.fieldDeskConnection?.(true);
@@ -245,7 +262,7 @@
         return;
       }
       const data=await call('mintonVault',{action:'view',gameId,...credential(),
-        ...(page.scope?{knownRevision:revision,partyRevision,scope:page.scope}:{})});
+        ...(page.scope?{knownRevision:revision,partyRevision,candidateVersion,scope:page.scope}:{})});
       if(id!==readId||!current())return;
       if(data?.unchanged===true&&canView()&&data.revision===revision)return;
       accept(data);
@@ -278,7 +295,7 @@
     busy=true;readId++;reading=false;
     if(!team){sendingKey='official_'+command.type;refreshOfficialConnection();}
     try{
-      const data=await call('mintonVault',{action:'command',gameId,...credential(),scope:page.scope,revision,command});
+      const data=await call('mintonVault',{action:'command',gameId,...credential(),scope:page.scope,revision,candidateVersion,command});
       if(id!==epoch||!current())return failed('운영 권한이 변경됐습니다.');
       if(!team)sendingKey='';
       accept(data);
@@ -290,6 +307,7 @@
       // A timeout can mean the write succeeded. Never replay a command on a newer revision.
       clear();
       await read();
+      if(code(error)==='aborted'&&(command.candidateKey||command.candidateKeys))return failed('명부나 참가자가 변경됐습니다. 다시 선택해 주세요.');
       return failed(code(error)==='aborted'?'다른 기기에서 변경했습니다. 최신 대진을 확인하세요.':'처리 결과를 최신 대진에서 확인하세요.');
     }finally{
       if(id===epoch){busy=false;if(!team){sendingKey='';refreshOfficialConnection();}}

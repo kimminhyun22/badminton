@@ -1774,6 +1774,37 @@ function addTeamPlayer(prefill={}){
     const value=k==='side'?prefill.team:prefill[k];
     if(value&&form.elements[k])form.elements[k].value=value;
   }
+  // Cloud roster rows are projected by the server for operators only.
+  let selected=null;
+  if(globalThis.VaultPlay&&Array.isArray(d.arrivalCandidates)){
+    const label=document.createElement('label'),picker=document.createElement('select');
+    label.textContent='명부에서 불러오기';
+    label.style.gridColumn='1 / -1';
+    picker.name='rosterMember';
+    label.append(picker);
+    form.elements.playerName.parentElement.before(label);
+    form.elements.playerName.parentElement.style.gridColumn='1 / -1';
+    const fields=['playerName','gender','grade','ageGroup','level'].map(k=>form.elements[k]).filter(Boolean);
+    let draft=fields.map(f=>f.value);
+    function choose(row){
+      if(row&&!selected)draft=fields.map(f=>f.value);
+      selected=row||null;
+      fields.forEach((f,i)=>{
+        f.disabled=!!selected;
+        f.value=selected?(f.name==='playerName'?row.name:row[f.name]??''):draft[i];
+      });
+    }
+    picker.onchange=()=>choose((window._lastLiveData.arrivalCandidates||[]).find(c=>c.candidateKey===picker.value));
+    dialog.refreshMembers=()=>{
+      const list=window._lastLiveData?.arrivalCandidates||[];
+      const current=selected&&list.find(c=>c.candidateKey===selected.candidateKey&&c.name===selected.name);
+      picker.replaceChildren(new Option(list.length?'직접 입력 · 회원 선택':'추가할 회원 없음 · 직접 입력',''));
+      for(const c of list)picker.add(new Option(c.name+' · '+(c.grade==='E'?'초심':c.grade)+' · '+(c.gender==='F'?'여':'남'),c.candidateKey));
+      if(current){picker.value=current.candidateKey;choose(current);}
+      else if(selected){choose(null);picker.focus();}
+    };
+    dialog.refreshMembers();
+  }
   cancel.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(save.disabled)e.preventDefault();};
   dialog.onclose=()=>dialog.remove();
@@ -1784,15 +1815,16 @@ function addTeamPlayer(prefill={}){
     if(dialog.dataset.quickOwner&&(!_teamQuickActive(current)||dialog.dataset.quickOwner!==_teamSwapKey(current,[])))return dialog.close();
     const playerName=form.elements.playerName.value.trim();
     const gender=form.elements.gender.value,grade=form.elements.grade.value.trim().toUpperCase();
-    const level=auto?window.teamDeskRegistration.level(grade,gender):Number(form.elements.level.value);
-    if(!Number.isFinite(level)||level<1)return alert('성별과 급수를 확인하세요.');
-    const ageGroup=form.elements.ageGroup?.value||'';
-    const team=form.elements.side?.value||(auto?TeamExpand.recommend(window._lastLiveData,{level,gender,ageGroup}):'');
+    const level=selected?selected.level:auto?window.teamDeskRegistration.level(grade,gender):Number(form.elements.level.value);
+    if(!Number.isFinite(level)||(!selected&&level<1))return alert('성별과 급수를 확인하세요.');
+    const ageGroup=selected?.ageGroup||form.elements.ageGroup?.value||'';
+    const team=form.elements.side?.value||(auto?TeamExpand.recommend(window._lastLiveData,selected||{level,gender,ageGroup}):'');
     if(!playerName){form.elements.playerName.focus();return;}
     if(_fieldMembers(current).some(p=>_fieldNameKey(p.n)===_fieldNameKey(playerName)))return alert('이미 명단에 있는 선수입니다. 팀 명단을 확인하세요.');
     save.disabled=cancel.disabled=true;
     try{
-      const cmd={type:'team-official-roster',action:'add',playerName,team,level,grade,gender,...(ageGroup?{ageGroup}:{})};
+      const cmd={type:'team-official-roster',action:'add',playerName,team,level,grade,gender,...(ageGroup?{ageGroup}:{}),
+        ...(selected?{candidateKey:selected.candidateKey}:{})};
       const valid=()=>dialog.open&&_teamQuickActive(window._lastLiveData)&&dialog.dataset.quickOwner===_teamSwapKey(window._lastLiveData,[]);
       const ok=await _sendTeamOfficialCommand('trs',cmd,'',auto?valid:undefined);
       if(!ok||!dialog.open)return;
@@ -2031,11 +2063,11 @@ function buildViewerIdentity(d){
         +(cards||'<div class="viewer-empty-result">「'+esc(_viewerSearchTerm)+'」 로 찾은 이름이 없습니다.</div>')
       +'</div>'
     : '<div class="viewer-search-guide">내 이름을 찾으려면 <b>초성</b>이나 <b>이름</b>을 입력해 주세요'
-      +'<small>예) ㄱㅁㅎ · 김민 · 민현 — 오늘 '+all.filter(p=>!p.operatorOnly).length+'명</small></div>';
+      +'<small>예) ㄱㅎㄹ · 강하 · 하루 — 오늘 '+all.filter(p=>!p.operatorOnly).length+'명</small></div>';
   return '<section class="viewer-identity">'
     +'<div class="viewer-picker">'
       +'<div class="viewer-picker-title">내 이름 찾기</div>'
-      +'<input id="liveViewerSearch" class="viewer-search-input" value="'+esc(_viewerSearchTerm||'')+'" oninput="setLiveViewerSearch(this.value)" placeholder="이름·초성 검색 예) 김민현, ㄱㅁㅎ">'
+      +'<input id="liveViewerSearch" class="viewer-search-input" value="'+esc(_viewerSearchTerm||'')+'" oninput="setLiveViewerSearch(this.value)" placeholder="이름·초성 검색 예) 강하루, ㄱㅎㄹ">'
       +body
     +'</div>'
   +'</section>';
