@@ -66,3 +66,9 @@ dialog.mv::backdrop{background:#12121966;backdrop-filter:blur(3px)}
 .mv .band label select{display:block;background:white}
 .mv .staff .person>strong{flex-basis:115px}
 .mv .band .person strong small{word-break:keep-all}
+
+.mv .band .person>.primary{flex:1 0 100%;min-height:50px;font-size:17px}
+.mv .band-manage{flex:1 0 100%;color:#55555e}
+.mv .band-manage summary{padding:11px 3px;min-height:44px;font-size:15px;font-weight:600;cursor:pointer}
+.mv .band-manage[open] summary{color:#27272c}
+.mv .band input{max-width:100%;min-width:0}

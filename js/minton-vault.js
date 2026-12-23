@@ -500,9 +500,70 @@
           }
         }).finally(()=>clipboard?.cancel());
       }
+      if(board){
+        if(!p.enabled){
+          button(box,'밴드 링크 복사',()=>change('invite'),'primary grow');
+          continue;
+        }
+        button(box,'공유 링크 복사',()=>{
+          if(busy||!box.isConnected)return;
+          if(!shares.bandVersion)return note('공유 상태를 새로고침해 주세요.',true);
+          if(!shares.bandCopyReady){
+            const existing=bandOutput.querySelector('input[data-original]');
+            if(existing)return existing.focus();
+            clearTimeout(expiry);bandOutput.replaceChildren();
+            el(bandOutput,'small','이전에 발급한 링크예요. 밴드나 카톡에 보낸 원래 주소를 한 번만 붙여 넣으세요.');
+            const field=el(bandOutput,'input');
+            field.dataset.original='';field.type='url';field.autocomplete='off';field.spellcheck=false;
+            field.setAttribute('aria-label','기존 공유 주소');field.placeholder='공유 주소 붙여넣기';
+            const attach=()=>{
+              if(busy||!field.isConnected)return;
+              const original=originalPost(game.gameId,field.value);
+              field.value='';
+              if(!original)return note('이 경기의 원래 공유 주소 전체를 붙여 넣으세요.',true);
+              copyCurrent(original);
+            };
+            button(bandOutput,'확인 후 복사',attach,'accent');
+            field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();attach();}};
+            field.focus();return;
+          }
+          copyCurrent();
+        },'primary grow');
+        function copyCurrent(original){
+          const clipboard=bandClipboard();
+          run(async current=>{
+            clearTimeout(expiry);bandOutput.replaceChildren();
+            const gameId=game.gameId,version=shares.bandVersion;
+            let result;
+            try{
+              result=await client.call({action:'copyBand',gameId,version,...(original?{original}:{})});
+            }catch(e){
+              if(!current())return;
+              const code=String(e?.code||'').split('/').pop();
+              if(code==='aborted'||code==='failed-precondition'){
+                const updated=await client.call({action:'access',gameId});
+                if(current())showAccess(game,updated,'공유 상태가 바뀌었습니다. 현재 링크를 확인해 주세요.');
+              }else if(original&&code==='permission-denied')note('현재 사용 중인 공유 주소와 일치하지 않습니다.',true);
+              else throw e;
+              return;
+            }
+            if(!current()||!box.isConnected)return;
+            const address=verifiedPost(gameId,shares,result);
+            if(!address)return note('링크가 변경되었거나 만료됐습니다. 새로고침해 주세요.',true);
+            shares.bandCopyReady=true;
+            note();
+            await bandLink(bandOutput,address,current,result.expiresAt,clipboard);
+          }).finally(()=>clipboard?.cancel());
+        }
+        const manage=el(box,'details',null,'band-manage');
+        el(manage,'summary','링크 관리');
+        const tools=el(manage,'div',null,'line');
+        button(tools,'새 링크 발급',()=>change('invite'),'grow');
+        button(tools,'회수',()=>change('revoke'),'remove grow');
+        continue;
+      }
       if(p.blocked&&!p.revokeOnly)button(box,'다시 허용',()=>change('invite',true),'accent');
-      else if(!p.revokeOnly&&!viaName)button(box,board?(p.enabled?'새 링크 발급':'밴드 링크 복사'):(p.enabled?'재발급':'개인 링크'),
-        ()=>change('invite'),board&&!p.enabled?'primary grow':'accent');
+      else if(!p.revokeOnly&&!viaName)button(box,p.enabled?'재발급':'개인 링크',()=>change('invite'),'accent');
       if(p.enabled||viaName)button(box,'회수',()=>change('revoke'),'remove');
     }
     const bandOutput=el(band,'div');
@@ -512,6 +573,21 @@
       else if(!choices.length)el(staff,'p','현재 등록된 임원이 없습니다. 본인 계정으로 운영할 수 있어요.');
     }
     panel.scrollTop=0;return {output,bandOutput};
+  }
+  function originalPost(gameId,value){
+    const url=String(value||'').trim(),token=url.split('#board=')[1];
+    if(!/^[a-f0-9]{64}$/.test(token||''))return;
+    const target=new URL(href(gameId,true,token));
+    target.searchParams.set('band','1');
+    if(url===target.href)return token;
+  }
+  function verifiedPost(gameId,shares,result){
+    if(!result||result.gameId!==gameId||!shares.bandVersion||result.version!==shares.bandVersion||
+       result.expiresAt!==shares.bandExpiresAt||!(result.expiresAt>Date.now())||
+       typeof result.token!=='string'||!/^[a-f0-9]{64}$/.test(result.token))return;
+    const target=new URL(href(gameId,true,result.token));
+    target.searchParams.set('band','1');
+    return target.href;
   }
   function bandClipboard(){
     // WebKit requires a gesture at write(), before the async invite and revision checks.
@@ -548,7 +624,6 @@
         field.readOnly=true;field.value=url;field.setAttribute('aria-label','밴드 게시용 링크');field.select();
       }
     };
-    button(line,'링크 복사',()=>copy(),'accent');
     if(typeof navigator.share==='function')button(line,'공유하기',async()=>{
       if(!valid()||line.parentNode!==box)return;
       try{await navigator.share({title:'민턴LIVE',text:'지금 경기와 다음 대진',url});}
