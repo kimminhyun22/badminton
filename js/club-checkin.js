@@ -177,7 +177,7 @@
     session=null;officialRequests=[];sendingKey='';
     officialOverviewFilter='';officialOverviewMode='';officialPartnerPickId='';
     clearLastComplete();
-    closeOfficialReplacePicker();closeCourtCompletePicker();
+    closeOfficialReplacePicker();closeCourtCompletePicker();globalThis.closeOfficialCourtMenu?.();
     for(const id of ['guestProfileDialog','fieldBoard','fieldDialog','officialTaskDialog']){
       const modal=el(id);
       if(modal?.open)modal.close();

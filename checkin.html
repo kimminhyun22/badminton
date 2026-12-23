@@ -3111,6 +3111,43 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
 #fieldNext{background:#123e36}
 </style><link rel="stylesheet" href="css/field-ui.css?v=1.10.854">
 <link rel="stylesheet" href="css/voice-composer.css?v=1.10.854">
+<style>
+#eventPanel .event-row.event-active .event-active-meta.has-court-more{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 46px;gap:6px;align-items:stretch
+}
+#eventPanel .event-active-meta.has-court-more>em:first-child{align-self:center;padding:0 2px;white-space:normal;line-height:1.25}
+#eventPanel .event-active-meta.has-court-more>.event-replace-pending{grid-column:1/-1}
+#eventPanel .event-active-meta.has-court-more>button{min-width:0;padding-inline:2px;min-height:46px;touch-action:manipulation}
+#eventPanel .event-active-meta .event-court-more{
+  display:flex;align-items:center;justify-content:center;width:100%;min-width:44px;min-height:46px;
+  border:1px solid var(--ui-line,#d8dce2);border-radius:11px;color:#404650;background:#fff
+}
+#eventPanel .event-court-more:active{background:#fff2e8;border-color:#ff8938}
+#eventPanel .event-court-more:disabled{opacity:.45}
+#officialCourtMenu{box-sizing:border-box;width:min(390px,calc(100% - 28px));padding:20px;gap:10px;text-align:center}
+#officialCourtMenu h2,#officialCourtMenu p{margin:0;word-break:keep-all;overflow-wrap:anywhere}
+#officialCourtTitle{font-size:21px}
+#officialCourtPlayers{font-size:18px;line-height:1.45;font-weight:700;white-space:pre-line}
+#officialCourtNote{font-size:15px;line-height:1.55;color:#555d69}
+#officialCourtMenu .official-task-actions{margin-top:8px}
+#officialCourtMenu button{min-height:50px;font-size:17px;flex:1;touch-action:manipulation}
+#officialCourtMenu .event-official-cancel{flex-direction:row;gap:3px;color:#ad2431!important;background:#ffebed!important}
+@media(min-width:768px){
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.event-active .event-active-meta.has-court-more{
+    grid-template-columns:minmax(0,1fr) 50px;gap:5px
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-meta.has-court-more>:first-child{grid-column:1/-1}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-active-meta.has-court-more .event-official-active-yield{flex-direction:row;gap:6px}
+  #officialCourtMenu{width:430px;padding:24px}
+  #officialCourtMenu h2,#officialCourtPlayers{font-size:23px}
+  #officialCourtNote,#officialCourtMenu button{font-size:19px}
+}
+@media(min-width:1100px){
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.event-active:not(.event-court-empty):has(.has-court-more){
+    grid-template-columns:minmax(0,1fr) 202px
+  }
+}
+</style>
 </head>
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
@@ -3172,6 +3209,15 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
   </div>
 </form></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<dialog id="officialCourtMenu" class="official-task-dialog" aria-labelledby="officialCourtTitle" aria-describedby="officialCourtPlayers officialCourtNote" oncancel="event.preventDefault();closeOfficialCourtMenu()">
+  <h2 id="officialCourtTitle"></h2>
+  <p id="officialCourtPlayers"></p>
+  <p id="officialCourtNote">취소하면 이 대진이 풀리고 코트가 비어요.<br>출전 횟수에는 포함되지 않아요.</p>
+  <div class="official-task-actions">
+    <button type="button" autofocus onclick="closeOfficialCourtMenu()">닫기</button>
+    <button type="button" class="event-official-cancel" onclick="sendOfficialCourtCancel()">경기 취소</button>
+  </div>
+</dialog>
 <dialog id="officialTaskDialog" class="official-task-dialog" aria-labelledby="officialTaskTitle">
   <div class="official-task-head"><h2 id="officialTaskTitle"></h2><button type="button" onclick="this.closest('dialog').close()">닫기</button></div>
   <div id="officialStatusControls" hidden>
@@ -4570,7 +4616,7 @@ function officialQueueCardActionsHtml(actor,q,index,list){
     actions.push(`<button type="button" class="event-official-enter" data-official-action data-official-pending="${pendingEnter?'true':'false'}" ${disabled||queuePending?'disabled':''} onclick="sendOfficialQueueEnter('${esc(actor.id)}','${esc(queueId)}')">${pendingEnter?'입장 확인 중':obIcon('enter')+'입장 처리'}</button>`);
   }
   if(canYield){
-    actions.push(`<button type="button" class="event-official-yield" data-official-action data-official-pending="${pendingYield?'true':'false'}" ${disabled||queuePending?'disabled':''} onclick="sendOfficialQueueYield('${esc(actor.id)}','${esc(queueId)}')">${pendingYield?'뒤로 이동 확인 중':'이번만 뒤로'}</button>`);
+    actions.push(`<button type="button" class="event-official-yield" data-official-action data-official-pending="${pendingYield?'true':'false'}" ${disabled||queuePending?'disabled':''} onclick="sendOfficialQueueYield('${esc(actor.id)}','${esc(queueId)}')">${pendingYield?'뒤로 이동 확인 중':'순서 미루기'}</button>`);
   }
   // 일시정지: 자리는 그대로 두고 코트만 다음 순위에게 넘깁니다.
   // 선수가 다 모이면 재시작을 눌러 그 자리에서 투입합니다.
@@ -5032,6 +5078,8 @@ function eventCourtRows(event){
   return courts.map(court=>({court,match:matches.find(m=>Number(m.court)===court)||null}));
 }
 function renderEvent(){
+  const openedMenu=document.getElementById('officialCourtMenu');
+  if(openedMenu?.open&&!currentCourtMenuMatch())closeOfficialCourtMenu();
   const el=document.getElementById('eventPanel');
   if(!el)return;
   /* 이름을 고르기 전에는 대진판을 열지 않습니다 (운영자 2026-08-12 "본인 이름을
@@ -5082,12 +5130,18 @@ function renderEvent(){
     // 경기 취소(관리자 동일 기능, 2026-08-10). 오투입을 종료로 처리하면 안 뛴
     // 4명의 경기 수가 올라가 하루 공정성이 틀어집니다 — 취소가 정답입니다.
     const pendingCancel=officialRequests.some(r=>r.type==='official-court-cancel'&&officialRequestPending(r)&&String(r.matchId||'')===String(m.id||''));
-    const cancelButton=canOfficialOperate&&selectedPlayer.isClubOfficial?`<button type="button" class="event-official-cancel" data-official-action ${completeDisabled||(pendingCancel?'disabled':'')} onclick="sendOfficialCourtCancel('${esc(selectedPlayer.id)}','${esc(m.id)}')">${pendingCancel?'취소 확인 중':obIcon('x')+'경기 취소'}</button>`:'';
+    const morePending=!!(pendingCancel||pendingReplace||pendingComplete||pendingActiveYield||finishLabel);
+    const moreButton=canOfficialOperate&&selectedPlayer.isClubOfficial?`<button type="button" class="event-court-more"
+      data-official-action data-official-pending="${morePending}" data-match="${esc(m.id)}" data-actor="${esc(selectedPlayer.id)}"
+      aria-label="${esc(court)}코트 더보기" aria-haspopup="dialog" aria-controls="officialCourtMenu" title="더보기"
+      ${completeDisabled||morePending?'disabled':''} onclick="openOfficialCourtMenu(this)">
+      <svg viewBox="0 0 28 24" width="28" height="24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2.4"/><circle cx="14" cy="12" r="2.4"/><circle cx="23" cy="12" r="2.4"/></svg>
+    </button>`:'';
     const replaceCtx=canOfficialOperate?{actorId:selectedPlayer.id,matchId:m.id,
       pending:!!(pendingReplace||pendingComplete||pendingActiveYield),
       disabled:!!(flowPaused||sendingKey||claimingOfficial||pendingReplace||pendingComplete||pendingActiveYield)}:null;
     const activeYieldSeconds=officialActiveYieldSeconds(m);
-    const activeYieldButton=canOfficialOperate&&officialActiveYieldAvailable(m)?`<button type="button" class="event-official-active-yield${drainingCourt?' is-court-close':''}" data-official-action data-official-pending="${pendingActiveYield?'true':'false'}" ${completeDisabled} onclick="sendOfficialActiveYield('${esc(selectedPlayer.id)}','${esc(m.id)}')">${pendingActiveYield?'처리 중':drainingCourt?'지금 닫기':'이번만 뒤로'}<small>${drainingCourt?'대진 1순위 복귀 · ':''}${activeYieldSeconds}초</small></button>`:`<em>${esc(remainText(m))}</em>`;
+    const activeYieldButton=canOfficialOperate&&officialActiveYieldAvailable(m)?`<button type="button" class="event-official-active-yield${drainingCourt?' is-court-close':''}" data-official-action data-official-pending="${pendingActiveYield?'true':'false'}" ${completeDisabled} onclick="sendOfficialActiveYield('${esc(selectedPlayer.id)}','${esc(m.id)}')">${pendingActiveYield?'처리 중':drainingCourt?'지금 닫기':'순서 미루기'}<small>${drainingCourt?'대진 1순위 복귀 · ':''}${activeYieldSeconds}초</small></button>`:`<em>${esc(remainText(m))}</em>`;
     return `<div class="event-row event-active ${state}" data-finish-court="${court}">
     <div class="event-row-main">
       ${courtBadge(`${m.court}코트`,replaceCtx)}
@@ -5102,7 +5156,7 @@ function renderEvent(){
         <div class="event-teams active-teams">${teamLines(m,replaceCtx)}</div>
       </div>
     </div>
-    <div class="event-active-meta">${activeYieldButton}${completeButton}${cancelButton}${replaceStatus}</div>
+    <div class="event-active-meta${moreButton?' has-court-more':''}">${activeYieldButton}${completeButton}${moreButton}${replaceStatus}</div>
   </div>`;
   }).join('');
   const lastComplete=getLastComplete();
@@ -5143,7 +5197,7 @@ function renderEvent(){
   }).join('');
   const undoLabel=lastComplete?.operation==='active-yield'&&lastComplete?.drainingCourt
     ? '코트 즉시 닫기'
-    : ['queue-yield','active-yield'].includes(lastComplete?.operation)?'이번만 뒤로':lastComplete?.operation==='queue-enter'?'입장 처리':'경기 종료';
+    : ['queue-yield','active-yield'].includes(lastComplete?.operation)?'순서 미루기':lastComplete?.operation==='queue-enter'?'입장 처리':'경기 종료';
   const undo=canOfficialOperate&&lastComplete?`<div class="event-row event-undo">
     <div class="event-row-main full">
       <div>
@@ -7271,7 +7325,8 @@ function openOfficialRosterPick(actorId){
       ?[c.grade,(c.gender==='F'||c.gender==='여')?'여':c.gender?'남':''].filter(Boolean).join('·')
       :'도착 전',
     queued:c.kind!=='roster'}));
-  if(!rows.length)return toast('불러올 명부 후보가 없습니다. 관리자가 명부를 게시해야 보여요.');
+  if(!rows.length)return toast(session.event?.finishMode?'운동 마무리 중에는 선수를 추가할 수 없어요.':
+    globalThis.VaultPlay?'추가할 회원이 없습니다. 명부에 없는 선수는 직접 입력하세요.':'불러올 명부 후보가 없습니다. 관리자가 명부를 게시해야 보여요.');
   const ownKey=`player:${actor.id}`;
   const picked=['invited','planned'].includes(String(actor.status||''))&&rows.some(row=>row.id===ownKey)?[ownKey]:[];
   _officialReplaceCtx={kind:'rosterSetup',actorId:String(actorId),candidates:rows,primaryClub,picked};
@@ -7366,12 +7421,54 @@ async function sendOfficialRosterSetup(actorId){
   },`${candidateKeys.length}명 등록`);
   if(ok)closeOfficialReplacePicker();
 }
-async function sendOfficialCourtCancel(actorId,matchId){
-  const actor=officialActor(actorId);
+// The event cards are replaced every second. Keep the selected lineup outside
+// that subtree and revalidate it on refresh and on the destructive tap.
+let officialCourtSelection=null;
+function courtMenuKey(m){
+  return JSON.stringify([checkinId,m.id,m.court,m.startedAt,m.playerIds,m.t1Ids,m.t2Ids,m.t1,m.t2]);
+}
+function currentCourtMenuMatch(){
+  const entry=officialCourtSelection;
+  if(!entry||session?.capabilities?.officialOpsV1!==true||session?.event?.paused||sendingKey||claimingOfficial)return null;
+  const m=activeMatchById(entry.matchId);
+  if(!m||entry.key!==courtMenuKey(m)||officialFinishGuard?.label(m)||officialTaskTargetBusy(m,'match'))return null;
+  const actor=officialActor(entry.actorId);
+  return actor?.isClubOfficial&&isLiveOperatorPlayer(actor)?m:null;
+}
+function closeOfficialCourtMenu(){
+  const dialog=document.getElementById('officialCourtMenu');
+  const entry=officialCourtSelection;
+  officialCourtSelection=null;
+  if(!dialog?.open)return;
+  dialog.close();
+  document.getElementById('officialCourtTitle').textContent='';
+  document.getElementById('officialCourtPlayers').textContent='';
+  if(entry&&session)Array.from(document.querySelectorAll('#eventPanel .event-court-more'))
+    .find(b=>b.dataset.match===entry.matchId&&b.dataset.actor===entry.actorId)?.focus({preventScroll:true});
+}
+function openOfficialCourtMenu(button){
+  const dialog=document.getElementById('officialCourtMenu');
+  if(button.disabled||!button.isConnected||dialog.open)return;
+  const {actor:actorId,match:matchId}=button.dataset;
   const m=activeMatchById(matchId);
-  if(!actor||!actor.isClubOfficial)return toast('경기 취소는 클럽 임원만 할 수 있어요.');
   if(!m)return toast('진행 경기를 다시 확인해 주세요.');
-  if(!confirm(`${activeMatchLabel(m)}\n\n이 경기를 취소할까요?\n경기 수에 넣지 않고 4명을 경기 전 상태로 되돌립니다.\n잘못 투입한 경기를 정리할 때만 쓰세요.`))return;
+  officialCourtSelection={actorId,matchId,key:courtMenuKey(m)};
+  if(!currentCourtMenuMatch()){
+    closeOfficialCourtMenu();
+    return toast('진행 경기와 운영 권한을 다시 확인해 주세요.');
+  }
+  document.getElementById('officialCourtTitle').textContent=m.court+'코트';
+  document.getElementById('officialCourtPlayers').textContent=[m.t1,m.t2].map(row=>row.join(' · ')).join('\n');
+  dialog.querySelector('.event-official-cancel').innerHTML=obIcon('x')+'경기 취소';
+  dialog.showModal();
+}
+async function sendOfficialCourtCancel(){
+  const dialog=document.getElementById('officialCourtMenu');
+  if(!dialog?.open)return;
+  const m=currentCourtMenuMatch();
+  const actor=m&&officialActor(officialCourtSelection.actorId);
+  closeOfficialCourtMenu();
+  if(!m||!actor?.isClubOfficial)return toast('진행 경기와 운영 권한을 다시 확인해 주세요.');
   const now=Date.now();
   await pushOfficialRequest({
     type:'official-court-cancel',
@@ -7865,7 +7962,7 @@ async function sendOfficialActiveYield(actorId,matchId){
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-active-yield'
-  },drainingCourt?`${m.court||''}코트 즉시 닫기 · 대진 1순위 복귀`:`${m.court||''}코트 대진 뒤로 이동`);
+  },drainingCourt?`${m.court||''}코트 즉시 닫기 · 대진 1순위 복귀`:`${m.court||''}코트 순서 미루기`);
   if(ok){
     if(isSampleMode()){
       const replacement=drainingCourt?null:(session.event.next||[]).find(item=>item&&!item.restPass&&officialQueueReadyForHandoff(item));
@@ -8030,7 +8127,7 @@ async function sendOfficialQueueYield(actorId,queueId){
     createdAt:now,expiresAt:now+OFFICIAL_OPERATION_TTL_MS,
     observedUpdatedAt:session.updatedAt||0,
     source:'club-official-support'
-  },freeStage?`${q.targetCourt}코트 이번만 뒤로 요청`:`${index+1}순위 → ${targetQueueIndex}순위 이동 요청`);
+  },freeStage?`${q.targetCourt}코트 순서 미루기 요청`:`${index+1}순위 → ${targetQueueIndex}순위 이동 요청`);
   if(ok&&session?.capabilities?.officialOperationUndoV1===true)setLastComplete({token,queueId:q.queueId||q.id||queueId,operation:'queue-yield',official:true,actorPlayerId:actor.id});
   if(ok)render();
 }
@@ -8041,7 +8138,7 @@ async function sendOfficialCourtUndo(actorId,token,operation){
   const undoType=operation==='court-complete'?'official-court-complete-undo':'official-operation-undo';
   const undoLabel=operation==='active-yield'&&getLastComplete()?.drainingCourt
     ? '코트 즉시 닫기'
-    : ['queue-yield','active-yield'].includes(operation)?'이번만 뒤로':operation==='queue-enter'?'입장 처리':'경기 종료';
+    : ['queue-yield','active-yield'].includes(operation)?'순서 미루기':operation==='queue-enter'?'입장 처리':'경기 종료';
   const ok=await pushOfficialRequest({
     type:undoType,
     actorPlayerId:actor.id,actorPlayerName:actor.name,token,operation:operation||'court-complete',
@@ -8164,7 +8261,7 @@ async function sendStatus(playerId,status){
   }
 }
 async function sendQueueDefer(playerId,queueId){
-  return toast('이번만 뒤로는 클럽 임원이 처리합니다.');
+  return toast('순서 미루기는 클럽 임원이 처리합니다.');
 }
 async function sendQueueEnterFree(playerId,queueId,court){
   if(blockPausedOperation('코트 입장을 처리'))return;
