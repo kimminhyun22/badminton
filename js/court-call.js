@@ -263,6 +263,7 @@
     if(!AudioCtx||!button.parentElement||!window.Audio)return null;
     const host=button.closest('dialog');
     if(!host)return null;
+    const underVoice=.01; // -40 dB on this file only, never the speaker volume
     let graph,track,gain,url,ducked=false;
     const bar=document.createElement('footer');
     const file=document.createElement('input');
@@ -546,8 +547,14 @@
       ducked=value;
       if(!gain)return;
       const t=graph.currentTime;
-      gain.gain.cancelScheduledValues(t);
-      gain.gain.setTargetAtTime(value ? 0.20 : 1,t,value ? .055 : .16);
+      const level=gain.gain;
+      if(level.cancelAndHoldAtTime)level.cancelAndHoldAtTime(t);
+      else{
+        const current=level.value;
+        level.cancelScheduledValues(t);
+        level.setValueAtTime(current,t);
+      }
+      level.linearRampToValueAtTime(value ? underVoice : 1,t+(value ? .035 : .38));
     }
     function close(){
       if(track){track.onended=track.onerror=track.onpause=track.onplaying=null;track.pause();track.removeAttribute('src');track.load();}
@@ -567,7 +574,7 @@
       try{
         graph=new AudioCtx();
         track=new window.Audio();track.loop=true;
-        gain=graph.createGain();gain.gain.value=ducked ? 0.20 : 1;
+        gain=graph.createGain();gain.gain.value=ducked ? underVoice : 1;
         graph.createMediaElementSource(track).connect(gain);gain.connect(graph.destination);
         track.onpause=()=>{control.textContent='♫ 음악 재생';};
         track.onplaying=()=>{control.textContent='Ⅱ 음악 일시정지';};
@@ -1233,9 +1240,11 @@
   }
   // The browser owns audio focus. Never pause, unmute or start another app.
   // Store a preference for this browser, independent of game and officer.
-  const musicPreferenceKey='km.broadcast.music.v1';
+  // The installed app previously defaulted to mixing. Start it in priority
+  // once, independently of Safari/Kakao, and remember any subsequent choice.
+  const musicPreferenceKey=installedApple()?'km.broadcast.installed.v2':'km.broadcast.music.v1';
   const audioOptions=[
-    ['playback','방송 우선',''],
+    ['playback','방송 우선','다른 앱의 음악을 멈춥니다. 방송 후 필요하면 제어센터에서 다시 재생하세요.'],
     ['transient-solo','잠시 멈춤','음악이 자동으로 재개되지 않을 수 있어요.'],
     ['transient','함께 재생','무음 모드를 꺼 주세요. 종료 방송은 안내만 나와요.']
   ];
@@ -1247,16 +1256,15 @@
     }catch{}
   }
   // iPadOS home-screen apps cannot tell the interrupted music app to resume.
-  // Keep an explicit playback choice, but retire the old solo setting there.
   function installedApple(){
     const nav=globalThis.navigator;
-    return nav?.standalone===true||!!(window.matchMedia?.('(display-mode: standalone)').matches&&
+    return nav?.standalone===true||!!(globalThis.window?.matchMedia?.('(display-mode: standalone)')?.matches&&
       (/iPad|iPhone|iPod/.test(nav?.userAgent)||(/Macintosh/.test(nav?.userAgent)&&nav?.maxTouchPoints>1)));
   }
   function audioMode(){
     let value=savedAudio;
     try{value??=localStorage.getItem(musicPreferenceKey);}catch{}
-    if(installedApple()&&value!=='playback')value='transient';
+    if(installedApple()&&value!=='transient')value='playback';
     return audioOptions.find(([mode])=>mode===value)||audioOptions[0];
   }
   function musicSettings(grid){
@@ -1335,11 +1343,12 @@
   }
   // Raise quieter syllables by up to 5 dB, with a smooth knee on peaks.
   // Work on a copy so replay never amplifies a previously processed take.
-  function clearVoice(ctx,buffer,seconds=buffer.duration){
+  function clearVoice(ctx,buffer,seconds=buffer.duration,keepTail=false){
     const length=Math.min(buffer.length,Math.ceil(seconds*buffer.sampleRate));
-    const out=ctx.createBuffer(buffer.numberOfChannels,length,buffer.sampleRate);
+    const out=ctx.createBuffer(buffer.numberOfChannels,keepTail?buffer.length:length,buffer.sampleRate);
     for(let c=0;c<buffer.numberOfChannels;c++){
       const src=buffer.getChannelData(c),dst=out.getChannelData(c);
+      if(keepTail&&length<buffer.length)dst.set(src.subarray(length),length);
       for(let i=0;i<length;i++){
         const x=src[i]*1.78,a=Math.abs(x);
         dst[i]=a<=.55?x:Math.sign(x)*(.55+.35*Math.tanh((a-.55)/.35));
@@ -1505,6 +1514,9 @@
       music?.setDuck(true);
       item.mix=audioMode()[0]==='transient';
       if(item.mix)acquireMix(item);else requestAudio(item);
+      // Use the same speech enhancement on the installed app's exclusive
+      // route. Keep the media fallback if WebKit declines the category.
+      item.enhance=item.mix||!!(installedApple()&&item.mode==='playback');
     }
     function playPA(kind,job){
       // A manual play consumes this device's pending reservation, including
@@ -1530,7 +1542,7 @@
           // The current closing file ends with 40.2 s of instrumental music
           // after a 1.04 s pause. Don't layer a second song over a playlist.
           const speech=closing&&Math.abs(buffer.duration-55.104)<.15?14.4:buffer.duration;
-          src.buffer=item.mix?clearVoice(ctx,buffer,speech):buffer;
+          src.buffer=item.enhance?clearVoice(ctx,buffer,speech,!item.mix):buffer;
           src.connect(ctx.destination);src.onended=done;
           src.start();
           if(closing)music.closing(true);
@@ -1557,10 +1569,9 @@
         };
         if(job){
           playBuffer(job.ctx,job.buffer);
-        }else if(item.mix){
-          // HTML media elements can claim exclusive playback on iOS.
-          // Use the same mixable Web Audio path as court calls, including
-          // the first chime. Never retry a failed broadcast as media.
+        }else if(item.enhance){
+          // Request focus before starting Web Audio. Do not retry a failed
+          // announcement through a second audio path.
           const ctx=item.ctx=openBroadcastContext();
           item.download=new AbortController();
           item.startup=setTimeout(fail,6000);
@@ -1687,7 +1698,7 @@
           item.timer=setTimeout(()=>stop(item),Math.max(35000,phrase.length*600));
           const playBuffer=(buffer,done,when=0)=>{
             const source=item.source=ctx.createBufferSource();
-            source.buffer=item.mix?clearVoice(ctx,buffer):buffer;source.connect(ctx.destination);source.onended=done;source.start(when);
+            source.buffer=item.enhance?clearVoice(ctx,buffer):buffer;source.connect(ctx.destination);source.onended=done;source.start(when);
           };
           // A cold round uses one unlocked context and one chime. Each
           // single-court buffer includes one take and a .30s tail.
