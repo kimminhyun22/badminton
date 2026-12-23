@@ -667,6 +667,7 @@ function menuRequest(op){
   const call=!!singleCall||/^(?:전체|전코트|다음(?:경기|대진|라운드|게임)?|준비된대진)(?:을|를)?(?:호명|불러|불러줘|불러주세요|불러봐)(?:해줘|해주세요|해)?$/.test(line);
   if(!roster&&!bracket&&!swap&&!board&&!call)return false;
   if(navigator.onLine===false||operator()?.id!==owner)bad('연결과 운영 권한을 확인하세요.');
+  if(call&&globalThis.CourtCall?.isIPad?.()===false)bad('방송은 아이패드에서만 사용할 수 있어요.');
   if(board||call){
     if(!connected||!hasBoard())bad('대진판 연결을 확인하세요.');
     if(call){

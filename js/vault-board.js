@@ -32,9 +32,9 @@
     if(!valid(token))return invalid();
     el('forget').hidden=false;
   }else el('home').hidden=false;
-  let signin;
+  let signin,viewerName='',lastBoard;
   function reset(){
-    signin?.close();
+    signin?.close();lastBoard=null;
     epoch++;clearTimeout(timer);inFlight=false;
     display.clear();
   }
@@ -45,7 +45,7 @@
   function close(){
     reset();closed=true;
     message('대진판을 닫았습니다.');
-    el('retry').textContent='대진판 다시 열기';
+    el('retry').textContent='다시 보기';
     el('retry').hidden=false;
   }
   function usable(){
@@ -101,30 +101,36 @@
       #bandOfficerLogin button[type=submit]{background:#222226;color:white;border-color:#ff8d35}
       #bandOfficerLogin button:disabled{opacity:.55}
       #bandOfficerLogin div{display:grid;grid-template-columns:1fr 1.5fr;gap:10px}
-      #bandOfficerLogin button.owner{font-size:14px;color:#64646a;min-height:44px;border:0}
       #bandOfficerLogin small{color:#a93115;word-break:keep-all}
       #bandOfficerLogin small:empty{display:none}`;
     const form=add(dialog,'form');
-    add(form,'strong','임원 로그인').id='bandOfficerTitle';
+    add(form,'strong','이름으로 로그인').id='bandOfficerTitle';
     const field=add(form,'input');
     field.placeholder='본인 이름';field.setAttribute('aria-label','본인 이름');
-    field.required=true;field.maxLength=80;field.autocomplete='off';field.enterKeyHint='go';
+    field.value=viewerName;field.required=true;field.maxLength=80;field.autocomplete='off';field.enterKeyHint='go';
     const msg=add(form,'small');msg.setAttribute('role','status');
     const line=add(form,'div');
     const cancel=add(line,'button','취소');cancel.type='button';cancel.onclick=()=>dialog.close();
-    const enter=add(line,'button','운영 시작');enter.type='submit';
-    const admin=add(form,'button','관리자 계정으로 열기');
-    admin.className='owner';admin.type='button';admin.onclick=()=>{dialog.close();operate(true);};
+    const enter=add(line,'button','확인');enter.type='submit';
+    if(viewerName){
+      const leave=add(form,'button','로그아웃');leave.type='button';
+      leave.onclick=()=>{viewerName='';dialog.close();showBoard();};
+    }
     dialog.onclose=()=>{if(signin===dialog)signin=null;dialog.remove();};
     const current=()=>version===epoch&&dialog.open&&signin===dialog&&usable();
     form.onsubmit=async event=>{
       event.preventDefault();
-      const name=field.value.trim();
+      const name=field.value.trim().normalize();
       if(!name||enter.disabled||!current())return;
       enter.disabled=field.disabled=true;msg.textContent='';enter.textContent='확인 중…';
       try{
-        const {data}=await read({action:'bandLogin',gameId,token,name});
+        const {data}=await read({action:'bandLogin',gameId,token,name,entry:'name'});
         if(!current())return;
+        if(data?.operator===false&&!data.token&&!data.memberId){
+          try{sessionStorage.removeItem('minton_operator_tab_'+gameId);}catch{}
+          viewerName=name;
+          dialog.close();showBoard();return;
+        }
         if(!valid(data?.token)||data.token===token||!/^ro_[0-9a-f]{32}$/.test(data.memberId))stale();
         try{
           const key='minton_operator_tab_'+gameId;
@@ -132,30 +138,32 @@
           sessionStorage.setItem(key,entry);
           if(sessionStorage.getItem(key)!==entry)throw Error('storage');
         }catch{msg.textContent='Safari 또는 Chrome에서 링크를 열어 주세요.';return;}
-        dialog.close();operate();
+        viewerName='';dialog.close();operate();
       }catch(err){
         if(!current())return;
         msg.textContent=err.code==='functions/resource-exhausted'?'잠시 후 다시 입력하세요.':
-          err.code==='functions/permission-denied'?'이름과 임원 등록 여부를 확인하세요.':'연결을 확인하고 다시 시도하세요.';
+          err.code==='functions/permission-denied'?'이름과 링크를 확인하세요.':'연결을 확인하고 다시 시도하세요.';
       }finally{
-        if(current()){enter.disabled=field.disabled=false;enter.textContent='운영 시작';field.focus();field.select();}
+        if(current()){enter.disabled=field.disabled=false;enter.textContent='확인';field.focus();field.select();}
       }
     };
-    dialog.showModal();field.focus();
+    dialog.showModal();field.focus();field.select();
   }
-  function operate(ownerOnly=false){
+  function operate(){
     if(!band||!usable())return;
-    // Never forward the posted credential. The private page checks the
-    // owner's account or revalidates a personal grant already in this tab.
-    let staff=false;
-    try{
-      const prior=JSON.parse(sessionStorage.getItem('minton_operator_tab_'+gameId));
-      staff=!ownerOnly&&valid(prior?.token)&&!!prior.memberId;
-    }catch{}
+    // The private page revalidates the individual grant held in this tab.
     const url=new URL(gameId[0]==='P'?'view.html':'checkin.html',location.href);
     url.searchParams.set('id',gameId);
-    if(!staff)url.searchParams.set('owner','1');
     location.assign(url.href);
+  }
+  function showBoard(){
+    if(!lastBoard||!usable())return;
+    const options=band?{audience:true,viewerName}:{broadcast:route(epoch)};
+    if(band&&lastBoard.nameLogin){
+      options.onLogin=loginByName;
+      options.loginLabel=viewerName?viewerName+' · 조회':'로그인';
+    }
+    display.show(lastBoard,{onClose:close,onRetry:refresh,...options});
   }
   function retry(text){
     message(text);
@@ -172,8 +180,7 @@
       const {data}=await read({action:'board',gameId,...(token?{token}:{})});
       if(version!==epoch||!usable())return;
       if(!data?.board||data.operator!==false||data.session)stale();
-      display.show(data,{onClose:close,onRetry:refresh,...(band?
-        {audience:true,onLogin:data.nameLogin?loginByName:operate,loginLabel:data.nameLogin?'임원 로그인':'운영'}:{broadcast:route(version)})});
+      lastBoard=data;showBoard();
       failures=0;
       message('');
       timer=setTimeout(refresh,band?10000:3000);

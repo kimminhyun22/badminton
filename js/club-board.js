@@ -48,6 +48,7 @@
     #clubPublicBoard button:disabled{opacity:.55;cursor:default}
     #clubPublicBoard .cb-details{color:#c6e3d9;margin:.55em 0 0;font-size:max(15px,.68em)}
     #clubPublicBoard .cb-details:empty{display:none}
+    #clubPublicBoard .cb-mine{outline:2px solid #ff994f;outline-offset:-2px;border-radius:10px}
     #clubPublicBoard .cb-finished{color:#c1d6cf}
     #clubPublicBoard h2{font-size:.85em;color:#a6f2c6;margin:.7em 0 .35em}
     #clubPublicBoard>div>div{display:grid;grid-template-columns:20% minmax(0,1fr) 6% minmax(0,1fr);align-items:center;text-align:center;
@@ -82,7 +83,7 @@
   if(audience){call.hidden=true;dialog.classList.add('cb-audience');}
   const announcer=audience?null:globalThis.CourtCall?.create(call,status);
   function choices(includeCurrent=false){
-    if(audience)return [];
+    if(!announcer)return [];
     const b=latest.board;
     // Daily courts are replay targets only, even when the queue is empty.
     const queue=b.round||b.active?.some(m=>m.round)?b:{...b,active:[]};
@@ -103,6 +104,8 @@
   }
   function row(parent,label,m,cls){
     const item=make(parent,'div',null,cls);
+    const me=standalone?.viewerName;
+    if(me&&m&&(m.t1.includes(me)||m.t2.includes(me)))item.classList.add('cb-mine');
     const cue=m&&choices(true).find(c=>c.m===m&&m.court);
     if(cue){
       const b=make(item,'button',label+' ▶','court-play');
@@ -267,7 +270,7 @@
         };
         if(action.nextSibling!==close){head.append(action);head.append(close);}
       }else if(typeof options.onLogin==='function'){
-        action.textContent=options.loginLabel||'임원 로그인';
+        action.textContent=options.loginLabel||'로그인';
         action.onclick=()=>{
           if(dialog.open&&standalone===options&&!failure)options.onLogin();
         };

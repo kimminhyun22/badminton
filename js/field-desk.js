@@ -463,6 +463,7 @@ function leaveDesk(){
 function openMenu({tool,court,rank}){
   const state=actionState();
   if(state.reasons?.[tool])throw Error(state.reasons[tool]);
+  if(tool==='call'&&globalThis.CourtCall?.isIPad?.()===false)throw Error('방송은 아이패드에서만 사용할 수 있어요.');
   if(tool==='board'||tool==='call'){
     dialog.close();
     if(!board.open)openBoard();

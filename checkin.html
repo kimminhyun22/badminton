@@ -7662,7 +7662,7 @@ async function sendOfficialCourtComplete(actorId,matchId,event,beforeSend){
   const autoHandoff=session?.capabilities?.officialAutoHandoffV1===true;
   const call=autoHandoff&&!isSampleMode()&&globalThis.fieldHandoff?.enabled()&&officialServerReady();
   const confirmText=autoHandoff
-    ? `${activeMatchLabel(m)}\n\n경기를 종료할까요?\n${call?'다음 조가 배정되면 이 기기에서 바로 호명합니다.':'다음 조가 배정되면 방송에서 직접 호명하세요.'}`
+    ? `${activeMatchLabel(m)}\n\n경기를 종료할까요?${!globalThis.fieldHandoff?'':call?'\n다음 조가 배정되면 이 기기에서 바로 호명합니다.':'\n다음 조가 배정되면 방송에서 직접 호명하세요.'}`
     : `${activeMatchLabel(m)}\n\n경기를 종료하고 다음 대진을 ${m.court||''}코트 입장 대기로 올릴까요?`;
   if(!confirm(confirmText))return;
   beforeSend?.();

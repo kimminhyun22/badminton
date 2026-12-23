@@ -390,7 +390,7 @@
     const label=el(box,'label','경기 이름'),input=el(label,'input');
     input.maxLength=48;
     input.value=defaultTitle(draft);
-    el(box,'p','새 비공개 경기를 만듭니다. 30일 동안 운영할 수 있어요. 임원에게는 직접 공유할 때만 권한이 생깁니다.');
+    el(box,'p','새 비공개 경기를 만듭니다. 30일 동안 운영할 수 있어요. 밴드 링크를 공유하면 명부에 지정한 임원이 운영할 수 있어요.');
     const row=el(box,'div',null,'line');
     button(row,'저장하고 목록 보기',()=>run(async current=>{
       const title=cleanTitle(input.value);
@@ -430,7 +430,6 @@
     const band=el(body,'section',null,'band');
     const actions=el(body,'div',null,'line');
     link(actions,'운영',href(game.gameId,false),'primary grow');
-    link(actions,'대진판 열기',href(game.gameId,true),'grow');
     const staff=el(body,'details',null,'staff');
     el(staff,'summary','임원 권한 관리');
     staff.open=staffOpen;
@@ -463,8 +462,9 @@
       if(p.revokeOnly)el(name,'small','이전 링크 · 회수만 가능');
       else if(board){
         const club=shares.rosterName?shares.rosterName+' · ':'';
-        if(p.enabled)el(name,'small',when(p.expiresAt)+'까지 · '+(shares.bandNames?'임원 이름 로그인':'조회 전용'));
-        el(name,'small',login?club+'회원은 바로 조회, 임원은 이름으로 운영합니다.':'회원 조회 전용 · '+(choices.length?'임원 명부를 선택하세요.':'연결된 명부에 운영 가능한 임원이 없습니다.'));
+        if(p.enabled)el(name,'small',when(p.expiresAt)+'까지 · '+(shares.bandNames?'이름으로 로그인':'조회 전용'));
+        el(name,'small',login?club+'본인 이름으로 로그인하면 지정된 임원은 바로 운영합니다.':'회원 조회 전용 · '+(choices.length?'임원 명부를 선택하세요.':'연결된 명부에 운영 가능한 임원이 없습니다.'));
+        if(login&&p.enabled&&!shares.bandNames)el(name,'small','이전 링크는 조회 전용입니다. 운영하려면 새 링크를 발급하세요.');
         if(login)el(name,'small','임원 이름을 아는 사람도 운영할 수 있어요. 밴드 안에서만 공유하세요.');
         if(!p.enabled)el(name,'small','최대 48시간');
       }else el(name,'small',viaName?'이름 로그인'+(p.enabled?' · 개인 링크 사용 중':''):p.blocked&&!p.enabled?'운영 중지':'임원 운영'+(p.enabled?' · '+when(p.expiresAt)+'까지':''));

@@ -1002,7 +1002,7 @@
         unit=u;linked=paired=true;linkCode='';show(link,false);show(off,true);
         tip('이 기기로 방송 중');poll(u);prepare();
       }catch{
-        if(validOpen(u,g))hint('방송을 연결하지 못했습니다. 임원 로그인과 소리 설정을 확인하세요.');
+        if(validOpen(u,g))hint('방송을 연결하지 못했습니다. 운영 권한과 소리 설정을 확인하세요.');
       }finally{
         if(unit!==u)release(u);
         if(opening===u){opening=null;picker();}
@@ -1514,7 +1514,17 @@
     }
     return {begin,manual,clear,wake,update,switchMode,enabled:()=>enabled};
   }
+  // iPadOS may report a desktop user agent. A wide screen alone is not an iPad.
+  function isIPad(){
+    const nav=globalThis.navigator,ua=nav?.userAgent||'';
+    if(/iPhone|iPod|Android/i.test(ua))return false;
+    return /iPad/i.test(ua)||!!(nav?.maxTouchPoints>1&&(nav.platform==='MacIntel'||/Macintosh/i.test(ua)));
+  }
   function create(button,status){
+    if(!isIPad()){
+      if(button){button.hidden=true;if(button.style)button.style.display='none';}
+      return;
+    }
     let remotePanel,available=new Set(),active=null,preferred='',first='';
     let listener,waiting,localKey;
     const changed=()=>{remotePanel?.prepare();listener?.();};
@@ -2138,6 +2148,7 @@
   function mainSender(read){
     if(typeof HTMLDialogElement==='undefined'||!document.body?.append)return;
     const screen=operatorScreen();
+    if(!isIPad())return ()=>screen(read());
     const dock=document.createElement('div'),sheet=document.createElement('dialog');
     dock.className='pa-main';dock.hidden=true;
     const symbol=path=>'<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
@@ -2476,6 +2487,6 @@
     });
     return sync;
   }
-  globalThis.CourtCall={create,daily,dailyOpening,team,batch,warm,mainSender,callScope};
+  globalThis.CourtCall={create,daily,dailyOpening,team,batch,warm,mainSender,callScope,isIPad};
   if(typeof module==='object'&&module.exports)module.exports={mainSender,mix,parsePack,team,batch,extend,boardRows,batches,warm};
 })();

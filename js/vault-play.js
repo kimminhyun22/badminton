@@ -160,7 +160,7 @@
   }
   async function leave(){
     if(!owner){
-      end('임원 운영을 종료했습니다.');
+      end('로그아웃했습니다.');
       if(fromBand)location.replace('vault-board.html?id='+encodeURIComponent(gameId)+'&band=1');
       return;
     }
@@ -209,7 +209,7 @@
     document.body.classList.remove('vault-locked');
     title.textContent=s.title||data.clubName;
     share.hidden=!owner;placeAccount();
-    notice(owner?'관리자':a.name+' · 이 경기 임원',owner?'로그아웃':'임원 나가기',leave,false);
+    notice(owner?'관리자':a.name+' · 운영','로그아웃',leave,false);
     remember();
     if(changed||data.receipt)page.render();
     if(team)window.vaultTeamConnection?.(true);
@@ -328,7 +328,15 @@
     window.addEventListener('offline',()=>{if(!stopped&&current())failure();});
     window.addEventListener('online',read);
     window.addEventListener('pagehide',()=>{if(!stopped&&current()){clear();notice('운영 권한을 확인하고 있습니다.');}});
-    window.addEventListener('pageshow',read);
+    window.addEventListener('pageshow',()=>{
+      if(fromBand){
+        let saved;
+        try{saved=JSON.parse(sessionStorage.getItem(key));}catch{}
+        // A cached operator page must not restore a previous user's identity.
+        if(saved?.token!==token||saved?.memberId!==memberId){stopped=true;clear();return;}
+      }
+      read();
+    });
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)read();});
     setInterval(read,5000);
     setInterval(()=>{
