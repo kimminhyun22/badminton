@@ -2419,6 +2419,16 @@ summary:focus-visible{
 .official-overview-actions button.pair.picking{background:#f3e8ff;border-color:#c4b5fd;}
 .official-overview-actions button.helper{border-color:#cfe4d8;color:#2f6b4f;}
 .official-overview-actions button.helper.on{background:#eaf7f0;}
+.vault-party-add{display:flex;gap:8px;margin:10px 0}
+.vault-party-add select,.vault-party-add button{min-height:44px;border-radius:10px;border:1px solid #d9d9df;background:white;color:#232328;padding:6px 10px;font:inherit}
+.vault-party-add select{min-width:0;flex:1;font-size:16px}
+.vault-party-add button{font-weight:700;border-color:#ff8229}
+.vault-party-add button:disabled{opacity:.5}
+.vault-play #lookupPanel .vote-summary{margin:0 0 10px}
+.vault-play #lookupPanel .toolbar{margin:10px 0 0}
+.vault-play #lookupPanel .search{min-width:0}
+.vault-play #lookupPanel .vote-chip span,.vault-play .my-action-panel .after-party-quick small{font-size:12px}
+.vault-play .official-overview-list[data-filter="party"] .done{min-height:44px;font-size:14px}
 /* 머리글의 닫기(×)가 모든 button 을 30px 원으로 만들어서, 복사 버튼은
    더 구체적인 선택자로 되돌립니다. */
 .official-overview-detail-head .official-overview-copy{
@@ -3624,6 +3634,7 @@ function sessionSetupEligible(){
   return session?.event?.operationStarted===false;
 }
 function isLiveOperatorPlayer(player){
+  if(globalThis.VaultPlay)return !!player&&player===globalThis.VaultPlay.actor&&globalThis.VaultPlay.canOperate();
   // 지난 운동 끝에 「종료」로 남은 클럽 임원은 다음 운동일에 아무것도 못 보내는 상태가 된다 —
   // 정체된 세션에서만 운영자로 인식해 「새 운동일 시작」을 누를 수 있게 한다. 다른 명령은
   // 서버의 상태 게이트가 거절하므로 권한이 넓어지지 않는다(운영자 2026-09-13).
@@ -3767,7 +3778,9 @@ function lastCompleteKey(){
 }
 function getLastSent(){
   if(globalThis.clubCheckin){
-    const actor=globalThis.clubCheckin.actor;
+    const actor=globalThis.VaultPlay?.player||globalThis.clubCheckin.actor;
+    // 출전하지 않는 명부 회원도 이름 로그인 뒤에는 경기 현황을 볼 수 있습니다.
+    if(!actor&&globalThis.VaultPlay?.scope&&session)return {playerId:'viewer:'+globalThis.VaultPlay.scope};
     return actor?{playerId:actor.id,playerName:actor.name,status:actor.status}:null;
   }
   try{return JSON.parse(localStorage.getItem(lastKey())||'null');}catch(e){return null;}
@@ -4020,6 +4033,16 @@ function setOfficialOverviewFilter(filter){
   render();
   setTimeout(()=>document.getElementById('officialOverviewDetail')?.scrollIntoView({block:'nearest'}),0);
 }
+function vaultPartyAddHtml(){
+  const choices=officialOverviewPlayers('total').filter(p=>!afterPartyEntry(p.id));
+  if(!choices.length)return '';
+  return `<div class="vault-party-add">
+    <select id="vaultPartyTarget" aria-label="뒷풀이 대리 신청할 선수"><option value="">선수 선택</option>
+      ${choices.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}${p.isGuest?' · 게스트':''}</option>`).join('')}
+    </select>
+    <button type="button" ${sendingKey?'disabled':''} onclick="toggleAfterParty(document.getElementById('vaultPartyTarget').value,true)">대신 신청</button>
+  </div>`;
+}
 function officialOperationsSummaryHtml(player){
   if(!isLiveOperatorPlayer(player))return '';
   const summary=voteSummary();
@@ -4034,7 +4057,7 @@ function officialOperationsSummaryHtml(player){
     {key:'preArrival',label:'도착 전',value:summary.preArrival,cls:summary.preArrival?'alert':''},
     {key:'party',label:'뒷풀이',value:afterPartyNames().length,cls:'party'}
   ];
-  if(globalThis.clubCheckin)cards.splice(cards.findIndex(card=>card.key==='party'),1);
+  if(globalThis.clubCheckin&&!globalThis.VaultPlay)cards.splice(cards.findIndex(card=>card.key==='party'),1);
   const selected=cards.find(card=>card.key===officialOverviewFilter);
   const detailPlayers=selected?officialOverviewPlayers(selected.key):[];
   const copyBtn=selected&&selected.key==='party'&&player.isClubOfficial
@@ -4042,6 +4065,7 @@ function officialOperationsSummaryHtml(player){
     : '';
   const detail=selected?`<div class="official-overview-detail" id="officialOverviewDetail" tabindex="-1">
     <div class="official-overview-detail-head"><b>${esc(selected.label)} ${detailPlayers.length}명</b>${copyBtn}<button type="button" onclick="setOfficialOverviewFilter('${selected.key}')" aria-label="${esc(selected.label)} 명단 닫기">×</button></div>
+    ${globalThis.VaultPlay&&selected.key==='party'?vaultPartyAddHtml():''}
     <div class="official-overview-list" data-filter="${selected.key}">${detailPlayers.length?detailPlayers.map(item=>`<div class="official-overview-player"><span class="official-overview-player-info"><span class="official-overview-name-line"><b>${esc(item.name)}</b>${officialGuestRenameButton(player,item,selected.key)}${officialPlayerRemoveButton(player,item,selected.key)}</span><small>${selected.key==='party'?'뒷풀이 참석':`${(item.status==='playing'||item.currentMatchId)?'<i class="live-dot" aria-hidden="true"></i>':''}${esc(compactLabel(item.status))} · 완료 ${Number(item.games||0)}게임`}</small></span>${officialOverviewStatusButtons(player,item,selected.key)}</div>`).join(''):'<div class="official-overview-player"><b>해당 회원 없음</b></div>'}</div>
   </div>`:'';
   // 가끔 쓰는 도구는 상단에 모드로 둡니다. 삭제는 선수 이름 옆에서 바로 처리합니다.
@@ -4610,7 +4634,7 @@ function nextQueueNoticeHtml(playerId){
   const order=q.idx?`${q.idx}순위`:'';
   const timeInfo=nextQueueTimeInfo(q);
   const qid=q.queueId||q.id||'';
-  const canRest=!!qid&&q.cueState==='free'&&q.targetCourt&&!q.restPass;
+  const canRest=!globalThis.VaultPlay&&!!qid&&q.cueState==='free'&&q.targetCourt&&!q.restPass;
   const title=['다음 대진',order,timeInfo.main].filter(Boolean).join(' · ');
   return `<div class="next-queue-notice" data-next-queue-player="${esc(playerId)}">
     <div class="next-queue-headline"><b class="next-queue-title">${esc(title)}</b>${partnerMatchBadge(q)}${fairnessCorrectionBadge(q)}</div>
@@ -4997,7 +5021,7 @@ function renderEvent(){
     :null);
   const canOfficialOperate=!!(isLiveOperatorPlayer(selectedPlayer)&&session?.capabilities?.officialOpsV1===true);
   const flowPaused=!!ev.paused;
-  const summary=`<span class="event-chip">${ev.activeCount||0}경기 진행중</span><span class="event-chip">${ev.completed||0}경기 완료</span>${globalThis.clubCheckin||canOfficialOperate?'':`<span class="event-chip gold">뒷풀이 ${afterPartyNames().length}명</span>`}`;
+  const summary=`<span class="event-chip">${ev.activeCount||0}경기 진행중</span><span class="event-chip">${ev.completed||0}경기 완료</span>${(globalThis.clubCheckin&&!globalThis.VaultPlay)||canOfficialOperate?'':`<span class="event-chip gold">뒷풀이 ${afterPartyNames().length}명</span>`}`;
   placeEventPanelForViewer(canOfficialOperate);
   // 경기 종료 뒤 잠깐 비어도 운영 코트 자체가 사라지지는 않습니다.
   officialFinishGuard?.observe(checkinId,ev.active||[]);
@@ -5043,7 +5067,7 @@ function renderEvent(){
   const lastComplete=getLastComplete();
   const next=nextList.map((m,index)=>{
     const inQueue=selectedId&&m.queueId&&(m.playerIds||[]).includes(selectedId);
-    const canRest=inQueue&&m.cueState==='free'&&m.targetCourt&&!m.restPass;
+    const canRest=!globalThis.VaultPlay&&inQueue&&m.cueState==='free'&&m.targetCourt&&!m.restPass;
     const cueText=canOfficialOperate?officialQueueCueText(m):memberQueueCueText(m);
     const actionParts=[];
     // 일시정지된 대진에 「조금 쉬고」 알약을 따로 띄우지 않습니다(운영자
@@ -5129,6 +5153,45 @@ function renderMemberPageState(){
   const live=!!(ev&&!done);
   el.textContent=done?'운동 종료':live?'LIVE':session?'준비 중':'확인 중';
   el.className=`km-member-state ${done?'done':live?'live':session?'ready':''}`.trim();
+}
+function renderVaultParticipants(){
+  if(!session||!globalThis.VaultPlay?.scope||globalThis.VaultPlay.canOperate())return;
+  const players=memberIdentityPlayers().filter(p=>!p.registrationCancelled);
+  const query=document.getElementById('search').value.trim();
+  const matches=players.filter(p=>playerMatchesQuery(p,query)).sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+  const box=document.getElementById('players');
+  document.getElementById('countPill').textContent=matches.length+'명';
+  const label=document.querySelector('#playerListFold summary');
+  if(label)label.textContent='선수 명단 · '+players.length+'명';
+  box.className=matches.length?'':'empty';
+  box.innerHTML=matches.map(p=>playerCardHtml(p,'disabled',{readonly:true})).join('')||
+    (query?'검색 결과가 없습니다.':'아직 등록된 선수가 없습니다.');
+}
+function renderVaultDaily(){
+  const page=globalThis.VaultPlay;
+  if(!page?.scope||!session)return;
+  const actor=page.canOperate()?page.actor:null;
+  renderMemberPageState();
+  if(!session.event.operationStarted)document.getElementById('memberPageState').textContent='운동 준비 중';
+  renderOfficialQuickMenu();
+  renderEvent();
+  placeEventPanelForViewer(!!actor);
+  // 운영 권한은 서버가 지정한 actor에만, 본인 카드와 예약은 실제 출전 ID에만 연결합니다.
+  const player=page.player&&session.players.find(p=>p.id===page.player.id&&!p.registrationCancelled);
+  renderMyCard(player?{playerId:player.id}:null,session.players);
+  renderOperatorPanel(document.getElementById('officialPanel'),actor);
+  refreshOfficialConnection();
+  const lookup=document.getElementById('lookupPanel');
+  lookup.classList.toggle('hidden',!!actor);
+  if(!actor){
+    if(!player){
+      const panel=document.getElementById('afterPartyPanel');
+      panel.innerHTML=afterPartyCardHtml(null,'disabled');
+      panel.classList.toggle('hidden',!panel.innerHTML);
+    }
+    renderVoteSummary();
+    renderVaultParticipants();
+  }
 }
 function render(){
   if(globalThis.clubCheckin)return globalThis.clubCheckin.render?.();
@@ -5227,7 +5290,7 @@ function statusActionKeys(p,keys){
   return keys.filter(key=>key==='rest'||key==='done');
 }
 function statusButtons(p,keys,disabled){
-  const existing=new Set((session?.statuses||[]).map(s=>s.key));
+  const existing=new Set(globalThis.VaultPlay?MAIN_STATUS_KEYS:(session?.statuses||[]).map(s=>s.key));
   const selected=getSelectedStatus(p);
   return statusActionKeys(p,keys.filter(k=>k==='toggle'||existing.has(k))).map(k=>{
     const spec=statusButtonSpec(p,k);
@@ -5289,6 +5352,7 @@ function confirmStatusChange(p,status){
   return true;
 }
 function changeSelectedPlayer(){
+  if(globalThis.VaultPlay)return globalThis.VaultPlay.leave();
   const last=getLastSent();
   const name=last&&last.playerName?last.playerName:'현재 선택한 이름';
   if(!confirm(`${name} 선택을 변경할까요?\n다른 분 이름을 대신 누르는 기능이 아니라, 본인 선택을 바로잡기 위한 기능입니다.`))return;
@@ -5306,7 +5370,7 @@ function changeSelectedPlayer(){
   setTimeout(()=>q&&q.focus(),80);
 }
 function selectPlayerIdentity(playerId){
-  if(!session)return;
+  if(!session||globalThis.VaultPlay)return;
   const p=(session.players||[]).find(x=>x.id===playerId);
   if(!p)return toast('선수를 찾지 못했습니다.');
   if(!confirmPlayerIdentity(p))return;
@@ -5349,7 +5413,7 @@ function playerCardHtml(p,disabled,opts={}){
   const mainButtons=(readonly||selectOnly)?'':statusButtons(p,MAIN_STATUS_KEYS,statusDisabledAttr);
   const subSection=(readonly||selectOnly)?'':statusSection(p,'상태 변경',SUB_STATUS_KEYS,statusDisabledAttr);
   const requestBox=(readonly||selectOnly)?'':gameRequestBox(p,requestDisabledAttr);
-  const readonlyNote=readonly?'<div class="request-status">상태 변경은 상단 내 카드에서만 가능합니다.</div>':'';
+  const readonlyNote=readonly&&!globalThis.VaultPlay?'<div class="request-status">상태 변경은 상단 내 카드에서만 가능합니다.</div>':'';
   return `<article class="player ${locked?'locked':''} ${highlighted?'recent':''} ${selectOnly?'selectable':''}"${selectAttr}>
     <div class="phead">
       <div>
@@ -5378,7 +5442,7 @@ function afterPartyPlayers(){
   return Object.entries(partyResponses||{})
     .filter(([id,row])=>row&&row.attending!==false&&byId.has(String(id)))
     .map(([id])=>byId.get(String(id)))
-    .filter(player=>player?.name)
+    .filter(player=>player?.name&&(!globalThis.VaultPlay||!player.registrationCancelled))
     .sort((a,b)=>String(a.name).localeCompare(String(b.name),'ko'));
 }
 function afterPartyNames(){
@@ -5412,12 +5476,13 @@ async function copyAfterPartyRoster(){
   }
 }
 function afterPartyCardHtml(p,disabled){
-  if(!p||session?.capabilities?.afterPartyV1!==true)return '';
+  if((!p&&!globalThis.VaultPlay)||session?.capabilities?.afterPartyV1!==true)return '';
+  if(globalThis.VaultPlay?.canOperate())return '';
   // 임원은 운영 현황의 '뒷풀이' 숫자를 눌러 봅니다. 대시보드가 없는 일반 회원에게만
   // 예전처럼 신청자 명단을 그대로 보여 줍니다(운영자 요청 2026-08-03).
   if(isLiveOperatorPlayer(p))return '';
-  const attending=!!afterPartyEntry(p.id);
-  const canCopyRoster=!!p.isClubOfficial;
+  const attending=!!p&&!!afterPartyEntry(p.id);
+  const canCopyRoster=!globalThis.VaultPlay&&!!p?.isClubOfficial;
   const names=afterPartyNames();
   const previewNames=names.slice(0,8);
   const remainingNames=Math.max(0,names.length-previewNames.length);
@@ -5784,7 +5849,7 @@ function renderMyCard(last,players){
   if(!selected){
     el.classList.add('hidden');
     el.innerHTML='';
-    if(officialPanel){
+    if(officialPanel&&!globalThis.VaultPlay){
       officialPanel.classList.add('hidden');
       officialPanel.innerHTML='';
     }
@@ -5792,15 +5857,16 @@ function renderMyCard(last,players){
       afterPartyPanel.classList.add('hidden');
       afterPartyPanel.innerHTML='';
     }
-    if(fold&&!query)fold.open=true;
+    if(!globalThis.VaultPlay&&fold&&!query)fold.open=true;
     return;
   }
   el.classList.remove('hidden');
-  if(fold&&!query)fold.open=false;
+  if(!globalThis.VaultPlay&&fold&&!query)fold.open=false;
   const initial=String(selected.name||'?').trim().slice(0,1)||'?';
   const selectedState=compactLabel(getSelectedStatus(selected));
   const preArrival=['invited','planned'].includes(String(selected.status||''));
-  const statusDisabledAttr=(sendingKey||selected.locked||eventFlowPaused())?'disabled':'';
+  const playing=globalThis.VaultPlay&&(selected.currentMatchId||selected.status==='playing');
+  const statusDisabledAttr=(sendingKey||selected.locked||playing||eventFlowPaused())?'disabled':'';
   const requestDisabledAttr=(sendingKey||eventFlowPaused())?'disabled':'';
   const afterPartyDisabledAttr=sendingKey?'disabled':'';
   const fair=playerFairnessInfo(selected);
@@ -5835,7 +5901,7 @@ function renderMyCard(last,players){
         <div class="my-card-name">${esc(selected.name)}${selected.isGuest?' <span class="meta">게스트</span>':''}</div>
         <div class="my-status-chips">${statusChips}</div>
       </div>
-      <button class="my-card-change" type="button" onclick="changeSelectedPlayer()">이름 변경</button>
+      ${globalThis.VaultPlay?'':'<button class="my-card-change" type="button" onclick="changeSelectedPlayer()">이름 변경</button>'}
     </div>
     <div class="my-action-panel">
       ${currentMatch}
@@ -5851,7 +5917,7 @@ function renderMyCard(last,players){
     afterPartyPanel.classList.toggle('hidden',!afterPartyHtml);
     afterPartyPanel.innerHTML=afterPartyHtml;
   }
-  renderOperatorPanel(officialPanel,selected);
+  if(!globalThis.VaultPlay)renderOperatorPanel(officialPanel,selected);
 }
 function renderOperatorPanel(officialPanel,selected){
   if(officialPanel){
@@ -5877,6 +5943,7 @@ function renderOperatorPanel(officialPanel,selected){
       const el=document.getElementById(id);
       if(!el)return;
       if(keep[id].c)el.checked=!!keep[id].v;else el.value=keep[id].v;
+      if(id==='vaultPartyTarget'&&el.selectedIndex<0)el.selectedIndex=0;
     });
     const currentList=officialPanel.querySelector('.official-overview-list');
     if(currentList&&currentList.dataset.filter===previousFilter)currentList.scrollTop=listScroll;
@@ -5989,11 +6056,30 @@ function gameRequestBox(p,disabled){
   const cancelledHtml=recentCancelled?`<div class="request-status cancelled">최근 신청이 자동 취소됐습니다.<small>${esc(recentCancelled.reason||reservationRequestLabel(recentCancelled))}</small></div>`:'';
   return cancelledHtml||'';
 }
-async function toggleAfterParty(playerId){
+async function sendVaultMemberChange(send,success){
+  const scope=globalThis.VaultPlay.scope;
+  try{
+    const result=await send();
+    if(session&&scope===globalThis.VaultPlay.scope)toast(result?.ok?success:result?.reason||'저장되지 않았어요. 현재 상태를 확인해 주세요.');
+  }catch{
+    if(session&&scope===globalThis.VaultPlay.scope)toast('저장 결과를 확인하지 못했어요. 현재 상태를 확인해 주세요.');
+  }
+}
+async function toggleAfterParty(playerId,applyOnly=false){
   if(!session||sendingKey)return;
   if(sessionExpired())return showEndedLink();
+  if(globalThis.VaultPlay&&!playerId)return toast('신청할 선수를 선택해 주세요.');
   const p=(session.players||[]).find(x=>x.id===playerId);
   if(!p)return toast('선수를 찾지 못했습니다.');
+  if(globalThis.VaultPlay){
+    const page=globalThis.VaultPlay;
+    const self=page.player?.id===p.id;
+    if(!page.scope||p.registrationCancelled||(!self&&!page.canOperate())||session.capabilities?.afterPartyV1!==true)return;
+    const attending=!afterPartyEntry(playerId);
+    if(applyOnly&&!attending)return toast('이미 신청한 선수입니다.');
+    if(!self&&!confirm(`${p.name} 님의 뒷풀이 ${attending?'참석을 대신 신청':'신청을 취소'}할까요?`))return;
+    return sendVaultMemberChange(()=>page.party(playerId,attending),`${p.name} · 뒷풀이 ${attending?'참석 신청':'신청 취소'}`);
+  }
   if(!confirmPlayerIdentity(p))return;
   const previous=afterPartyEntry(playerId)?{...afterPartyEntry(playerId)}:null;
   const attending=!afterPartyEntry(playerId);
@@ -7929,6 +8015,14 @@ async function sendOfficialCourtUndo(actorId,token,operation){
 }
 async function sendStatus(playerId,status){
   if(blockPausedOperation('선수 상태를 변경'))return;
+  if(globalThis.VaultPlay){
+    const page=globalThis.VaultPlay;
+    if(!page.scope||!session||sendingKey||page.player?.id!==playerId||session.capabilities?.memberStatusServerV1!==true)return;
+    const p=session.players.find(item=>item.id===playerId&&!item.registrationCancelled);
+    if(!p||!['wait','rest','done'].includes(p.status)||p.locked||p.currentMatchId)return;
+    if(!statusActionKeys(p,MAIN_STATUS_KEYS).includes(status)||!confirmStatusChange(p,status))return;
+    return sendVaultMemberChange(()=>page.status(playerId,status),`${p.name} · ${compactLabel(status)}`);
+  }
   if(isSampleMode()){
     if(!session||sendingKey)return;
     if(sessionExpired())return showEndedLink();
@@ -8301,6 +8395,12 @@ function boot(){
   if(/^[PN].{32}$/i.test(clubId)){
     checkinId=clubId;
     globalThis.clubCheckin={gameId:clubId,scope:'',gameDate:'',actor:null,canOperate:()=>false};
+    const lookup=document.getElementById('lookupPanel');
+    const fold=document.getElementById('playerListFold');
+    const toolbar=lookup.querySelector('.toolbar');
+    if(toolbar)fold.querySelector('summary').after(toolbar);
+    if(lookup.prepend)lookup.prepend(document.getElementById('voteSummary'));
+    document.getElementById('search').addEventListener('input',renderVaultParticipants);
     KokMemberLink.waitForData('운동');
     const script=document.createElement('script');
     script.src='js/vault-play.js?v='+APP_VERSION;

@@ -1010,7 +1010,7 @@ function _viewerPartnerText(p){
 }
 
 function setLiveViewerName(name,memberId){
-  if(globalThis.VaultPlay)return;
+  if(globalThis.VaultPlay)return globalThis.VaultPlay.leave();
   _viewerName=String(name||'').trim();
   _viewerMemberId=String(memberId||'');
   if(_viewerName&&!_viewerMemberId&&window._lastLiveData){
@@ -1200,7 +1200,6 @@ function buildTeamOfficialOverview(d,hasMvp=false){
     {key:'late',label:'제외',value:data.late.length,cls:data.late.length?'alert':''},
     {key:'party',label:'뒷풀이',value:data.party.length,cls:'party'}
   ];
-  if(globalThis.VaultPlay)cards.pop(); // 뒤풀이 신청은 공개 경기의 회원 전용 메뉴
   const selected=cards.find(card=>card.key===_teamOfficialOverviewFilter);
   const detailMembers=selected?_teamOfficialOverviewMembers(data,selected.key):[];
   const detail=selected?`<div class="team-official-overview-detail">
@@ -1957,6 +1956,7 @@ function _viewerScheduleHtml(d,current){
 }
 
 function _viewerStatusButtons(current){
+  if(globalThis.VaultPlay?.memberActions===false)return '';
   const nameArg=JSON.stringify(current.n).replace(/"/g,'&quot;');
   const teamKey=current.team||'';
   const lateOn=_lateOn(current.n);
@@ -1979,7 +1979,7 @@ function _viewerStatusButtons(current){
 }
 
 function buildViewerIdentity(d){
-  if(globalThis.VaultPlay)return '';
+  if(globalThis.VaultPlay&&!globalThis.VaultPlay.player)return '';
   const all=_allLiveMembers(d,true);
   if(!all.length) return '';
   const current=_viewerInfo(d);
@@ -1994,7 +1994,7 @@ function buildViewerIdentity(d){
           +'<div class="viewer-identity-role">'+(current.operatorOnly?'':esc(team)+' · ')+esc(_viewerRoleText(current))+'</div>'
           +(partnerText?'<div class="viewer-identity-partner">'+esc(partnerText)+'</div>':'')
         +'</div>'
-        +'<button type="button" onclick="setLiveViewerName(\'\')">변경</button>'
+        +(globalThis.VaultPlay?'':'<button type="button" onclick="setLiveViewerName(\'\')">변경</button>')
       +'</div>'
       +(current.operatorOnly?'':_viewerNextHtml(d,current)
         +_viewerStatusButtons(current)
@@ -2569,6 +2569,13 @@ async function toggleMemberParty(name, team){
     return;
   }
   if(!name) return;
+  if(globalThis.VaultPlay){
+    const attending=!_partyOn(name);
+    if(!attending&&!confirm(name+'님의 뒷풀이 참석을 취소할까요?'))return;
+    const result=await globalThis.VaultPlay.party(name,attending);
+    if(!result.ok)alert(result.reason);
+    return;
+  }
   if(!liveDb || !liveId){
     alert('뒷풀이 참석을 저장할 수 없습니다. 잠시 후 다시 시도해주세요.');
     return;
@@ -2655,7 +2662,7 @@ function buildTeamRosterCard(d){
   const all=showTeam?[...blue,...red]:solo;
   const lateCount=all.filter(p=>_lateOn(p.n)).length;
   const partyCount=all.filter(p=>_partyOn(p.n)).length;
-  const withParty=!globalThis.VaultPlay;
+  const withParty=globalThis.VaultPlay?.memberActions!==false;
   const sortBtn=(key,label)=>'<button type="button" class="team-roster-sort '+(_teamRosterSort===key?'active':'')+'" onclick="setTeamRosterSort(\''+key+'\')">'+label+'</button>';
   return '<details class="info-details primary" id="teamRoster" '+(_teamRosterOpen?'open':'')+' ontoggle="setTeamRosterOpen(this.open)">'
     +'<summary>'+(showTeam?'팀 명단':'명단')+' · 제외 '+lateCount+'명'+(withParty?' · 뒷풀이 '+partyCount+'명':'')+'</summary>'

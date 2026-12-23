@@ -10,7 +10,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
 <meta name="app-version" content="1.10.854">
-<title>민턴LIVE · 대진판</title>
+<title>민턴LIVE · 경기 보기</title>
 <link rel="apple-touch-icon" href="./apple-touch-icon.png?v=1.10.854">
 <link rel="icon" type="image/png" href="./favicon-32.png?v=1.10.854">
 <link rel="stylesheet" href="./css/field-ui.css?v=1.10.854">
@@ -29,12 +29,31 @@ main button{width:100%;font:650 17px/1.4 system-ui;border:0;border-radius:14px;m
 main button:disabled{opacity:.55;cursor:default}
 body #clubPublicBoard footer{flex-wrap:wrap}
 body #clubPublicBoard footer section{max-width:100%}
+body.picker{background:#f6f6f8;color:#19191e}
+.picker main{max-width:840px;padding:max(20px,env(safe-area-inset-top)) clamp(14px,4vw,32px) max(30px,env(safe-area-inset-bottom))}
+.picker header{gap:8px}
+.picker header img{width:32px;height:32px}
+.picker h1{margin:0;font:700 18px/1.4 system-ui}
+.picker #message:empty,#nameError:empty{display:none}
+#chooseName{margin:24px 0 18px;letter-spacing:-.035em;font:750 clamp(21px,5vw,28px)/1.3 system-ui}
+#nameGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+#nameGrid button{margin:0;min-width:0;min-height:54px;border-radius:14px;background:white;border:1px solid #dedee4;box-shadow:0 2px 3px #25252b05;color:#19191e;padding:10px 4px;font:650 clamp(18px,4.7vw,22px)/1.32 system-ui;overflow-wrap:anywhere;touch-action:manipulation}
+#nameGrid button:is(:focus-visible,:active,[aria-busy]){border-color:#ff8626;outline:2px solid #ff862666;background:#fff4e8}
+#nameGrid[aria-busy]{pointer-events:none}
+#nameError{position:sticky;top:8px;background:white;color:#a02b0c;padding:10px;border-radius:10px}
+@media(min-width:510px){#nameGrid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:720px){#nameGrid{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}#nameGrid button{min-height:64px}}
 </style>
 </head>
 <body class="km-board-page">
 <main>
-  <header><img src="./icon-192.png?v=1.10.854" alt="" width="40" height="40"><h1>민턴 대진판</h1></header>
+  <header><img src="./icon-192.png?v=1.10.854" alt="" width="40" height="40"><h1 id="gameName">민턴LIVE</h1></header>
   <p id="message" role="status">대진을 확인하고 있습니다.</p>
+  <section id="bandNames" hidden aria-labelledby="chooseName">
+    <h2 id="chooseName">본인 이름을 눌러 주세요</h2>
+    <p role="status" id="nameError"></p>
+    <div id="nameGrid"></div>
+  </section>
   <button type="button" id="retry" hidden>다시 시도</button>
   <button type="button" id="login" hidden>Google 계정으로 로그인</button>
   <button type="button" id="forget" hidden>이 기기에서 링크 지우기</button>

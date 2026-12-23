@@ -463,9 +463,9 @@
       else if(board){
         const club=shares.rosterName?shares.rosterName+' · ':'';
         if(p.enabled)el(name,'small',when(p.expiresAt)+'까지 · '+(shares.bandNames?'이름으로 로그인':'조회 전용'));
-        el(name,'small',login?club+'본인 이름으로 로그인하면 지정된 임원은 바로 운영합니다.':'회원 조회 전용 · '+(choices.length?'임원 명부를 선택하세요.':'연결된 명부에 운영 가능한 임원이 없습니다.'));
+        el(name,'small',login?club+'본인 이름을 누르면 바로 입장합니다. 지정된 임원은 운영할 수 있어요.':'회원 입장 · '+(choices.length?'임원 명부를 선택하세요.':'연결된 명부에 운영 가능한 임원이 없습니다.'));
         if(login&&p.enabled&&!shares.bandNames)el(name,'small','이전 링크는 조회 전용입니다. 운영하려면 새 링크를 발급하세요.');
-        if(login)el(name,'small','임원 이름을 아는 사람도 운영할 수 있어요. 밴드 안에서만 공유하세요.');
+        if(login)el(name,'small','임원 이름을 누르면 누구나 운영할 수 있어요. 밴드 안에서만 공유하세요.');
         if(!p.enabled)el(name,'small','최대 48시간');
       }else el(name,'small',viaName?'이름 로그인'+(p.enabled?' · 개인 링크 사용 중':''):p.blocked&&!p.enabled?'운영 중지':'임원 운영'+(p.enabled?' · '+when(p.expiresAt)+'까지':''));
       function change(action,restore=false){
@@ -482,7 +482,7 @@
           const gameId=game.gameId,memberId=p.memberId;
           const choice=shares.choice?{choice:shares.choice}:{};
           const result=await client.call({action,gameId,memberId,revision:shares.revision,...(action==='invite'?choice:{}),
-            ...(board&&action==='invite'?{nameLogin:login}:{}),...(restore?{restoreName:true}:{})});
+            ...(board&&action==='invite'?{nameLogin:login,memberLogin:true}:{}),...(restore?{restoreName:true}:{})});
           if(!current())return;
           const updated=await client.call({action:'access',gameId,...choice});
           if(!current())return;

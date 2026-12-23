@@ -34,6 +34,8 @@
     if(saved?.token===token&&memberOk(saved.memberId)){memberId=saved.memberId;fromBand=!fragment&&saved.fromBand===true;}
     remember(); // Keep the invitation only in this tab, including during a service worker reload.
   }
+  const member=fromBand&&/^mb_[a-f0-9]{32}$/.test(memberId);
+  let partyRevision=0;
   globalThis.VaultPlay=page;
   function add(parent,tag,text){
     const node=document.createElement(tag);
@@ -52,8 +54,6 @@
       background:#fff;color:#242429;font:650 15px system-ui;cursor:pointer;touch-action:manipulation}
     #vaultAccount button[hidden]{display:none!important}
     #vaultAccount button.primary{color:white;background:#26262b}
-    body.vault-play .team-official-overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))!important}
-    body.vault-play .team-official-overview-stat:nth-child(n){grid-column:auto!important}
     body.vault-locked>:not(header,#vaultAccount,#memberLinkNotice,script,style){display:none!important}
   `;
   document.body.classList.add('vault-play','vault-locked');
@@ -83,7 +83,8 @@
   let auth,user,authApi,call,revision=-1,expires=0,start=0;
   let epoch=0,readId=0,reading=false,busy=false,stopped=false,choosing=false;
   const current=()=>owner?!!user&&user.uid===auth?.currentUser?.uid:tokenOk(token);
-  const canOperate=()=>!stopped&&current()&&!!page.actor&&!!page.scope&&Date.now()<expires&&navigator.onLine!==false;
+  const canView=()=>!stopped&&current()&&!!page.scope&&Date.now()<expires&&navigator.onLine!==false;
+  const canOperate=()=>canView()&&!!page.actor;
   const credential=()=>owner?{}:{token,memberId};
   const code=e=>String(e?.code||'').replace(/^functions\//,'');
   const denied=e=>['permission-denied','unauthenticated','not-found'].includes(code(e));
@@ -101,7 +102,7 @@
     share.hidden=true;
     epoch++;readId++;reading=busy=choosing=false;
     revision=-1;expires=start=0;
-    page.actor=null;page.scope=page.gameDate='';placeAccount();
+    page.actor=page.player=page.session=null;partyRevision=0;page.scope=page.gameDate='';placeAccount();
     document.body.classList.add('vault-locked');
     title.textContent='클라우드 경기';
     state.textContent='확인 중';state.className='km-member-state';
@@ -117,7 +118,7 @@
       for(const id of ['teamDeskOwner','teamDeskPreview','teamDeskStatus','teamDeskShort'])el(id)?.replaceChildren();
       for(const id of ['teamDeskInput','teamDeskLocks'])el(id).value='';
     }else{
-      session=null;officialRequests=[];sendingKey='';
+      session=null;partyResponses={};officialRequests=[];sendingKey='';
       officialOverviewFilter=officialOverviewMode=officialPartnerPickId='';
       clearLastComplete();
       closeOfficialReplacePicker();closeCourtCompletePicker();
@@ -127,7 +128,8 @@
       for(const id of ['fieldInput','officialStatusSearch'])el(id).value='';
       for(const id of ['officialTaskList','replacePickerList','completePickerList','fieldNow','fieldNext','fieldError','toast',
         'replacePickerSub','replacePickerTitle','guestProfileTitle','guestProfileNotice','officialStatusNotice',
-        'officialPanel','eventPanel'])el(id)?.replaceChildren();
+        'officialPanel','eventPanel','myCard','players','afterPartyPanel','voteSummary'])el(id)?.replaceChildren();
+      el('lookupPanel').classList.add('hidden');
       const form=el('guestProfileForm');
       form.reset();form.oninput=null;
       for(const k of ['actor','target','expectedGender','expectedGrade'])delete form.dataset[k];
@@ -170,48 +172,54 @@
     catch{notice('로그아웃하지 못했습니다.','다시 로그아웃',leave);}
   }
   page.canOperate=canOperate;
-  page.viewer=()=>canOperate()?{...page.actor,n:page.actor.name,operatorOnly:true}:null;
+  page.leave=leave;
+  page.viewer=()=>canView()?(page.player?{n:page.player.n,team:page.player.team,partnerName:page.player.partnerName,
+    ...page.actor,operatorOnly:false}:page.actor?{...page.actor,n:page.actor.name,operatorOnly:true}:null):null;
   page.render=()=>{
-    if(!canOperate())return;
+    if(!canView())return;
     if(team){
       const ended=_liveFinished(_latestLiveData);
       state.textContent=ended?'경기 종료':'LIVE';
       state.className='km-member-state '+(ended?'done':'live');
       render(_latestLiveData);
     }else{
-      renderMemberPageState();
-      if(!session.event.operationStarted)state.textContent='운동 준비 중';
-      renderOfficialQuickMenu();
-      renderEvent();
-      renderOperatorPanel(el('officialPanel'),page.actor);
-      refreshOfficialConnection();
+      renderVaultDaily();
     }
   };
   function accept(data){
     const a=data?.actor,s=data?.session;
-    if(data?.operator!==true||!/^op_[a-f0-9]{16}$/.test(a?.id)||!a.name||
+    if(data?.operator!==!member||(member?a?.id!==memberId:!/^op_[a-f0-9]{16}$/.test(a?.id))||!a?.name||
        !/^[a-f0-9]{32}$/.test(data.scope)||!Number.isSafeInteger(data.revision)||data.revision<0||
        !(s?.expiresAt>Date.now())||(team?s.matchMode!=='team'||!Array.isArray(s.matches):
        s.serverSessionId!==gameId||!s.event||!Array.isArray(s.players)||s.players.some(p=>p.id===a.id))||
-       (page.actor&&(page.actor.id!==a.id||page.scope!==data.scope||data.revision<revision))){
+       (page.scope&&(page.actor&&page.actor.id!==a.id||page.scope!==data.scope||data.revision<revision||(data.partyRevision||0)<partyRevision))){
       return end('운영 권한 또는 경기가 변경되었습니다. 현재 경기 링크를 다시 열어 주세요.');
     }
-    const changed=revision!==data.revision;
+    const changed=revision!==data.revision||partyRevision!==(data.partyRevision||0);
+    partyRevision=data.partyRevision||0;
+    page.session=s;
+    const candidates=owner?[]:(team?['blue','red'].flatMap(side=>(s.members?.[side]||[]).map(p=>({...p,team:side}))):s.players)
+      .filter(p=>!p.registrationCancelled&&(team?p.n:p.name)===a.name);
+    page.player=candidates.length===1?candidates[0]:null;
+    if(member&&!page.player)return end('참가자 명단이 변경되었습니다. 링크를 다시 열어 주세요.');
+    page.memberActions=!member||data.memberActions===true;
     revision=data.revision;expires=s.expiresAt;start=s.matchStartedAt;
-    page.actor={id:a.id,name:a.name,isClubOfficial:true,status:'rest'};
+    page.actor=member?null:{id:a.id,name:a.name,isClubOfficial:true,status:'rest'};
     page.scope=data.scope;page.gameDate=data.gameDate;
     if(team)_latestLiveData=s;
     else{
       session=s;
-      session.capabilities={...s.capabilities,temporaryOfficialV1:false,officialSessionRolloverV1:false};
+      partyResponses=s.party||{};
+      session.capabilities={...s.capabilities,afterPartyV1:page.memberActions,memberStatusServerV1:page.memberActions,temporaryOfficialV1:false,officialSessionRolloverV1:false};
       officialRequests=data.requests||[];
     }
     document.body.classList.remove('vault-locked');
     title.textContent=s.title||data.clubName;
     share.hidden=!owner;placeAccount();
-    notice(owner?'관리자':a.name+' · 운영','로그아웃',leave,false);
+    notice(owner?'관리자':a.name+(member?'':' · 운영'),'로그아웃',leave,false);
     remember();
     if(changed||data.receipt)page.render();
+    if(member)return;
     if(team)window.vaultTeamConnection?.(true);
     else globalThis.fieldDeskConnection?.(true);
   }
@@ -237,13 +245,32 @@
         return;
       }
       const data=await call('mintonVault',{action:'view',gameId,...credential(),
-        ...(page.actor?{knownRevision:revision,scope:page.scope}:{})});
+        ...(page.scope?{knownRevision:revision,partyRevision,scope:page.scope}:{})});
       if(id!==readId||!current())return;
-      if(data?.unchanged===true&&canOperate()&&data.revision===revision)return;
+      if(data?.unchanged===true&&canView()&&data.revision===revision)return;
       accept(data);
     }catch(error){if(id===readId)failure(error);}
     finally{if(id===readId)reading=false;}
   }
+  async function changeMember(action,target,fields){
+    if(!canView()||!page.memberActions||busy||document.hidden)return {ok:false,reason:'현재 경기와 연결 상태를 확인하세요.'};
+    const id=epoch;
+    busy=true;readId++;reading=false;
+    try{
+      const data=await call('mintonVault',{action,gameId,...credential(),scope:page.scope,revision,partyRevision,target,...fields});
+      if(id!==epoch||!current())return {ok:false,reason:'다시 입장해 주세요.'};
+      accept(data);
+      return data.receipt||{ok:false,reason:'현재 상태를 확인하세요.'};
+    }catch(error){
+      if(id===epoch){
+        if(denied(error))failure(error);
+        else{busy=false;await read();}
+      }
+      return {ok:false,reason:'변경 결과를 확인한 후 다시 눌러 주세요.'};
+    }finally{if(id===epoch)busy=false;}
+  }
+  page.party=(target,attending)=>changeMember('memberParty',target,{attending});
+  page.status=(target,status)=>changeMember('memberStatus',target,{status});
   async function submit(command){
     const failed=reason=>({ok:false,reason});
     if(!canOperate()||busy||document.hidden)return failed('현재 경기와 운영 권한을 확인하세요.');
@@ -340,7 +367,7 @@
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)read();});
     setInterval(read,5000);
     setInterval(()=>{
-      if(!page.actor)return;
+      if(!page.scope)return;
       if(!current()||expires<=Date.now())return end('경기 운영 권한이 만료되었습니다.');
       if(!team&&!document.hidden)refreshLiveTimers();
     },1000);
