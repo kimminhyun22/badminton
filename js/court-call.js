@@ -660,6 +660,10 @@
     function arm(shared){
       let job;
       try{
+        if(!shared&&isLocal()&&padAudio){
+          armed={pad:true,abort:new AbortController()};
+          render();schedule();return;
+        }
         if(!shared&&isLocal()&&speechMode()){
           prepareSpeech();
           armed={system:true,abort:new AbortController()};
@@ -684,12 +688,12 @@
       }catch{cancel('종료 후 직접 재생해 주세요');}
     }
     function schedule(){
-      if(!(armed?.buffer||armed?.system)||timer||!ended||!ready||paused||!seen)return;
+      if(!(armed?.buffer||armed?.system||armed?.pad)||timer||!ended||!ready||paused||!seen)return;
       timer=setTimeout(()=>{
         timer=null;
         if(!armed||!ready||!ended||paused||(!host.open&&!isLocal())||document.hidden)return cancel();
         const job=armed;armed=null;
-        if(!job.system&&job.ctx.state!=='running'){
+        if(!job.pad&&!job.system&&job.ctx.state!=='running'){
           closeCtx(job);
           return render('종료 방송을 눌러 주세요');
         }
@@ -719,7 +723,7 @@
     window.addEventListener('pagehide',reset);
     render();
     return {
-      start,finish,finishLocal,cancel,reset,armed:()=>!!(armed?.buffer||armed?.system),
+      start,finish,finishLocal,cancel,reset,armed:()=>!!(armed?.buffer||armed?.system||armed?.pad),
       remoteArm:ctx=>armed?Promise.resolve():arm(ctx),
       bind:fn=>{route=fn;},
       setRemote(value){if(linkedArm!==value){linkedArm=value;render();}},
@@ -1247,12 +1251,16 @@
   // Store a preference for this browser, independent of game and officer.
   // The installed app previously defaulted to mixing. Start it in priority
   // once, independently of Safari/Kakao, and remember any subsequent choice.
+  // Only the iPad player supplies this handler. No game credentials, URLs or
+  // roster data cross the bridge. Each play carries a single verified take.
+  const pad=globalThis.window?.webkit?.messageHandlers?.mintonAudioV1;
+  const padAudio=typeof pad?.postMessage==='function';
   const musicPreferenceKey=installedApple()?'km.broadcast.installed.v2':'km.broadcast.music.v1';
   const audioOptions=[
     ['playback','방송 우선','다른 앱의 음악을 멈춥니다. 방송 후 필요하면 제어센터에서 다시 재생하세요.'],
     ['transient-solo','잠시 멈춤','음악이 자동으로 재개되지 않을 수 있어요.'],
-    ['transient','함께 재생','무음 모드를 꺼 주세요. 종료 방송은 안내만 나와요.'],
-    ['system','기기 음성','음악을 틀고 시험해 보세요. 기기에 따라 음악이 멈출 수 있어요.']
+    ['transient','함께 재생','무음 모드를 끄세요. 멈춘 음악은 한 번 다시 켜세요. 종료 방송은 안내만 나와요.'],
+    ['system','기기 음성','기기에 따라 음악이 멈출 수 있어요. 이때는 함께 재생을 선택한 뒤 음악을 다시 켜세요.']
   ];
   let savedAudio,routeUnavailable=false;
   function audioSession(){
@@ -1278,7 +1286,7 @@
     return synth.getVoices().filter(v=>/^ko([-_]KR)?$/i.test(v.lang)&&v.localService)
       .sort((a,b)=>score(b)-score(a))[0];
   }
-  const speechMode=()=>audioMode()[0]==='system';
+  const speechMode=()=>!padAudio&&audioMode()[0]==='system';
   const spokenMessages={
     testVoice:'안내 방송 시험 중. 방송이 끝나면, 음악이 들리는지 확인해 주세요.',
     warmup:'잠시 후, 경기를 시작합니다. 난타와 연습 경기를 마무리해 주시기 바랍니다.',
@@ -1466,7 +1474,7 @@
         }
         if(!idle()||!j.unlocked)return;
         jobs.delete(j);clearTimeout(j.timeout);
-        if(j.system!==speechMode()||!j.system&&j.ctx?.state!=='running'){
+        if(!padAudio&&(j.system!==speechMode()||!j.system&&j.ctx?.state!=='running')){
           try{j.ctx?.close().catch(()=>{});}catch{}
           report(j.court);continue;
         }
@@ -1481,7 +1489,8 @@
       jobs.add(j);
       j.timeout=setTimeout(()=>{drop(j);wake();},18000);
       // Unlock inside the officer's gesture. Don't play before the receipt.
-      if(j.system){prepareSpeech();j.unlocked=true;}
+      if(padAudio)j.unlocked=true;
+      else if(j.system){prepareSpeech();j.unlocked=true;}
       else try{
         j.ctx=openBroadcastContext();
         const done=()=>{j.unlocked=true;wake();};
@@ -1528,6 +1537,12 @@
       if(item.pending)clearTimeout(item.pending);
       if(item.startup)clearTimeout(item.startup);
       item.download?.abort();
+      if(item.padId){
+        // Detach before stopping so an old completion cannot affect a replay.
+        window.removeEventListener('mintonAudioStarted',item.onPadStart);
+        if(cancel)try{Promise.resolve(pad.postMessage({id:item.padId,kind:'stop'})).catch(()=>{});}catch{}
+        item.padId=null;
+      }
       if(item.source){item.source.onended=null;if(cancel||item.error)try{item.source.stop();}catch{}}
       if(item.ctx)item.ctx.close().catch(()=>{});
       if(item.notice){item.notice.onended=item.notice.onerror=null;item.notice.pause();}
@@ -1553,7 +1568,7 @@
       button.setAttribute('aria-pressed','false');
       button.className='court-call';
       item.remote?.signal(item.error?'error':cancel?'stopped':'ended');
-      listener?.(item.error?(item.pa||item.system?item.error:'재생 실패 · 소리 설정을 확인하세요'):'');
+      listener?.(item.error?(item.pa||item.system||item.pad?item.error:'재생 실패 · 소리 설정을 확인하세요'):'');
     }
     function begin(item){
       active=item;listener?.();
@@ -1562,7 +1577,7 @@
       button.disabled=false;
       button.setAttribute('aria-pressed','true');
       music?.setDuck(true);
-      if(item.system)return;
+      if(item.system||item.pad)return;
       item.mix=audioMode()[0]==='transient';
       if(item.mix)acquireMix(item);else requestAudio(item);
       // Use the same speech enhancement on the installed app's exclusive
@@ -1625,11 +1640,63 @@
         else say(0);
       }catch{fail();}
     }
+    // The iPad player owns all audio during a call, including the chime.
+    // Don't wake Web Audio during the gesture, preparation or closing timer.
+    function playOnPad(kind,choice){
+      const rows=choice?(choice.series||[choice]):[],children=rows.map(key);
+      const item={pad:true,starting:true,pa:choice?null:kind,automatic:kind==='automatic',
+        children:choice?children:null};
+      const fresh=()=>active===item&&!document.hidden&&music.local()&&children.every(k=>available.has(k));
+      const fail=()=>{
+        if(active!==item)return;
+        item.error=(item.court?item.court+'코트 ':'')+'방송이 중단됐어요. 출력을 확인한 뒤 다시 눌러 주세요.';
+        stop(item);
+      };
+      const playOne=async index=>{
+        if(!fresh())return stop(item);
+        const row=rows[index];
+        item.starting=true;item.court=row?whichCourt(row):0;listener?.();
+        const msg={kind:row?'court':kind,id:nonce(),chime:false};
+        if(row){
+          music.prefer(row);
+          if(!await wait(row,fresh,12000,true)||!fresh())return fail();
+          const clip=music.clip(speechRows(row));
+          if(!clip||clip.size>529244)return fail();
+          const bytes=new Uint8Array(await clip.arrayBuffer());
+          if(!fresh())return stop(item);
+          let raw='';
+          for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+          msg.wav=btoa(raw);msg.chime=index===0&&!announced.has(key(choice));
+        }
+        item.padId=msg.id;
+        item.onPadStart=event=>{
+          if(!fresh()||event.detail!==item.padId||!item.starting)return;
+          item.starting=false;
+          if(row){announced.add(children[index]);if(index===0)announced.add(key(choice));}
+          else pa.set(kind,'');
+          listener?.();
+        };
+        window.addEventListener('mintonAudioStarted',item.onPadStart);
+        item.timer=setTimeout(fail,24000);
+        const result=await pad.postMessage(msg);
+        if(active!==item||item.padId!==msg.id)return;
+        clearTimeout(item.timer);
+        window.removeEventListener('mintonAudioStarted',item.onPadStart);
+        item.padId=null;
+        if(result==='stopped')return stop(item);
+        if(result!=='ended'||item.starting)return fail();
+        if(!fresh()||index+1>=rows.length)return stop(item,false);
+        item.pending=setTimeout(()=>playOne(index+1).catch(fail),1250);
+      };
+      begin(item);
+      playOne(0).catch(fail);
+    }
     function playPA(kind,job){
       // A manual play consumes this device's pending reservation, including
       // the final three-second delay. It never sends a game command.
       if(kind==='closing'){automatic.clear();if(!job)pa.cancel();}
       stop();
+      if(padAudio&&music.local()&&!job?.remote&&!job?.shared)return playOnPad(kind);
       if(music.local()&&!job?.remote&&!job?.shared&&(job?.system||speechMode())){
         job?.ctx?.close().catch(()=>{});
         return speakHere(kind);
@@ -1919,6 +1986,7 @@
       if(active)return stop();
       if(!choice)return playPA(kind);
       if(!music.local())return;
+      if(padAudio)return playOnPad(kind,choice);
       if(speechMode())return speakHere(kind,choice);
       const lead=choice.series?.[0]||choice;
       const job={choice,lead,automatic:kind==='automatic'};
@@ -1995,7 +2063,7 @@
         available=new Set(choices.map(key));
         if(state)remotePanel?.update(state);
         if(state){
-          if(music&&!(state.broadcast?.local&&speechMode())&&state.ready&&!state.ended&&state.broadcast?.lines&&!document.hidden&&!introBytes&&typeof fetch==='function')
+          if(music&&!(state.broadcast?.local&&(padAudio||speechMode()))&&state.ready&&!state.ended&&state.broadcast?.lines&&!document.hidden&&!introBytes&&typeof fetch==='function')
             introBytes=readAudio('court-chime.wav').catch(()=>{introBytes=null;return null;});
           music?.prepare(state);remotePanel?.prepare();
         }
@@ -2156,11 +2224,11 @@
       const lead=primary?.series?.[0];
       const partial=lead&&here?(whichCourt(lead)+'코트'+(here.ready(lead)?'부터 바로 호명':' 준비 중')):'호명 준비 중';
       status.textContent=c.sample?'연습 화면 · 실제 방송 꺼짐':!c.ready?'임원 연결을 확인하세요':
-        here&&speechMode()?'기기 음성 · 알림음 없이 한 번씩':here?('이 기기에서 재생'+(!primary?'':ready?' · 호명 준비 완료':' · '+partial)):
+        here&&padAudio?'3번 성우 · 방송 중 음악 낮춤':here&&speechMode()?'기기 음성 · 알림음 없이 한 번씩':here?('이 기기에서 재생'+(!primary?'':ready?' · 호명 준비 완료':' · '+partial)):
         !target?'스피커 확인 중…':linked?(progress(target,c)||'아이패드 스피커'):
         target.state==='error'?'연결 확인 중…':'아이패드 대진판에서 ‘이 기기로 방송’을 눌러 주세요';
       const scope=callScope(primary,c.board);
-      const showMusic=!!(here&&linked&&!c.sample&&(audioSession()||installedApple()));
+      const showMusic=!!(!padAudio&&here&&linked&&!c.sample&&(audioSession()||installedApple()));
       const stamp=JSON.stringify([showMusic&&audioMode()[0],routeUnavailable,!!linked,!!armed,!!c.ended,scope.label,cueKey(opening),cueKey(c.choice),c.courts.map(x=>[cueKey(x),recent(x.m.autoHandoffAt)])]);
       if(stamp===menuKey)return;
       menuKey=stamp;
