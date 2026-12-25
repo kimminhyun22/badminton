@@ -3092,10 +3092,10 @@ button,[role="button"],summary{touch-action:manipulation;-webkit-tap-highlight-c
 .official-task-actions button{flex:1 1 68px;overflow-wrap:anywhere}
 @media(min-width:600px){.official-quick-menu{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
-<link rel="stylesheet" href="css/member-shell.css?v=1.10.854">
-<link rel="stylesheet" href="css/minton-ui.css?v=1.10.854">
-<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.854">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.854">
+<link rel="stylesheet" href="css/member-shell.css?v=1.10.855">
+<link rel="stylesheet" href="css/minton-ui.css?v=1.10.855">
+<link rel="icon" type="image/png" href="favicon-32.png?v=1.10.855">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1.10.855">
 <style>
 #fieldBoard{box-sizing:border-box;margin:0;border:0;max-width:none;max-height:none;width:100vw;height:100dvh;background:#092622;color:white;padding:clamp(10px,2vw,30px);font:600 clamp(16px,2.45vw,44px)/1.25 system-ui}
 #fieldBoard header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -3109,8 +3109,8 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
 #fieldBoard span:first-child{color:#94eeca;font-size:.85em;text-align:left}
 #fieldBoard span:nth-child(3){opacity:.6;font-size:.65em}
 #fieldNext{background:#123e36}
-</style><link rel="stylesheet" href="css/field-ui.css?v=1.10.854">
-<link rel="stylesheet" href="css/voice-composer.css?v=1.10.854">
+</style><link rel="stylesheet" href="css/field-ui.css?v=1.10.855">
+<link rel="stylesheet" href="css/voice-composer.css?v=1.10.855">
 <style>
 #eventPanel .event-row.event-active .event-active-meta.has-court-more{
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 46px;gap:6px;align-items:stretch
@@ -3152,7 +3152,7 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
 <body class="km-member-page km-checkin-page">
 <header class="km-member-appbar" aria-label="민턴LIVE">
   <div class="km-member-appbar-inner">
-    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.854" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
+    <span class="km-member-brand"><img class="km-brand-icon" src="icon-192.png?v=1.10.855" alt="" width="30" height="30"><span>민턴<span class="brand-live">LIVE</span></span></span>
     <span class="km-member-state" id="memberPageState">확인 중</span>
   </div>
 </header>
@@ -3161,7 +3161,7 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
     <div class="eyebrow">오늘 운동</div>
     <h1 id="pageTitle">내 경기 확인</h1>
     <p class="sub" id="sessionSub">명단을 불러오는 중입니다.</p>
-    <span class="version-chip" id="appVersion">v1.10.854</span>
+    <span class="version-chip" id="appVersion">v1.10.855</span>
     <div class="vote-summary hidden" id="voteSummary"></div>
     <div class="last-sent hidden" id="lastSent"></div>
   </section>
@@ -3284,17 +3284,17 @@ body #fieldBoard button.court-play{min-height:44px;background:transparent;color:
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
-<script src="functions/daily-wait-priority.js?v=1.10.854"></script>
-<script src="functions/daily-lineup-history.js?v=1.10.854"></script>
-<script src="functions/daily-court-finish-guard.js?v=1.10.854"></script>
-<script src="js/member-link-state.js?v=1.10.854"></script>
-<script src="js/voice-intents.js?v=1.10.854"></script>
-<script src="js/voice-model.js?v=1.10.854"></script>
-<script src="js/voice-desk.js?v=1.10.854"></script>
-<script src="js/court-call.js?v=1.10.854"></script>
-<script src="js/field-desk.js?v=1.10.854"></script>
-<script src="js/match-quality.js?v=1.10.854"></script>
-<script src="js/court-recommendation.js?v=1.10.854"></script>
+<script src="functions/daily-wait-priority.js?v=1.10.855"></script>
+<script src="functions/daily-lineup-history.js?v=1.10.855"></script>
+<script src="functions/daily-court-finish-guard.js?v=1.10.855"></script>
+<script src="js/member-link-state.js?v=1.10.855"></script>
+<script src="js/voice-intents.js?v=1.10.855"></script>
+<script src="js/voice-model.js?v=1.10.855"></script>
+<script src="js/voice-desk.js?v=1.10.855"></script>
+<script src="js/court-call.js?v=1.10.855"></script>
+<script src="js/field-desk.js?v=1.10.855"></script>
+<script src="js/match-quality.js?v=1.10.855"></script>
+<script src="js/court-recommendation.js?v=1.10.855"></script>
 <script>
 const FB_CONFIG={
   apiKey:"AIzaSyAo2AfN_ekzelCe17x1s6CVqCet0Hsq4II",
@@ -3306,7 +3306,7 @@ const FB_CONFIG={
   appId:"1:57349245242:web:6c0ac6f4cc131b44192803"
 };
 let db=null,checkinId='',session=null,query='',sendingKey='',statusRequests=[],reservationRequests=[],officialRequests=[],partyResponses={},operatorState=null,eventTimer=null,completePickerQueueId='',identityLookupOpen=false,officialOverviewFilter='',officialGrantToken='',officialGrantPlayerId='',pendingOfficialInvite='',claimingOfficial=false,officialClaimPromise=null,officialClaimPlayerId='',officialGrantError='';
-const APP_VERSION='1.10.854';
+const APP_VERSION='1.10.855';
 const LAST_COMPLETE_KEY='kokmatch_last_court_complete';
 const COMPLETE_UNDO_MS=45000;
 const OFFICIAL_OPERATION_TTL_MS=30*60*1000;
@@ -4626,8 +4626,8 @@ function officialQueueCardActionsHtml(actor,q,index,list){
   if(holdOps){
     const pendingHold=officialRequests.some(r=>['official-queue-hold','official-queue-resume'].includes(r.type)&&officialRequestPending(r)&&String(r.queueId||'')===String(queueId));
     holdIcons.push(held
-      ? `<button type="button" class="event-official-icon primary" data-official-action data-official-pending="${pendingHold?'true':'false'}" title="${pendingHold?'재시작 확인 중':'재시작'}" aria-label="이 대진 재시작" ${disabled||pendingHold?'disabled':''} onclick="sendOfficialQueueResume('${esc(actor.id)}','${esc(queueId)}')">${obIcon('play')}</button>`
-      : `<button type="button" class="event-official-icon" data-official-action data-official-pending="${pendingHold?'true':'false'}" title="${pendingHold?'일시정지 확인 중':'일시정지'}" aria-label="이 대진 일시정지" ${disabled||pendingHold||queuePending?'disabled':''} onclick="sendOfficialQueueHold('${esc(actor.id)}','${esc(queueId)}')">${obIcon('pause')}</button>`);
+      ? `<button type="button" class="event-official-icon primary" data-official-action data-official-pending="${pendingHold?'true':'false'}" title="${pendingHold?'재시작 확인 중':'재시작'}" aria-label="이 대진 재시작" ${disabled||pendingHold?'disabled':''} onclick="sendOfficialQueueResume('${esc(actor.id)}','${esc(queueId)}')">${obIcon('play')}<span class="event-official-icon-label" aria-hidden="true">재개</span></button>`
+      : `<button type="button" class="event-official-icon" data-official-action data-official-pending="${pendingHold?'true':'false'}" title="${pendingHold?'일시정지 확인 중':'일시정지'}" aria-label="이 대진 일시정지" ${disabled||pendingHold||queuePending?'disabled':''} onclick="sendOfficialQueueHold('${esc(actor.id)}','${esc(queueId)}')">${obIcon('pause')}<span class="event-official-icon-label" aria-hidden="true">정지</span></button>`);
   }
   // 순서 변경·다시 짜기·삭제는 아이콘 한 줄로 접습니다(운영자 2026-08-13
   // "5개 버튼은 아이콘으로, 대진 당 상하로 길어지지 않게"). 자주 쓰는 건
@@ -4635,14 +4635,14 @@ function officialQueueCardActionsHtml(actor,q,index,list){
   // 뜻을 남깁니다 — 눌러 보면 아는 조작들입니다.
   const icons=[...holdIcons];
   if((list||[]).length>1){
-    icons.push(`<button type="button" class="event-official-icon" data-official-action data-official-pending="${queuePending||index<=0?'true':'false'}" title="위로" aria-label="한 칸 위로" ${disabled||queuePending||index<=0?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',-1)">${obIcon('up')}</button>`);
-    icons.push(`<button type="button" class="event-official-icon" data-official-action data-official-pending="${queuePending||index>=(list||[]).length-1?'true':'false'}" title="아래로" aria-label="한 칸 아래로" ${disabled||queuePending||index>=(list||[]).length-1?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',1)">${obIcon('down')}</button>`);
+    icons.push(`<button type="button" class="event-official-icon" data-official-action data-official-pending="${queuePending||index<=0?'true':'false'}" title="위로" aria-label="한 칸 위로" ${disabled||queuePending||index<=0?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',-1)">${obIcon('up')}<span class="event-official-icon-label" aria-hidden="true">위로</span></button>`);
+    icons.push(`<button type="button" class="event-official-icon" data-official-action data-official-pending="${queuePending||index>=(list||[]).length-1?'true':'false'}" title="아래로" aria-label="한 칸 아래로" ${disabled||queuePending||index>=(list||[]).length-1?'disabled':''} onclick="sendOfficialQueueMove('${esc(actor.id)}','${esc(queueId)}',1)">${obIcon('down')}<span class="event-official-icon-label" aria-hidden="true">아래로</span></button>`);
   }
   // 다시 짜기·삭제(관리자 동일 기능, 2026-08-10). 클럽 임원 전용.
   if(actor.isClubOfficial){
     const pendingEdit=officialRequests.some(r=>['official-queue-regenerate','official-queue-delete'].includes(r.type)&&officialRequestPending(r)&&String(r.queueId||'')===String(queueId));
-    icons.push(`<button type="button" class="event-official-icon" data-official-action title="다시 짜기" aria-label="이 대진 다시 짜기" ${disabled||queuePending||pendingEdit?'disabled':''} onclick="sendOfficialQueueRegenerate('${esc(actor.id)}','${esc(queueId)}')">${obIcon('redo')}</button>`);
-    icons.push(`<button type="button" class="event-official-icon danger" data-official-action title="삭제" aria-label="이 대진 삭제" ${disabled||queuePending||pendingEdit?'disabled':''} onclick="sendOfficialQueueDelete('${esc(actor.id)}','${esc(queueId)}')">${obIcon('trash')}</button>`);
+    icons.push(`<button type="button" class="event-official-icon" data-official-action title="다시 짜기" aria-label="이 대진 다시 짜기" ${disabled||queuePending||pendingEdit?'disabled':''} onclick="sendOfficialQueueRegenerate('${esc(actor.id)}','${esc(queueId)}')">${obIcon('redo')}<span class="event-official-icon-label" aria-hidden="true">재편성</span></button>`);
+    icons.push(`<button type="button" class="event-official-icon danger" data-official-action title="삭제" aria-label="이 대진 삭제" ${disabled||queuePending||pendingEdit?'disabled':''} onclick="sendOfficialQueueDelete('${esc(actor.id)}','${esc(queueId)}')">${obIcon('trash')}<span class="event-official-icon-label" aria-hidden="true">삭제</span></button>`);
   }
   if(!actions.length&&!icons.length)return '';
   return `${actions.length?`<div class="event-official-queue-actions ${actions.length>1?'split':''}">${actions.join('')}</div>`:''}${icons.length?`<div class="event-official-icon-row">${icons.join('')}</div>`:''}`;
@@ -8550,7 +8550,7 @@ function boot(){
     globalThis.clubCheckin={gameId:clubId,scope:'',gameDate:'',actor:null};
     KokMemberLink.waitForData('운동');
     const script=document.createElement('script');
-    script.src='js/club-checkin.js?v=1.10.854';
+    script.src='js/club-checkin.js?v=1.10.855';
     script.onerror=()=>KokMemberLink.show('connection','운동');
     document.head.append(script);
     return;

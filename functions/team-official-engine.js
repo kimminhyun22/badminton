@@ -431,6 +431,13 @@ function recountSession(session){
 function applyResult(session, request, now, operation){
   const match = findMatch(session, request.matchNum);
   if(!match)return '정정할 경기를 찾지 못했습니다.';
+  // 임원이 확인한 대진으로만 승패를 기록한다. 팀 안에서 표시 순서만 달라져도 같은 편이다.
+  for(const [seen,current] of [[request.expectedT1,match.t1],[request.expectedT2,match.t2]]){
+    if(seen !== undefined && (!Array.isArray(seen) || seen.length !== 2 ||
+      idsFingerprint(seen) !== idsFingerprint(current))){
+      return '경기 구성이 이미 바뀌었습니다. 선수를 다시 확인하세요.';
+    }
+  }
   const want = text(request.win);
   if(want && want !== 't1' && want !== 't2')return '승패 값이 올바르지 않습니다.';
   const before = text(match.win);

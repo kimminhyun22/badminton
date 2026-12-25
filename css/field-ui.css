@@ -704,3 +704,33 @@
   body.vault-play .km-member-appbar-inner:has(#vaultAccount) .pinned-score {margin-left:auto}
   body.vault-play.km-live-page .km-member-appbar-inner:has(#vaultAccount) .pinned-score {order:-1}
 }
+
+/* iPad operator review: keep the same court actions and draw engine;
+   constrain landscape name sizes to their half-width grid, not the viewport.
+   Visible short action labels are tablet-only; phone icon layout stays unchanged. */
+.event-official-icon-label {display:none}
+@media screen and (min-width:768px) {
+  body.km-checkin-page.km-pad-operator #eventPanel .event-official-icon-label {
+    display:block;font-size:15px;font-weight:750;line-height:1.1;white-space:nowrap;
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-official-icon {
+    flex-direction:column;gap:2px;width:50px;min-width:50px;height:56px;min-height:56px;padding:3px 1px;
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-official-icon svg {width:20px;height:20px;flex-shrink:0}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-row-main>div:last-child {
+    grid-template-columns:minmax(0,1fr) 266px;
+  }
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-official-icon-row {gap:4px;justify-content:flex-end;flex-wrap:wrap}
+}
+@media screen and (min-width:1100px) {
+  body.km-checkin-page.km-pad-operator #eventPanel {--court-name:clamp(24px,2.55vw,32px)}
+  body.km-checkin-page.km-pad-operator #eventPanel .event-row.next .event-row-main>div:last-child {
+    grid-template-columns:minmax(0,1fr) 158px;
+  }
+}
+
+/* Short landscape: save header space without reducing any touch target. */
+@media screen and (min-width:1100px) and (max-height:900px) {
+  body.km-checkin-page.km-pad-operator .hero.club-account {padding-block:6px!important}
+  body.km-checkin-page.km-pad-operator .km-member-appbar-inner {min-height:44px;padding-block:4px}
+}

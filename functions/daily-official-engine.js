@@ -790,9 +790,9 @@ function lineupReservationIds(item){
   return [item?.reservationId, item?.partnerReservationId].map(text).filter(Boolean);
 }
 
-function unlinkLineupReservations(session, item){
+function unlinkLineupReservations(session, item, entering = false){
   const ids = lineupReservationIds(item);
-  if(ids.length)session.reservations = session.reservations.filter(row=>!ids.includes(text(row?.id)));
+  if(ids.length)session.reservations = session.reservations.filter(row=>!ids.includes(text(row?.id)) || (entering && countedPair(row)));
 }
 
 function clearPreparedReservation(session, item, options = {}){
@@ -858,6 +858,19 @@ function recordLineupChange(session, at, stage, item, queueIndex, outId, inId, a
 }
 
 function repairPreparedForUnavailablePlayer(session, playerId, now, protectedItem = null){
+  const p = playerById(session, playerId);
+  const resting = p?.status === 'rest' || (p?.status === 'playing' && p.afterMatchStatus === 'rest');
+  const paused = resting ? session.reservations.filter(r=>countedPair(r) && reservationIds(r).includes(text(playerId))) : [];
+  const result = repairUnavailableLineup(session, playerId, now, protectedItem);
+  for(const r of paused){
+    if(!session.reservations.some(q=>text(q.id) === text(r.id))){
+      session.reservations.push({...r,ready:false,statusText:'복귀 후 반영 대기'});
+    }
+  }
+  return result;
+}
+
+function repairUnavailableLineup(session, playerId, now, protectedItem){
   const targetId = text(playerId);
   const locations = preparedLocations(session);
   const target = locations.find(row=>row.item !== protectedItem && queuePlayerIds(row.item).includes(targetId));
@@ -1804,7 +1817,13 @@ function startPreparedItem(session, item, index, court, now, requestId, options 
     player.lastStatusAt = now;
     player.restPausedMs = 0;
   });
-  unlinkLineupReservations(session, item);
+  unlinkLineupReservations(session, item, true);
+  for(const row of session.reservations){
+    if(countedPair(row) && lineupReservationIds(item).includes(text(row.id))){
+      row.ready = false;
+      row.statusText = '경기 중';
+    }
+  }
   delete runtime.holds[text(court)];
   promotePrepared(session);
   refreshEvent(session, now);
@@ -1857,6 +1876,7 @@ function applyComplete(session, request, now, requestId, operation){
   const index = event.active.findIndex(match=>text(match.id) === text(request.matchId));
   if(index < 0)return '종료할 진행중 경기를 찾지 못했습니다.';
   const match = event.active[index];
+  if(request.court != null && number(request.court) !== number(match.court))return '코트 번호가 이미 바뀌었습니다. 현재 경기를 다시 확인하세요.';
   if(number(request.expectedStartedAt) !== number(match.startedAt))return '코트의 진행 경기가 이미 바뀌었습니다.';
   if((request.expectedPlayerIds || []).length !== 4 || idsFingerprint(request.expectedPlayerIds) !== idsFingerprint(activePlayerIds(match))){
     return '코트의 선수 구성이 이미 바뀌었습니다.';
@@ -1903,6 +1923,7 @@ function applyComplete(session, request, now, requestId, operation){
     incrementPlayerRelationship(a, 'opponentCount', b);
     incrementPlayerRelationship(b, 'opponentCount', a);
   }));
+  updateCountedPairs(session, match);
   event.completed = number(event.completed) + 1;
   recordCompletedMatchHistory(session, match, now);
   const court = number(match.court || request.court);
@@ -1998,7 +2019,8 @@ function applyQueueEnter(session, request, now, requestId){
 function restoreMatchReservations(session, match){
   const restored = [];
   for(const row of [match.autoHandoffReservation, match.autoHandoffPartnerReservation]){
-    if(!row?.id)continue;
+    // An absent counted booking was explicitly cancelled, never restore it.
+    if(!row?.id || countedPair(row))continue;
     const ids = reservationIds(row);
     if(ids.some(id=>{
       const player = playerById(session,id);
@@ -2444,7 +2466,29 @@ function reservationIds(reservation){
   return [...(reservation?.team1 || []), ...(reservation?.team2 || [])].map(text).filter(Boolean);
 }
 
+// Count only completed games in which both booked players were teammates.
+function countedPair(row){
+  return row?.mode === 'pair' && [2,3].includes(row.pairGames) &&
+    Number.isInteger(row.remainingGames) && row.remainingGames > 0 && row.remainingGames <= row.pairGames;
+}
+function updateCountedPairs(session, match){
+  const refs = lineupReservationIds(match);
+  if(!refs.length)return;
+  session.reservations = session.reservations.filter(row=>{
+    if(!countedPair(row) || !refs.includes(text(row.id)))return true;
+    const pair = (row.team1 || []).map(text);
+    if(pair.length !== 2 || ![queueTeam1Ids(match),queueTeam2Ids(match)].some(team=>pair.every(id=>team.includes(id))))return true;
+    if(--row.remainingGames === 0)return false;
+    row.label = text(row.label).replace(/\s*·\s*\d+게임 남음$/,'') + ' · ' + row.remainingGames + '게임 남음';
+    row.statusText = '대진 반영 대기';
+    row.ready = true;
+    return true;
+  });
+}
+
 function applyPartnerReservation(session, request, now, requestId, operation){
+  const count = request.pairGames === undefined ? 1 : request.pairGames;
+  if(![1,2,3].includes(count))return '같은 편 예약은 1~3게임을 선택하세요.';
   const ids = (request.playerIds || []).map(text).filter(Boolean);
   if(ids.length !== 2 || new Set(ids).size !== 2)return '파트너 접수 선수 두 명을 다시 확인해야 합니다.';
   if(session.event.finishMode)return '마무리 중에는 새 파트너 요청을 받지 않습니다.';
@@ -2461,6 +2505,7 @@ function applyPartnerReservation(session, request, now, requestId, operation){
     return ids.every(id=>first.includes(id)) || ids.every(id=>second.includes(id));
   });
   if(covered){
+    if(count > 1)return '다른 예약의 상대 팀으로 이미 배정된 두 선수입니다. 현재 예약을 확인하세요.';
     if(operation)operation.result = {
       reservationId:text(covered.item.reservationId),
       queueApplied:true,
@@ -2483,7 +2528,8 @@ function applyPartnerReservation(session, request, now, requestId, operation){
     mode:'pair',
     team1:ids,
     team2:[],
-    label:`${names.join('·')} 같은 편`,
+    label:`${names.join('·')} 같은 편` + (count > 1 ? ' · ' + count + '게임 남음' : ''),
+    ...(count > 1 ? {pairGames:count,remainingGames:count} : {}),
     statusText,
     statusDetail:'기존 대진 순서 유지',
     statusClass:'queued',
@@ -2498,6 +2544,7 @@ function applyPartnerReservation(session, request, now, requestId, operation){
   const prepared = attachPartnerToPrepared(session, reservation);
   if(operation)operation.result = {
     reservationId:reservation.id,
+    ...(count > 1 ? {pairGames:count,remainingGames:count} : {}),
     queueApplied:!!prepared,
     ...(prepared || {})
   };

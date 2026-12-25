@@ -103,7 +103,7 @@ const scalarFields = new Set([
   'expectedCueState','expectedCurrentMatchId','expectedGames','expectedGender','expectedGrade',
   'expectedHoldId','expectedInMatchId','expectedLastStatusAt','expectedLiveAddedAt',
   'expectedLiveAddedOperationId','expectedName','expectedPointSystem','expectedQueueIndex',
-  'expectedStartedAt','expectedStatus','expectedTargetCourt'
+  'expectedStartedAt','expectedStatus','expectedTargetCourt','pairGames'
 ]);
 
 function validatedCommand(raw,actor,gameId){
